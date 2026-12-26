@@ -50,7 +50,7 @@ sudo ./install.sh
 | 網頁檔案管理、分享連結 | File Station | 已測試 |
 | 快照與還原、Windows「以前的版本」 | Snapshot Replication | ZFS 已測試；不含複製到另一台 |
 | S3 伺服器（儲存桶、版本、金鑰） | （DSM 沒有內建） | 已用 AWS 官方 SDK 測試 |
-| 連接 S3 與其他雲端，雙向或單向同步 | Cloud Sync | 用自己的 S3 測過，未逐家測試 |
+| 連接 S3 與其他雲端，自動上傳或下載（不含雙向同步） | Cloud Sync | 用自己的 S3 測過，未逐家測試 |
 | 加密、去除重複的版本備份 | Hyper Backup | 已測試備份與還原 |
 | iSCSI LUN 與多路徑 | SAN Manager | 已測試，切斷一條線路時資料完整 |
 | 光纖通道 LUN（QLogic 2500 系列以後） | SAN Manager（部分機種） | **未測試，需要實體 HBA 卡** |
