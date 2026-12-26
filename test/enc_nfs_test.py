@@ -1,0 +1,22 @@
+"""Encrypted shared folder (lock, wrong and right passphrase) and a real NFS mount."""
+import subprocess
+from nasapi import *
+def vm(c): return subprocess.run(["/tmp/vm/s.sh", c], capture_output=True, text=True).stdout.strip()
+n = NAS(); n("login", {"name": "amy", "password": "amy-pass-123"})
+n("shares", {"create": True, "name": "secret", "volume": "volume1", "encrypted": True, "passphrase": "long passphrase 1", "perms": {"u:bob": "rw"}, "nfs": []})
+check("write", n.raw("PUT", "/api/files/put?path=/secret/a.txt", b"hidden-text")[0] == 200)
+n("shares/secret/lock", {"lock": True}); time.sleep(1)
+check("locked: not readable", n.raw("GET", "/api/files/get?path=/secret/a.txt")[0] != 200)
+check("locked: write refused", n.raw("PUT", "/api/files/put?path=/secret/b.txt", b"x")[0] != 200)
+check("locked: key gone from the kernel", "unavailable" in vm("zfs get -H -o value keystatus volume1/secret"), vm("zfs list"))
+check("wrong passphrase refused", n("shares/secret/lock", {"lock": False, "passphrase": "wrong passphrase"}, ok=False)[0] != 200)
+n("shares/secret/lock", {"lock": False, "passphrase": "long passphrase 1"})
+check("unlocked again", n.raw("GET", "/api/files/get?path=/secret/a.txt")[1] == b"hidden-text")
+n("shares/secret?confirm=secret", method="DELETE")
+n("shares", {"create": True, "name": "nfst", "volume": "volume1", "perms": {"u:bob": "rw"}, "nfs": [{"host": "127.0.0.1", "rw": True, "mapUser": "bob"}]})
+n.raw("PUT", "/api/files/put?path=/nfst/up.txt", b"x"); check("uploads belong to the person", vm("stat -c %U /volume1/nfst/up.txt") == "amy", vm("ls -l /volume1/nfst"))
+vm("mkdir -p /mnt/n; mount -t nfs4 127.0.0.1:/volume1/nfst /mnt/n")
+check("NFS mounted", "nfs" in vm("findmnt -no FSTYPE /mnt/n"))
+check("NFS write lands as the mapped user", vm("echo nfs-hi > /mnt/n/nfs.txt; stat -c %U /volume1/nfst/nfs.txt") == "bob", vm("ls -l /volume1/nfst"))
+check("NFS not mountable from another address", vm("mkdir -p /mnt/o; timeout 20 mount -t nfs4 10.9.1.1:/volume1/nfst /mnt/o 2>/dev/null; findmnt -no FSTYPE /mnt/o") == "")
+vm("umount /mnt/n"); n("shares/nfst?confirm=nfst", method="DELETE"); print("failures:", check.bad)

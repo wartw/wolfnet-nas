@@ -1,0 +1,25 @@
+# name: Immich
+# desc: 手機相片自動備份、人臉辨識、以文字找照片
+# like: Synology Photos、飛牛相冊
+# port: 2283
+services:
+  app:
+    image: ghcr.io/immich-app/immich-server:release
+    restart: unless-stopped
+    environment: &env { TZ: "{{tz}}", DB_HOSTNAME: db, DB_USERNAME: postgres, DB_PASSWORD: "{{secret}}", DB_DATABASE_NAME: immich, REDIS_HOSTNAME: redis }
+    ports: ["{{port}}:2283"]
+    volumes: ["./upload:/data"]
+    depends_on: [db, redis]
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:release
+    restart: unless-stopped
+    volumes: ["./models:/cache"]
+  redis:
+    image: valkey/valkey:8
+    restart: unless-stopped
+  db:
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0
+    restart: unless-stopped
+    shm_size: 128mb
+    environment: { POSTGRES_PASSWORD: "{{secret}}", POSTGRES_USER: postgres, POSTGRES_DB: immich, POSTGRES_INITDB_ARGS: "--data-checksums" }
+    volumes: ["./db:/var/lib/postgresql/data"]

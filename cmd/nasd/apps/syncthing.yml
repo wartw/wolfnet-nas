@@ -1,0 +1,11 @@
+# name: Syncthing
+# desc: 電腦、手機與 NAS 之間即時同步資料夾
+# like: Synology Drive 用戶端同步
+# port: 8384
+services:
+  app:
+    image: syncthing/syncthing:latest
+    restart: unless-stopped
+    environment: { TZ: "{{tz}}", PUID: "{{uid}}", PGID: "{{gid}}" }
+    ports: ["{{port}}:8384", "22000:22000", "22000:22000/udp", "21027:21027/udp"]
+    volumes: ["./data:/var/syncthing", "{{share:sync}}:/sync"]

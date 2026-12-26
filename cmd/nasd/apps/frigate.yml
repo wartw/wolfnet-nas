@@ -1,0 +1,13 @@
+# name: Frigate
+# desc: 網路攝影機錄影與人車辨識。攝影機要在它的設定頁加入
+# like: Surveillance Station
+# port: 8971
+# scheme: https
+services:
+  app:
+    image: ghcr.io/blakeblackshear/frigate:stable
+    restart: unless-stopped
+    shm_size: 256mb
+    environment: { TZ: "{{tz}}" }
+    ports: ["{{port}}:8971", "8554:8554"]
+    volumes: ["./config:/config", "{{share:recordings}}:/media/frigate"]

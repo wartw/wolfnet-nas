@@ -1,0 +1,14 @@
+[Unit]
+Description=Release NAS block storage before the volumes are unmounted
+After=local-fs.target zfs-mount.service zfs-volumes.target
+Before=nasd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=-/usr/bin/targetcli clearconfig confirm=True
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

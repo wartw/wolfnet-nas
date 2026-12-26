@@ -1,0 +1,487 @@
+package main
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+//go:embed apps/*.yml
+var appFS embed.FS
+
+type AppInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Desc      string `json:"desc"`
+	Like      string `json:"like"` // the Synology or fnOS feature it stands in for
+	Port      int    `json:"port"`
+	Scheme    string `json:"scheme"`
+	Installed bool   `json:"installed"`
+	Running   bool   `json:"running"`
+	URLPort   int    `json:"urlPort"`
+}
+
+// The first lines of each template hold its description as "# key: value".
+func parseApp(id, text string) AppInfo {
+	a := AppInfo{ID: id, Scheme: "http"}
+	for _, l := range strings.Split(text, "\n") {
+		l, ok := strings.CutPrefix(l, "# ")
+		if !ok {
+			break
+		}
+		k, v, _ := strings.Cut(l, ": ")
+		switch k {
+		case "name":
+			a.Name = v
+		case "desc":
+			a.Desc = v
+		case "like":
+			a.Like = v
+		case "scheme":
+			a.Scheme = v
+		case "port":
+			fmt.Sscan(v, &a.Port)
+		}
+	}
+	return a
+}
+
+func dockerPS() ([]map[string]any, error) {
+	out, err := runOpt(cmdOpt{Timeout: 20 * time.Second}, "docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}")
+	if err != nil {
+		return nil, err
+	}
+	r := []map[string]any{}
+	for _, l := range strings.Split(out, "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(l), &m) == nil && m != nil {
+			r = append(r, map[string]any{"id": m["ID"], "name": m["Names"], "image": m["Image"], "state": m["State"], "status": m["Status"], "ports": m["Ports"], "labels": m["Labels"]})
+		}
+	}
+	return r, nil
+}
+
+func listApps() []AppInfo {
+	out := []AppInfo{}
+	s := view()
+	up := map[string]bool{}
+	if ps, err := dockerPS(); err == nil {
+		for _, c := range ps {
+			l, _ := c["labels"].(string)
+			for _, a := range s.Apps {
+				if strings.Contains(l, "com.docker.compose.project=nas-"+a.ID+",") || strings.HasSuffix(l, "com.docker.compose.project=nas-"+a.ID) {
+					up[a.ID] = up[a.ID] || c["state"] == "running"
+				}
+			}
+		}
+	}
+	es, _ := fs.ReadDir(appFS, "apps")
+	for _, e := range es {
+		id := strings.TrimSuffix(e.Name(), ".yml")
+		b, _ := appFS.ReadFile("apps/" + e.Name())
+		a := parseApp(id, string(b))
+		for _, x := range s.Apps {
+			if x.ID == id {
+				a.Installed, a.Running, a.URLPort = true, up[id], x.Port
+			}
+		}
+		out = append(out, a)
+	}
+	for _, x := range s.Apps {
+		if _, err := appFS.ReadFile("apps/" + x.ID + ".yml"); err != nil {
+			out = append(out, AppInfo{ID: x.ID, Name: x.ID, Desc: "自訂的 Docker Compose 專案", Scheme: "http", Installed: true, Running: up[x.ID], URLPort: x.Port})
+		}
+	}
+	return out
+}
+
+func appDir(a App) string { return path.Join("/", a.Volume, ".apps", a.ID) }
+
+func compose(a App, log func(string), args ...string) error {
+	_, err := runOpt(cmdOpt{Timeout: time.Hour, Log: log}, "docker", append([]string{"compose", "-p", "nas-" + a.ID, "--project-directory", appDir(a), "-f", appDir(a) + "/compose.yml"}, args...)...)
+	return err
+}
+
+type AppReq struct {
+	ID      string            `json:"id"`
+	Volume  string            `json:"volume"`
+	Port    int               `json:"port"`
+	Shares  map[string]string `json:"shares"`
+	Compose string            `json:"compose"`
+}
+
+var reAppShare = regexp.MustCompile(`\{\{share:([a-z]+)(:ro)?\}\}`)
+
+// renderApp fills in a template. Shares are bound by path; the container runs
+// with the ids of the person who installs it where the image supports that.
+func renderApp(text string, r AppReq, s State, uid, gid string) (string, error) {
+	var bad error
+	text = reAppShare.ReplaceAllStringFunc(text, func(m string) string {
+		k := reAppShare.FindStringSubmatch(m)[1]
+		h := s.share(r.Shares[k])
+		if h == nil || shareLocked(*h) {
+			bad = errors.New("請選擇應用程式要使用的共享資料夾")
+			return ""
+		}
+		return h.path()
+	})
+	if bad != nil {
+		return "", bad
+	}
+	zone, _ := os.ReadFile("/etc/timezone")
+	tz := strings.TrimSpace(string(zone))
+	if tz == "" {
+		tz = "Asia/Taipei"
+	}
+	return strings.NewReplacer("{{port}}", fmt.Sprint(r.Port), "{{secret}}", randID(20), "{{uid}}", uid, "{{gid}}", gid, "{{tz}}", tz, "{{ip}}", mainIP()).Replace(text), nil
+}
+
+// mainIP is the address used for the default route. Binding port 53 to it
+// leaves Ubuntu's own resolver on 127.0.0.53 alone.
+func mainIP() string {
+	c, err := net.Dial("udp", "192.0.2.1:9") // sends nothing
+	if err != nil {
+		return "0.0.0.0"
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).IP.String()
+}
+
+func appShares(text string) []string {
+	var out []string
+	for _, m := range reAppShare.FindAllStringSubmatch(text, -1) {
+		if !slices.Contains(out, m[1]) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+func installApp(r AppReq, by string) (*Job, error) {
+	s := view()
+	if !reUser.MatchString(r.ID) {
+		return nil, errors.New("名稱只能用小寫英文、數字、_ 和 -")
+	}
+	for _, a := range s.Apps {
+		if a.ID == r.ID {
+			return nil, errors.New("已經安裝了")
+		}
+	}
+	if s.volume(r.Volume) == nil || !isMounted("/"+r.Volume) {
+		return nil, errors.New("請選擇儲存空間")
+	}
+	b, err := appFS.ReadFile("apps/" + r.ID + ".yml")
+	text := string(b)
+	if err != nil {
+		if strings.TrimSpace(r.Compose) == "" {
+			return nil, errors.New("請貼上 Compose 內容")
+		}
+		text = r.Compose
+	} else {
+		if r.Port == 0 {
+			r.Port = parseApp(r.ID, text).Port
+		}
+		if r.Port < 1 || r.Port > 65535 {
+			return nil, errors.New("連接埠不正確")
+		}
+		if l, err := net.Listen("tcp", fmt.Sprintf(":%d", r.Port)); err != nil {
+			return nil, fmt.Errorf("連接埠 %d 已被使用，請換一個", r.Port)
+		} else {
+			l.Close()
+		}
+		uid, gid, err := ids(by)
+		if err != nil {
+			return nil, err
+		}
+		if text, err = renderApp(text, r, s, uid, gid); err != nil {
+			return nil, err
+		}
+	}
+	a := App{ID: r.ID, Volume: r.Volume, Port: r.Port}
+	return startJob("安裝 "+r.ID, func(log func(string)) error {
+		if err := os.MkdirAll(appDir(a), 0o750); err != nil {
+			return err
+		}
+		if err := writeFile(appDir(a)+"/compose.yml", text, 0o600); err != nil {
+			return err
+		}
+		if err := compose(a, log, "config", "-q"); err != nil {
+			return err
+		}
+		if err := compose(a, log, "up", "-d", "--quiet-pull"); err != nil {
+			compose(a, log, "down")
+			return err
+		}
+		return update(func(s *State) error { s.Apps = append(s.Apps, a); return nil })
+	}), nil
+}
+
+func appAction(id, act string) (*Job, error) {
+	s := view()
+	i := slices.IndexFunc(s.Apps, func(a App) bool { return a.ID == id })
+	if i < 0 {
+		return nil, errors.New("尚未安裝")
+	}
+	a := s.Apps[i]
+	args := map[string][]string{"start": {"up", "-d"}, "stop": {"stop"}, "restart": {"restart"}, "remove": {"down"}}[act]
+	if act != "update" && args == nil {
+		return nil, errors.New("不支援的操作")
+	}
+	title := map[string]string{"start": "啟動", "stop": "停止", "restart": "重新啟動", "remove": "移除", "update": "更新"}[act]
+	return startJob(title+" "+id, func(log func(string)) error {
+		if act == "update" {
+			if err := compose(a, log, "pull"); err != nil {
+				return err
+			}
+			return compose(a, log, "up", "-d")
+		}
+		if err := compose(a, log, args...); err != nil {
+			return err
+		}
+		if act == "remove" {
+			// The data folder stays, so that a reinstall finds it again.
+			return update(func(s *State) error {
+				s.Apps = slices.DeleteFunc(s.Apps, func(x App) bool { return x.ID == id })
+				return nil
+			})
+		}
+		return nil
+	}), nil
+}
+
+var reCID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
+
+func containerAction(id, act string) (string, error) {
+	if !reCID.MatchString(id) {
+		return "", errors.New("容器編號不正確")
+	}
+	switch act {
+	case "start", "stop", "restart":
+		return run("docker", act, id)
+	case "remove":
+		return run("docker", "rm", id)
+	case "logs":
+		var all strings.Builder
+		_, err := runOpt(cmdOpt{Timeout: 20 * time.Second, Log: func(s string) { all.WriteString(s) }}, "docker", "logs", "--tail", "200", id)
+		return all.String(), err
+	}
+	return "", errors.New("不支援的操作")
+}
+
+// ---- deployment ----
+
+func appByID(id string) (App, error) {
+	for _, a := range view().Apps {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return App{}, errors.New("尚未安裝")
+}
+
+func readCompose(id string) (string, error) {
+	a, err := appByID(id)
+	if err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(appDir(a) + "/compose.yml")
+	return string(b), err
+}
+
+// redeploy puts a changed project live, and goes back to the previous file
+// when the new one is invalid or does not start.
+func redeploy(id, text string) (*Job, error) {
+	a, err := appByID(id)
+	if err != nil {
+		return nil, err
+	}
+	old, err := readCompose(id)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil, errors.New("Compose 內容是空的")
+	}
+	f := appDir(a) + "/compose.yml"
+	return startJob("重新部署 "+id, func(log func(string)) error {
+		if err := writeFile(f, text, 0o600); err != nil {
+			return err
+		}
+		err := compose(a, log, "config", "-q")
+		if err == nil {
+			err = compose(a, log, "up", "-d", "--remove-orphans", "--quiet-pull")
+		}
+		if err == nil {
+			return writeFile(f+".previous", old, 0o600)
+		}
+		log("部署失敗，改回原本的設定\n")
+		if e := writeFile(f, old, 0o600); e != nil {
+			return e
+		}
+		if e := compose(a, log, "up", "-d", "--remove-orphans"); e != nil {
+			return fmt.Errorf("%w；改回原本的設定時也失敗：%v", err, e)
+		}
+		return err
+	}), nil
+}
+
+type RunReq struct {
+	Name    string `json:"name"`
+	Volume  string `json:"volume"`
+	Image   string `json:"image"`
+	Restart string `json:"restart"`
+	Host    bool   `json:"hostNet"`
+	Command string `json:"command"`
+	MemMB   int    `json:"memMB"`
+	CPUs    string `json:"cpus"`
+	Ports   []struct {
+		Host      int    `json:"host"`
+		Container int    `json:"container"`
+		Proto     string `json:"proto"`
+	} `json:"ports"`
+	Mounts []struct {
+		Share string `json:"share"`
+		Path  string `json:"path"`
+		RO    bool   `json:"ro"`
+	} `json:"mounts"`
+	Env []struct {
+		Key string `json:"key"`
+		Val string `json:"val"`
+	} `json:"env"`
+}
+
+var (
+	reImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*(@sha256:[0-9a-f]{64})?$|^[a-z0-9][a-z0-9._/:-]*:[A-Za-z0-9._-]+$`)
+	reEnv   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
+	reCPUs  = regexp.MustCompile(`^\d{1,3}(\.\d{1,2})?$`)
+)
+
+// composeFor turns the "new container" form into a Compose project, so that
+// it can later be edited, updated and moved like any other. JSON is valid
+// YAML, and encoding it leaves no room for injected keys.
+func composeFor(r RunReq, s State) (string, int, error) {
+	if !reImage.MatchString(r.Image) {
+		return "", 0, errors.New("映像檔名稱不正確，例如 nginx:latest")
+	}
+	esc := func(v string) string { return strings.ReplaceAll(v, "$", "$$") }
+	svc := map[string]any{"image": r.Image}
+	switch r.Restart {
+	case "no", "always", "unless-stopped", "on-failure":
+		svc["restart"] = r.Restart
+	default:
+		return "", 0, errors.New("重新啟動方式不正確")
+	}
+	web := 0
+	ports := []string{}
+	for _, p := range r.Ports {
+		if p.Host < 1 || p.Host > 65535 || p.Container < 1 || p.Container > 65535 || p.Proto != "tcp" && p.Proto != "udp" {
+			return "", 0, errors.New("連接埠不正確")
+		}
+		if web == 0 && p.Proto == "tcp" {
+			web = p.Host
+		}
+		ports = append(ports, fmt.Sprintf("%d:%d/%s", p.Host, p.Container, p.Proto))
+	}
+	if r.Host {
+		svc["network_mode"], web = "host", 0
+	} else if len(ports) > 0 {
+		svc["ports"] = ports
+	}
+	vols := []map[string]any{}
+	for i, m := range r.Mounts {
+		if !strings.HasPrefix(m.Path, "/") || path.Clean(m.Path) == "/" || oneLine("路徑", m.Path) != nil {
+			return "", 0, errors.New("容器內的路徑要以 / 開頭")
+		}
+		src := fmt.Sprintf("./data%d", i+1)
+		if m.Share != "" {
+			h := s.share(m.Share)
+			if h == nil || shareLocked(*h) {
+				return "", 0, fmt.Errorf("共享資料夾「%s」無法使用", m.Share)
+			}
+			src = h.path()
+		}
+		vols = append(vols, map[string]any{"type": "bind", "source": src, "target": esc(m.Path), "read_only": m.RO, "bind": map[string]bool{"create_host_path": true}})
+	}
+	if len(vols) > 0 {
+		svc["volumes"] = vols
+	}
+	env := map[string]string{}
+	for _, e := range r.Env {
+		if !reEnv.MatchString(e.Key) {
+			return "", 0, fmt.Errorf("環境變數名稱不正確：%s", e.Key)
+		}
+		env[e.Key] = esc(e.Val)
+	}
+	if len(env) > 0 {
+		svc["environment"] = env
+	}
+	if c := strings.TrimSpace(r.Command); c != "" {
+		svc["command"] = esc(c)
+	}
+	if r.MemMB > 0 {
+		svc["mem_limit"] = fmt.Sprintf("%dm", r.MemMB)
+	}
+	if r.CPUs != "" {
+		if !reCPUs.MatchString(r.CPUs) {
+			return "", 0, errors.New("處理器上限不正確，例如 1.5")
+		}
+		svc["cpus"] = r.CPUs
+	}
+	b, err := json.MarshalIndent(map[string]any{"services": map[string]any{"app": svc}}, "", "  ")
+	return string(b), web, err
+}
+
+func deployContainer(r RunReq, by string) (*Job, error) {
+	text, web, err := composeFor(r, view())
+	if err != nil {
+		return nil, err
+	}
+	if _, err := appFS.ReadFile("apps/" + r.Name + ".yml"); err == nil {
+		return nil, errors.New("這個名稱保留給應用中心，請換一個")
+	}
+	return installApp(AppReq{ID: r.Name, Volume: r.Volume, Port: web, Compose: text}, by)
+}
+
+func dockerLines(args ...string) ([]map[string]any, error) {
+	out, err := runOpt(cmdOpt{Timeout: 40 * time.Second}, "docker", args...)
+	if err != nil {
+		return nil, err
+	}
+	r := []map[string]any{}
+	for _, l := range strings.Split(out, "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(l), &m) == nil && m != nil {
+			r = append(r, m)
+		}
+	}
+	return r, nil
+}
+
+func pullImage(ref string) (*Job, error) {
+	if !reImage.MatchString(ref) {
+		return nil, errors.New("映像檔名稱不正確，例如 nginx:latest")
+	}
+	return startJob("下載映像檔 "+ref, func(log func(string)) error {
+		_, err := runOpt(cmdOpt{Timeout: 2 * time.Hour, Log: log}, "docker", "pull", "-q", ref)
+		return err
+	}), nil
+}
+
+var reImgID = regexp.MustCompile(`^(sha256:)?[0-9a-f]{12,64}$`)
+
+func removeImage(id string) error {
+	if !reImgID.MatchString(id) {
+		return errors.New("映像檔編號不正確")
+	}
+	_, err := run("docker", "rmi", id)
+	return err
+}

@@ -1,0 +1,10 @@
+# name: Home Assistant
+# desc: 智慧家庭中心
+# port: 8123
+services:
+  app:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    restart: unless-stopped
+    environment: { TZ: "{{tz}}" }
+    ports: ["{{port}}:8123"]
+    volumes: ["./config:/config"]

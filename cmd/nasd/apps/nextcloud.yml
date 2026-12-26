@@ -1,0 +1,11 @@
+# name: Nextcloud
+# desc: 線上文件、行事曆、聯絡人、團隊協作
+# like: Synology Office、Calendar、Contacts
+# port: 8081
+services:
+  app:
+    image: nextcloud:stable
+    restart: unless-stopped
+    environment: { TZ: "{{tz}}" }
+    ports: ["{{port}}:80"]
+    volumes: ["./html:/var/www/html"]

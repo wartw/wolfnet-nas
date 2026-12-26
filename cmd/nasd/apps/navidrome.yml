@@ -1,0 +1,11 @@
+# name: Navidrome
+# desc: 音樂串流，支援 Subsonic 手機程式
+# like: Audio Station
+# port: 4533
+services:
+  app:
+    image: navidrome/navidrome:latest
+    restart: unless-stopped
+    environment: { TZ: "{{tz}}" }
+    ports: ["{{port}}:4533"]
+    volumes: ["./data:/data", "{{share:media:ro}}:/music:ro"]

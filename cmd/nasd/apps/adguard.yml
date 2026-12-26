@@ -1,0 +1,11 @@
+# name: AdGuard Home
+# desc: 全家擋廣告的 DNS 伺服器。會用到 53 埠，NAS 的 IP 要設為固定
+# like: DNS Server
+# port: 3000
+services:
+  app:
+    image: adguard/adguardhome:latest
+    restart: unless-stopped
+    environment: { TZ: "{{tz}}" }
+    ports: ["{{port}}:3000", "{{ip}}:53:53", "{{ip}}:53:53/udp"]
+    volumes: ["./work:/opt/adguardhome/work", "./conf:/opt/adguardhome/conf"]

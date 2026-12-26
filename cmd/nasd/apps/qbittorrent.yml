@@ -1,0 +1,11 @@
+# name: qBittorrent
+# desc: BT 下載。第一次登入的密碼在容器記錄裡
+# like: Download Station
+# port: 8080
+services:
+  app:
+    image: linuxserver/qbittorrent:latest
+    restart: unless-stopped
+    environment: { TZ: "{{tz}}", PUID: "{{uid}}", PGID: "{{gid}}", WEBUI_PORT: "{{port}}" }
+    ports: ["{{port}}:{{port}}", "6881:6881", "6881:6881/udp"]
+    volumes: ["./config:/config", "{{share:downloads}}:/downloads"]

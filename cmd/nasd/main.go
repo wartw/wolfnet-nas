@@ -1,0 +1,1077 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"embed"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	"math/big"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"os/user"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var version = "0.1.0"
+
+//go:embed web
+var webFS embed.FS
+
+func main() {
+	var err error
+	if len(os.Args) > 1 && os.Args[1] == "worker" {
+		err = workerMain()
+	} else if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println(version)
+	} else if len(os.Args) > 2 && os.Args[1] == "reset-password" {
+		err = resetPassword(os.Args[2])
+	} else {
+		err = serve()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "nasd:", err)
+		os.Exit(1)
+	}
+}
+
+// resetPassword is the way back in for someone with console access.
+func resetPassword(name string) error {
+	if err := loadState(); err != nil {
+		return err
+	}
+	s := view()
+	u := s.user(name)
+	if u == nil {
+		return errors.New("找不到帳號")
+	}
+	p := randID(10)
+	r := UserReq{User: *u, Password: p}
+	r.Disabled = false
+	if err := saveUser(r, false); err != nil {
+		return err
+	}
+	if err := update(func(s *State) error { s.user(name).TOTP = ""; return nil }); err != nil {
+		return err
+	}
+	run("systemctl", "restart", "nasd")
+	fmt.Println("新密碼：", p)
+	return nil
+}
+
+func ids(name string) (string, string, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return "", "", err
+	}
+	return u.Uid, u.Gid, nil
+}
+
+// ---- HTTP helpers ----
+
+func fail(w http.ResponseWriter, code int, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+type call struct {
+	*http.Request
+	w http.ResponseWriter
+	u *User
+}
+
+func (c *call) body(v any) error {
+	d := json.NewDecoder(http.MaxBytesReader(c.w, c.Body, 1<<20))
+	if err := d.Decode(v); err != nil {
+		return errors.New("送出的資料格式不正確")
+	}
+	return nil
+}
+
+type handler func(*call) (any, error)
+
+// guarded checks the session, the role and, for changes, a header that other
+// web sites cannot send (cross-site request forgery).
+func guarded(admin bool, fn func(w http.ResponseWriter, r *http.Request, u *User)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("X-NAS") != "1" {
+			fail(w, 403, errors.New("要求被拒絕"))
+			return
+		}
+		u := sessionUser(r)
+		if u == nil {
+			fail(w, 401, errors.New("請先登入"))
+			return
+		}
+		if admin && !u.Admin {
+			fail(w, 403, errors.New("需要管理員權限"))
+			return
+		}
+		fn(w, r, u)
+	}
+}
+
+func api(admin bool, h handler) http.HandlerFunc {
+	return guarded(admin, func(w http.ResponseWriter, r *http.Request, u *User) {
+		v, err := h(&call{r, w, u})
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		if v == nil {
+			v = map[string]bool{"ok": true}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(v)
+	})
+}
+
+func done(err error) (any, error) { return nil, err }
+
+func publicUser(u User) User {
+	if u.TOTP != "" {
+		u.TOTP = "on"
+	}
+	u.Hash = ""
+	return u
+}
+
+func audit(c *call, msg string) {
+	event("info", fmt.Sprintf("%s（%s）%s", c.u.Name, clientIP(c.Request), msg))
+}
+
+// ---- routes ----
+
+func routes() http.Handler {
+	m := http.NewServeMux()
+	web, _ := fs.Sub(webFS, "web")
+	static := http.FileServerFS(web)
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" && r.Method != "HEAD" {
+			http.Error(w, "Method Not Allowed", 405)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		static.ServeHTTP(w, r)
+	})
+	m.HandleFunc("GET /api/hello", func(w http.ResponseWriter, r *http.Request) {
+		host, _ := os.Hostname()
+		out := map[string]any{"host": host, "setup": len(view().Users) == 0}
+		if u := sessionUser(r); u != nil {
+			out["user"] = publicUser(*u)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		wjson(w, out)
+	})
+	m.HandleFunc("POST /api/setup", setup)
+	m.HandleFunc("POST /api/login", login)
+	m.HandleFunc("POST /api/logout", guarded(false, func(w http.ResponseWriter, r *http.Request, u *User) {
+		c, _ := r.Cookie("nas_sid")
+		sessions.Lock()
+		delete(sessions.m, c.Value)
+		sessions.Unlock()
+		wjson(w, map[string]bool{"ok": true})
+	}))
+
+	get := func(p string, admin bool, h handler) { m.HandleFunc("GET /api/"+p, api(admin, h)) }
+	post := func(p string, admin bool, h handler) { m.HandleFunc("POST /api/"+p, api(admin, h)) }
+	del := func(p string, h handler) { m.HandleFunc("DELETE /api/"+p, api(true, h)) }
+
+	// Own account
+	post("me/password", false, func(c *call) (any, error) {
+		var q struct{ Old, New string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		key := "帳號 " + c.u.Name
+		if blocked(key) {
+			return nil, errors.New("嘗試次數太多，請稍後再試")
+		}
+		if verify(c.u.Name, q.Old) == nil {
+			failed(key, "驗證密碼")
+			return nil, errors.New("目前的密碼不正確")
+		}
+		if q.New == "" {
+			return nil, errors.New("請輸入新密碼")
+		}
+		return done(saveUser(UserReq{User: *c.u, Password: q.New}, false))
+	})
+	post("me/totp", false, func(c *call) (any, error) {
+		var q struct{ Secret, Code, Password string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if verify(c.u.Name, q.Password) == nil {
+			return nil, errors.New("密碼不正確")
+		}
+		if q.Secret != "" && !checkTOTP(q.Secret, q.Code) {
+			return nil, errors.New("驗證碼不正確，請確認手機時間")
+		}
+		return done(update(func(s *State) error { s.user(c.u.Name).TOTP = strings.ToUpper(q.Secret); return nil }))
+	})
+
+	// System
+	get("overview", false, func(c *call) (any, error) {
+		o := overview()
+		if !c.u.Admin {
+			return map[string]any{"host": o["host"], "version": version}, nil
+		}
+		return o, nil
+	})
+	get("jobs", true, func(*call) (any, error) { return listJobs(), nil })
+	get("events", true, func(*call) (any, error) { return recentEvents(300), nil })
+	get("journal", true, func(c *call) (any, error) {
+		unit := c.FormValue("unit")
+		if !slices.Contains([]string{"nasd", "smbd", "nfs-server", "vsftpd", "ssh", "nas-s3", "docker", "kernel"}, unit) {
+			return nil, errors.New("沒有這個記錄")
+		}
+		a := []string{"-n", "300", "--no-pager", "-o", "short-iso"}
+		if unit == "kernel" {
+			a = append(a, "-k")
+		} else {
+			a = append(a, "-u", unit)
+		}
+		out, err := run("journalctl", a...)
+		return map[string]string{"text": out}, err
+	})
+	post("power", true, func(c *call) (any, error) {
+		var q struct{ Action string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if q.Action != "reboot" && q.Action != "poweroff" {
+			return nil, errors.New("不支援的操作")
+		}
+		audit(c, map[string]string{"reboot": "重新開機", "poweroff": "關機"}[q.Action])
+		_, err := run("systemctl", q.Action)
+		return nil, err
+	})
+	post("hostname", true, func(c *call) (any, error) {
+		var q struct{ Name string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if !reUser.MatchString(strings.ToLower(q.Name)) || len(q.Name) > 15 || strings.Contains(q.Name, "_") {
+			return nil, errors.New("主機名稱只能用英文、數字和 -，最多 15 字")
+		}
+		_, err := run("hostnamectl", "set-hostname", q.Name)
+		return nil, err
+	})
+	get("notify", true, func(*call) (any, error) { n := view().Notify; n.SMTPPass = ""; return n, nil })
+	post("notify", true, func(c *call) (any, error) {
+		var q struct {
+			Notify
+			Test bool `json:"test"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		n := q.Notify
+		if err := oneLine("通知設定", n.Webhook+n.SMTPHost+n.SMTPUser+n.From+n.To); err != nil {
+			return nil, err
+		}
+		if n.Webhook != "" {
+			if u, err := url.Parse(n.Webhook); err != nil || u.Scheme != "https" && u.Scheme != "http" {
+				return nil, errors.New("Webhook 網址不正確")
+			}
+		}
+		if n.SMTPPass == "" {
+			n.SMTPPass = view().Notify.SMTPPass
+		}
+		if err := update(func(s *State) error { s.Notify = n; return nil }); err != nil {
+			return nil, err
+		}
+		if q.Test {
+			return done(notify(n, Event{time.Now(), "info", "這是一則測試通知"}))
+		}
+		return nil, nil
+	})
+
+	// Storage
+	get("disks", true, func(*call) (any, error) { return listDisks() })
+	get("levels", true, func(*call) (any, error) { return levels, nil })
+	get("volumes", true, func(*call) (any, error) {
+		out := []VolumeInfo{}
+		for _, v := range view().Volumes {
+			out = append(out, volumeInfo(v))
+		}
+		return out, nil
+	})
+	post("volumes", true, func(c *call) (any, error) {
+		var q VolumeReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "建立儲存空間")
+		return createVolume(q)
+	})
+	post("volumes/{name}/disk", true, func(c *call) (any, error) {
+		var q DiskOp
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更 "+c.PathValue("name")+" 的硬碟："+q.Action)
+		return volumeDiskOp(c.PathValue("name"), q)
+	})
+	post("volumes/{name}/scrub", true, func(c *call) (any, error) { return done(scrubVolume(c.PathValue("name"))) })
+	del("volumes/{name}", func(c *call) (any, error) {
+		if c.FormValue("confirm") != c.PathValue("name") {
+			return nil, errors.New("請輸入儲存空間名稱以確認刪除")
+		}
+		audit(c, "刪除儲存空間 "+c.PathValue("name"))
+		return deleteVolume(c.PathValue("name"))
+	})
+
+	// Shares and snapshots
+	get("shares", true, func(*call) (any, error) {
+		type info struct {
+			Share
+			Locked   bool `json:"locked"`
+			Snapshot bool `json:"snapshot"`
+		}
+		s := view()
+		out := []info{}
+		for _, h := range s.Shares {
+			v := s.volume(h.Volume)
+			out = append(out, info{h, shareLocked(h), v != nil && (v.FS == "zfs" || v.FS == "btrfs")})
+		}
+		return out, nil
+	})
+	type shareReq struct {
+		Share
+		Create     bool   `json:"create"`
+		Passphrase string `json:"passphrase"`
+	}
+	post("shares", true, func(c *call) (any, error) {
+		var q shareReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if q.Create {
+			audit(c, "建立共享資料夾 "+q.Name)
+			return done(createShare(q.Share, q.Passphrase))
+		}
+		audit(c, "修改共享資料夾 "+q.Name)
+		return done(updateShare(q.Share))
+	})
+	del("shares/{name}", func(c *call) (any, error) {
+		if c.FormValue("confirm") != c.PathValue("name") {
+			return nil, errors.New("請輸入資料夾名稱以確認刪除")
+		}
+		audit(c, "刪除共享資料夾 "+c.PathValue("name"))
+		return done(deleteShare(c.PathValue("name")))
+	})
+	post("shares/{name}/lock", true, func(c *call) (any, error) {
+		var q struct {
+			Lock       bool
+			Passphrase string
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(lockShare(c.PathValue("name"), q.Lock, q.Passphrase))
+	})
+	get("shares/{name}/snapshots", true, func(c *call) (any, error) { return listSnaps(c.PathValue("name")) })
+	post("shares/{name}/snapshots", true, func(c *call) (any, error) {
+		_, err := takeSnap(c.PathValue("name"), false)
+		return nil, err
+	})
+	post("shares/{name}/snapshots/{snap}/restore", true, func(c *call) (any, error) {
+		audit(c, "還原快照 "+c.PathValue("name"))
+		return restoreSnap(c.PathValue("name"), c.PathValue("snap"))
+	})
+	del("shares/{name}/snapshots/{snap}", func(c *call) (any, error) {
+		return done(deleteSnap(c.PathValue("name"), c.PathValue("snap")))
+	})
+
+	// Accounts
+	get("users", true, func(*call) (any, error) {
+		out := []User{}
+		for _, u := range view().Users {
+			out = append(out, publicUser(u))
+		}
+		return out, nil
+	})
+	post("users", true, func(c *call) (any, error) {
+		var q struct {
+			UserReq
+			Create    bool `json:"create"`
+			ResetTOTP bool `json:"resetTotp"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存帳號 "+q.Name)
+		if err := saveUser(q.UserReq, q.Create); err != nil {
+			return nil, err
+		}
+		if q.ResetTOTP {
+			if err := update(func(s *State) error { s.user(q.Name).TOTP = ""; return nil }); err != nil {
+				return nil, err
+			}
+		}
+		opMu.Lock()
+		defer opMu.Unlock()
+		return done(applyServices())
+	})
+	del("users/{name}", func(c *call) (any, error) {
+		if c.PathValue("name") == c.u.Name {
+			return nil, errors.New("不能刪除自己")
+		}
+		audit(c, "刪除帳號 "+c.PathValue("name"))
+		return done(deleteUser(c.PathValue("name")))
+	})
+	get("groups", true, func(*call) (any, error) { return append([]Group{}, view().Groups...), nil })
+	post("groups", true, func(c *call) (any, error) {
+		var q struct {
+			Group
+			Create bool `json:"create"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(saveGroup(q.Group, q.Create))
+	})
+	del("groups/{name}", func(c *call) (any, error) { return done(deleteGroup(c.PathValue("name"))) })
+
+	// File services
+	get("services", true, func(*call) (any, error) { return view().Services, nil })
+	post("services", true, func(c *call) (any, error) {
+		var q Services
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if !reWorkgroup.MatchString(q.Workgroup) {
+			return nil, errors.New("工作群組名稱不正確")
+		}
+		audit(c, "變更檔案服務設定")
+		opMu.Lock()
+		defer opMu.Unlock()
+		if err := update(func(s *State) error { s.Services = q; return nil }); err != nil {
+			return nil, err
+		}
+		return done(applyServices())
+	})
+
+	// S3
+	get("s3", true, func(*call) (any, error) {
+		c := view().S3
+		c.RootAccess, c.RootSecret = "", ""
+		if c.Keys == nil {
+			c.Keys = []S3Key{}
+		}
+		out := map[string]any{"conf": c, "running": unitActive("nas-s3"), "buckets": []Bucket{}}
+		if c.Enabled {
+			if b, err := listBuckets(); err == nil {
+				out["buckets"] = b
+			} else {
+				out["error"] = err.Error()
+			}
+		}
+		return out, nil
+	})
+	post("s3", true, func(c *call) (any, error) {
+		var q S3Conf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更 S3 設定")
+		return done(saveS3(q))
+	})
+	post("s3/keys", true, func(c *call) (any, error) {
+		var q struct{ User, Role string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "為 "+q.User+" 建立 S3 金鑰")
+		return addS3Key(q.User, q.Role)
+	})
+	del("s3/keys/{key}", func(c *call) (any, error) { return done(delS3Key(c.PathValue("key"))) })
+	post("s3/buckets", true, func(c *call) (any, error) {
+		var q struct{ Name, Owner string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(addBucket(q.Name, q.Owner))
+	})
+
+	// Backup and schedules
+	get("remotes", true, func(*call) (any, error) {
+		rs := append([]Remote{}, view().Remotes...)
+		for i := range rs {
+			for _, f := range findRemoteType(rs[i].Type).Fields {
+				if f.Secret {
+					delete(rs[i].Params, f.Key)
+				}
+			}
+		}
+		return map[string]any{"remotes": rs, "types": remoteTypes, "providers": providers()}, nil
+	})
+	post("remotes", true, func(c *call) (any, error) {
+		var q Remote
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(saveRemote(q))
+	})
+	get("remotes/{id}/ls", true, func(c *call) (any, error) { return rcloneLS(c.PathValue("id"), c.FormValue("path")) })
+	del("remotes/{id}", func(c *call) (any, error) { return done(deleteRemote(c.PathValue("id"))) })
+	get("tasks", true, func(*call) (any, error) {
+		ts := append([]Task{}, view().Tasks...)
+		for i := range ts {
+			ts[i].Password = ""
+		}
+		return ts, nil
+	})
+	post("tasks", true, func(c *call) (any, error) {
+		var q Task
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存排程 "+q.Name)
+		return done(saveTask(q))
+	})
+	post("tasks/{id}/run", true, func(c *call) (any, error) { return runTask(c.PathValue("id")) })
+	get("tasks/{id}/password", true, func(c *call) (any, error) {
+		t, err := backupTask(c.PathValue("id"))
+		audit(c, "查看備份密碼 "+t.Name)
+		return map[string]string{"password": t.Password}, err
+	})
+	get("tasks/{id}/versions", true, func(c *call) (any, error) { return backupVersions(c.PathValue("id")) })
+	post("tasks/{id}/restore", true, func(c *call) (any, error) {
+		var q struct{ Version, Share string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return restoreBackup(c.PathValue("id"), q.Version, q.Share)
+	})
+	del("tasks/{id}", func(c *call) (any, error) {
+		return done(update(func(s *State) error {
+			s.Tasks = slices.DeleteFunc(s.Tasks, func(t Task) bool { return t.ID == c.PathValue("id") })
+			return nil
+		}))
+	})
+
+	// Apps and containers
+	get("apps", true, func(*call) (any, error) {
+		need := map[string][]string{}
+		es, _ := fs.ReadDir(appFS, "apps")
+		for _, e := range es {
+			b, _ := appFS.ReadFile("apps/" + e.Name())
+			need[strings.TrimSuffix(e.Name(), ".yml")] = appShares(string(b))
+		}
+		return map[string]any{"apps": listApps(), "shares": need, "docker": unitActive("docker")}, nil
+	})
+	post("apps", true, func(c *call) (any, error) {
+		var q AppReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "安裝應用程式 "+q.ID)
+		return installApp(q, c.u.Name)
+	})
+	post("apps/{id}/{act}", true, func(c *call) (any, error) {
+		audit(c, "應用程式 "+c.PathValue("id")+"："+c.PathValue("act"))
+		return appAction(c.PathValue("id"), c.PathValue("act"))
+	})
+	get("containers", true, func(*call) (any, error) { return dockerPS() })
+	post("containers/{id}/{act}", true, func(c *call) (any, error) {
+		out, err := containerAction(c.PathValue("id"), c.PathValue("act"))
+		return map[string]string{"text": out}, err
+	})
+
+	get("apps/{id}/compose", true, func(c *call) (any, error) {
+		t, err := readCompose(c.PathValue("id"))
+		return map[string]string{"text": t}, err
+	})
+	m.HandleFunc("PUT /api/apps/{id}/compose", api(true, func(c *call) (any, error) {
+		var q struct{ Text string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "修改並重新部署 "+c.PathValue("id"))
+		return redeploy(c.PathValue("id"), q.Text)
+	}))
+	post("containers", true, func(c *call) (any, error) {
+		var q RunReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "部署容器 "+q.Name)
+		return deployContainer(q, c.u.Name)
+	})
+	get("containers/stats", true, func(*call) (any, error) {
+		return dockerLines("stats", "--no-stream", "--no-trunc", "--format", "{{json .}}")
+	})
+	get("images", true, func(*call) (any, error) { return dockerLines("images", "--no-trunc", "--format", "{{json .}}") })
+	post("images", true, func(c *call) (any, error) {
+		var q struct{ Image string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return pullImage(strings.TrimSpace(q.Image))
+	})
+	post("images/prune", true, func(*call) (any, error) {
+		out, err := run("docker", "image", "prune", "-a", "-f")
+		return map[string]string{"text": lastLines(out, 1)}, err
+	})
+	del("images/{id}", func(c *call) (any, error) { return done(removeImage(c.PathValue("id"))) })
+
+	// Block storage
+	get("san", true, func(*call) (any, error) {
+		s := view()
+		c := s.SAN
+		for i := range c.Hosts {
+			c.Hosts[i].Pass = ""
+		}
+		out := map[string]any{"conf": c, "fc": fcPorts(), "net": interfaces(), "sessions": sanSessions(s)}
+		if c.Enabled {
+			out["problem"] = sanProblem(s)
+		}
+		return out, nil
+	})
+	post("san", true, func(c *call) (any, error) {
+		var q SAN
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更 SAN 設定")
+		return done(saveSAN(q))
+	})
+	post("san/luns", true, func(c *call) (any, error) {
+		var q LUN
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "建立 LUN "+q.Name)
+		return done(addLUN(q))
+	})
+	post("san/luns/{name}/grow", true, func(c *call) (any, error) {
+		var q struct{ SizeGB int }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(growLUN(c.PathValue("name"), q.SizeGB))
+	})
+	del("san/luns/{name}", func(c *call) (any, error) {
+		if c.FormValue("confirm") != c.PathValue("name") {
+			return nil, errors.New("請輸入 LUN 名稱以確認刪除")
+		}
+		audit(c, "刪除 LUN "+c.PathValue("name"))
+		return done(deleteLUN(c.PathValue("name")))
+	})
+	post("san/hosts", true, func(c *call) (any, error) {
+		var q struct {
+			SANHost
+			Create bool `json:"create"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存 SAN 主機 "+q.Name)
+		return saveHost(q.SANHost, q.Create)
+	})
+	get("san/hosts/{id}/secret", true, func(c *call) (any, error) {
+		for _, h := range view().SAN.Hosts {
+			if h.ID == c.PathValue("id") {
+				audit(c, "查看 SAN 主機密碼 "+h.Name)
+				return h, nil
+			}
+		}
+		return nil, errors.New("找不到主機")
+	})
+	del("san/hosts/{id}", func(c *call) (any, error) {
+		audit(c, "移除 SAN 主機 "+c.PathValue("id"))
+		return done(deleteHost(c.PathValue("id")))
+	})
+
+	// UPS
+	get("ups", true, func(*call) (any, error) {
+		c := view().UPS
+		if c.Mode == "" {
+			c.Mode = "off"
+		}
+		c.Pass, c.Local = "", ""
+		upsNow.Lock()
+		defer upsNow.Unlock()
+		return map[string]any{"conf": c, "state": upsNow.s, "drivers": upsDrivers[:len(upsDrivers)-1]}, nil
+	})
+	post("ups/scan", true, func(*call) (any, error) { return map[string]string{"driver": scanUPS()}, nil })
+	post("ups", true, func(c *call) (any, error) {
+		var q UPSConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更 UPS 設定")
+		return done(saveUPS(q))
+	})
+
+	// Files: handled by the worker that runs as the signed-in person
+	m.HandleFunc("/api/files/{op}", guarded(false, func(w http.ResponseWriter, r *http.Request, u *User) {
+		asUser(w, r, u.Name, "/"+r.PathValue("op"), nil)
+	}))
+	m.HandleFunc("/dav/", func(w http.ResponseWriter, r *http.Request) {
+		if !view().Services.WebDAV {
+			http.NotFound(w, r)
+			return
+		}
+		u := basicUser(r)
+		if u == nil {
+			w.Header().Set("WWW-Authenticate", `Basic realm="NAS", charset="UTF-8"`)
+			http.Error(w, "Unauthorized", 401)
+			return
+		}
+		asUser(w, r, u.Name, r.URL.Path, nil)
+	})
+
+	// Share links
+	get("links", false, func(c *call) (any, error) {
+		out := []Link{}
+		for _, l := range view().Links {
+			if l.User == c.u.Name || c.u.Admin {
+				l.HasPass, l.Hash = l.Hash != "", ""
+				out = append(out, l)
+			}
+		}
+		return out, nil
+	})
+	post("links", false, func(c *call) (any, error) {
+		var q struct {
+			Path, Password string
+			Days           int
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		q.Path = path.Clean("/" + q.Path)
+		if strings.Count(q.Path, "/") < 2 {
+			return nil, errors.New("不能分享整個共享資料夾，請選裡面的檔案或資料夾")
+		}
+		var e entry
+		if err := workerGet(c.u.Name, "/stat", url.Values{"path": {q.Path}}, &e); err != nil {
+			return nil, err
+		}
+		if q.Days < 1 || q.Days > 365 {
+			return nil, errors.New("有效天數請用 1 到 365")
+		}
+		l := Link{Token: randID(16), User: c.u.Name, Path: q.Path, Created: time.Now(), Expires: time.Now().AddDate(0, 0, q.Days)}
+		if q.Password != "" {
+			l.Hash = hashPass(q.Password)
+		}
+		err := update(func(s *State) error {
+			s.Links = slices.DeleteFunc(s.Links, func(l Link) bool { return time.Now().After(l.Expires) })
+			s.Links = append(s.Links, l)
+			return nil
+		})
+		audit(c, "分享 "+q.Path)
+		return map[string]string{"token": l.Token}, err
+	})
+	m.HandleFunc("DELETE /api/links/{token}", api(false, func(c *call) (any, error) {
+		return done(update(func(s *State) error {
+			s.Links = slices.DeleteFunc(s.Links, func(l Link) bool {
+				return l.Token == c.PathValue("token") && (l.User == c.u.Name || c.u.Admin)
+			})
+			return nil
+		}))
+	}))
+	m.HandleFunc("GET /s/{token}", linkPage)
+	m.HandleFunc("POST /s/{token}", linkPage)
+	return secure(m)
+}
+
+func secure(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		x := w.Header()
+		x.Set("X-Content-Type-Options", "nosniff")
+		x.Set("X-Frame-Options", "SAMEORIGIN")
+		x.Set("Referrer-Policy", "no-referrer")
+		if !strings.HasPrefix(r.URL.Path, "/api/files/") {
+			x.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func setup(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-NAS") != "1" || len(view().Users) > 0 {
+		fail(w, 403, errors.New("系統已經設定過了"))
+		return
+	}
+	var q struct{ Name, Password string }
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil {
+		fail(w, 400, errors.New("送出的資料格式不正確"))
+		return
+	}
+	err := saveUser(UserReq{User: User{Name: q.Name, Admin: true}, Password: q.Password}, true)
+	if err == nil {
+		opMu.Lock()
+		err = applyServices()
+		opMu.Unlock()
+	}
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
+	newSession(w, q.Name)
+	event("info", "建立第一個管理員 "+q.Name)
+	wjson(w, map[string]bool{"ok": true})
+}
+
+func login(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if r.Header.Get("X-NAS") != "1" {
+		fail(w, 403, errors.New("要求被拒絕"))
+		return
+	}
+	if blocked(ip) {
+		fail(w, 429, errors.New("登入失敗次數太多，請 30 分鐘後再試"))
+		return
+	}
+	var q struct{ Name, Password, Code string }
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil {
+		fail(w, 400, errors.New("送出的資料格式不正確"))
+		return
+	}
+	u := verify(q.Name, q.Password)
+	if u == nil {
+		failed(ip, "登入")
+		fail(w, 401, errors.New("帳號或密碼不正確"))
+		return
+	}
+	if u.TOTP != "" {
+		if q.Code == "" {
+			w.Header().Set("Content-Type", "application/json")
+			wjson(w, map[string]bool{"needCode": true})
+			return
+		}
+		if !checkTOTP(u.TOTP, q.Code) {
+			failed(ip, "登入")
+			fail(w, 401, errors.New("驗證碼不正確"))
+			return
+		}
+	}
+	cleared(ip)
+	newSession(w, u.Name)
+	event("info", u.Name+" 從 "+ip+" 登入")
+	wjson(w, map[string]bool{"ok": true})
+}
+
+var linkTmpl = template.Must(template.New("l").Parse(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Name}}</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;background:#eef2f1;color:#17302d;display:grid;place-items:center;min-height:100vh;margin:0}main{background:#fff;padding:32px;border-radius:14px;width:min(340px,80vw)}h1{font-size:19px;overflow-wrap:anywhere;margin:0 0 4px}p{margin:0 0 20px;color:#55706b}input,button{font:inherit;width:100%;box-sizing:border-box;padding:11px;border-radius:8px;border:1px solid #b9c9c5;margin-bottom:10px}button{background:#0c6b5e;color:#fff;border:0}.e{color:#a8321f}</style>
+<main><h1>{{.Name}}</h1><p>{{.Info}}</p>{{if .OK}}<form method="post">{{if .Pass}}<input type="password" name="password" placeholder="密碼" aria-label="密碼" required autofocus>{{end}}{{if .Err}}<p class="e">{{.Err}}</p>{{end}}<button>下載</button></form>{{end}}</main></html>`))
+
+func linkPage(w http.ResponseWriter, r *http.Request) {
+	type page struct {
+		Name, Info, Err string
+		OK, Pass        bool
+	}
+	show := func(code int, p page) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(code)
+		linkTmpl.Execute(w, p)
+	}
+	s := view()
+	i := slices.IndexFunc(s.Links, func(l Link) bool { return l.Token == r.PathValue("token") && time.Now().Before(l.Expires) })
+	if i < 0 {
+		show(404, page{Name: "連結已失效", Info: "這個分享連結不存在或已過期。"})
+		return
+	}
+	l := s.Links[i]
+	var e entry
+	if err := workerGet(l.User, "/stat", url.Values{"path": {l.Path}}, &e); err != nil {
+		show(404, page{Name: "檔案不存在", Info: "檔案可能已被移動或刪除。"})
+		return
+	}
+	info := fmt.Sprintf("%.1f MB", float64(e.Size)/1e6)
+	if e.Dir {
+		info = "資料夾，下載後為 ZIP 檔"
+	}
+	p := page{Name: e.Name, Info: info + "。有效到 " + l.Expires.Format("2006-01-02"), OK: true, Pass: l.Hash != ""}
+	if r.Method == "GET" {
+		show(200, p)
+		return
+	}
+	if l.Hash != "" {
+		key := clientIP(r) + "/" + l.Token
+		if blocked(key) {
+			p.Err = "嘗試次數太多，請稍後再試"
+			show(429, p)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+		if !checkPass(l.Hash, r.PostFormValue("password")) {
+			failed(key, "輸入分享密碼")
+			p.Err = "密碼不正確"
+			show(403, p)
+			return
+		}
+	}
+	r.Method, r.Body, r.ContentLength = "GET", http.NoBody, 0
+	to, q := "/get", url.Values{"path": {l.Path}, "dl": {"1"}}
+	if e.Dir {
+		to = "/zip"
+	}
+	asUser(w, r, l.User, to, q)
+}
+
+// ---- start ----
+
+func ensureCert() error {
+	d := filepath.Join(stateDir, "tls")
+	if _, err := os.Stat(d + "/cert.pem"); err == nil {
+		return nil
+	}
+	os.MkdirAll(d, 0o700)
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	host, _ := os.Hostname()
+	n, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	t := x509.Certificate{SerialNumber: n, Subject: pkix.Name{CommonName: host}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(2, 0, 0),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{host, host + ".local", "localhost"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}}
+	as, _ := net.InterfaceAddrs()
+	for _, a := range as {
+		if x, ok := a.(*net.IPNet); ok {
+			t.IPAddresses = append(t.IPAddresses, x.IP)
+		}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &t, &t, &k.PublicKey, k)
+	if err != nil {
+		return err
+	}
+	kb, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		return err
+	}
+	if err := writeFile(d+"/key.pem", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb})), 0o600); err != nil {
+		return err
+	}
+	return writeFile(d+"/cert.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), 0o644)
+}
+
+func serve() error {
+	if os.Getuid() != 0 {
+		return errors.New("必須以 root 執行")
+	}
+	os.Setenv("PATH", "/opt/nas/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	if err := loadState(); err != nil {
+		return fmt.Errorf("無法讀取設定：%w", err)
+	}
+	if err := ensureGroups(); err != nil {
+		return err
+	}
+	if err := ensureCert(); err != nil {
+		return err
+	}
+	lvmFilter()
+	os.RemoveAll(runDir)
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		return err
+	}
+	go func() {
+		opMu.Lock()
+		// The boot-time mount can run without a UTF-8 locale and then skips
+		// folders with non-ASCII names. Mounting again is harmless.
+		for _, v := range view().Volumes {
+			if v.Kind == "zfs" {
+				run("zfs", "mount", "-a")
+				break
+			}
+		}
+		if err := applyServices(); err != nil {
+			event("error", "套用檔案服務設定失敗："+err.Error())
+		}
+		if s := view(); s.S3.Enabled {
+			if err := startS3(); err != nil {
+				event("error", err.Error())
+			}
+		}
+		if err := applySAN(); err != nil {
+			event("error", "啟動區塊儲存失敗："+err.Error())
+		}
+		opMu.Unlock()
+		resumeGrow()
+		healthLoop()
+	}()
+	go sampler()
+	go scheduler()
+	go reapWorkers()
+	go upsLoop()
+
+	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}
+	srv := &http.Server{Addr: ":5001", Handler: routes(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: crt.get}}
+	redirect := &http.Server{Addr: ":5000", ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			h = r.Host
+		}
+		http.Redirect(w, r, "https://"+h+":5001"+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+	})}
+	errc := make(chan error, 2)
+	go func() { errc <- srv.ListenAndServeTLS("", "") }()
+	go func() { errc <- redirect.ListenAndServe() }()
+	event("info", "系統啟動，版本 "+version)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	select {
+	case err := <-errc:
+		return err
+	case <-sig:
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(ctx)
+		return nil
+	}
+}
+
+// tlsFiles reloads the certificate when the file changes, so a renewed
+// certificate needs no restart.
+type tlsFiles struct {
+	dir string
+	mod time.Time
+	c   *tls.Certificate
+}
+
+func (t *tlsFiles) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	certMu <- struct{}{}
+	defer func() { <-certMu }()
+	fi, err := os.Stat(t.dir + "/cert.pem")
+	if err != nil {
+		return nil, err
+	}
+	if t.c == nil || !fi.ModTime().Equal(t.mod) {
+		c, err := tls.LoadX509KeyPair(t.dir+"/cert.pem", t.dir+"/key.pem")
+		if err != nil {
+			if t.c != nil {
+				return t.c, nil
+			}
+			return nil, err
+		}
+		t.c, t.mod = &c, fi.ModTime()
+	}
+	return t.c, nil
+}
+
+var certMu = make(chan struct{}, 1)

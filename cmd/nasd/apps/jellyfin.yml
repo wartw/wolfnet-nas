@@ -1,0 +1,11 @@
+# name: Jellyfin
+# desc: 影片、音樂媒體庫，手機和電視都有播放程式
+# like: Video Station、飛牛影視
+# port: 8096
+services:
+  app:
+    image: jellyfin/jellyfin:latest
+    restart: unless-stopped
+    environment: { TZ: "{{tz}}" }
+    ports: ["{{port}}:8096"]
+    volumes: ["./config:/config", "./cache:/cache", "{{share:media:ro}}:/media:ro"]

@@ -1,0 +1,11 @@
+# name: Vaultwarden
+# desc: 密碼管理，相容 Bitwarden 程式。需另外設定 HTTPS 網址才能登入
+# like: C2 Password
+# port: 8222
+services:
+  app:
+    image: vaultwarden/server:latest
+    restart: unless-stopped
+    environment: { TZ: "{{tz}}" }
+    ports: ["{{port}}:80"]
+    volumes: ["./data:/data"]

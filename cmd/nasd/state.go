@@ -1,0 +1,313 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/base32"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+var stateDir = "/var/lib/nasd"
+
+type User struct {
+	Name     string   `json:"name"`
+	Desc     string   `json:"desc"`
+	Email    string   `json:"email"`
+	Admin    bool     `json:"admin"`
+	Disabled bool     `json:"disabled"`
+	Groups   []string `json:"groups"`
+	Hash     string   `json:"hash,omitempty"`
+	TOTP     string   `json:"totp,omitempty"`
+}
+
+type Group struct {
+	Name string `json:"name"`
+	Desc string `json:"desc"`
+}
+
+// Volume is one storage pool with one file system, mounted at /<Name>.
+type Volume struct {
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`  // md, zfs
+	Level string `json:"level"` // see storage.go
+	FS    string `json:"fs"`
+	UUID  string `json:"uuid"`
+	// Tag makes array and volume group names unique. A disk from an earlier
+	// "volume2" that comes back must not be taken for part of the new one.
+	Tag string `json:"tag"`
+}
+
+func (v Volume) md() string { return v.Name + "_" + v.Tag + "-" }
+func (v Volume) vg() string { return "nas_" + v.Name + "_" + v.Tag }
+
+type NFSRule struct {
+	Host    string `json:"host"`
+	RW      bool   `json:"rw"`
+	MapUser string `json:"mapUser"`
+}
+
+type Share struct {
+	Name        string            `json:"name"`
+	Desc        string            `json:"desc"`
+	Volume      string            `json:"volume"`
+	Perms       map[string]string `json:"perms"` // "u:name" / "g:name" -> rw, ro, none
+	Recycle     bool              `json:"recycle"`
+	Hidden      bool              `json:"hidden"`
+	TimeMachine bool              `json:"timeMachine"`
+	Encrypted   bool              `json:"encrypted"`
+	QuotaGB     int               `json:"quotaGB"`
+	NFS         []NFSRule         `json:"nfs"`
+}
+
+type Remote struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Type   string            `json:"type"`
+	Params map[string]string `json:"params"`
+}
+
+type Schedule struct {
+	Every string `json:"every"` // manual, hourly, daily, weekly, monthly
+	Hour  int    `json:"hour"`
+	Min   int    `json:"min"`
+	Dow   int    `json:"dow"`
+	Dom   int    `json:"dom"`
+}
+
+type Task struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Type     string    `json:"type"` // snapshot, sync, backup, scrub, smart, script
+	Enabled  bool      `json:"enabled"`
+	Schedule Schedule  `json:"schedule"`
+	Shares   []string  `json:"shares"`
+	Volume   string    `json:"volume"`
+	Remote   string    `json:"remote"`
+	Path     string    `json:"path"`
+	Dir      string    `json:"dir"`  // up, down
+	Mode     string    `json:"mode"` // copy, sync
+	Keep     int       `json:"keep"`
+	Script   string    `json:"script"`
+	Password string    `json:"password,omitempty"`
+	LastRun  time.Time `json:"lastRun"`
+	LastOK   bool      `json:"lastOK"`
+	LastMsg  string    `json:"lastMsg"`
+}
+
+type Link struct {
+	Token   string    `json:"token"`
+	User    string    `json:"user"`
+	Path    string    `json:"path"`
+	Hash    string    `json:"hash,omitempty"`
+	HasPass bool      `json:"hasPass"`
+	Expires time.Time `json:"expires"`
+	Created time.Time `json:"created"`
+}
+
+type S3Key struct {
+	Access string `json:"access"`
+	Secret string `json:"secret,omitempty"`
+	User   string `json:"user"`
+	Role   string `json:"role"`
+}
+
+type S3Conf struct {
+	Enabled    bool    `json:"enabled"`
+	Share      string  `json:"share"`
+	Port       int     `json:"port"`
+	Region     string  `json:"region"`
+	TLS        bool    `json:"tls"`
+	Domain     string  `json:"domain"`
+	RootAccess string  `json:"rootAccess,omitempty"`
+	RootSecret string  `json:"rootSecret,omitempty"`
+	Keys       []S3Key `json:"keys"`
+}
+
+type Services struct {
+	SMB       bool   `json:"smb"`
+	NFS       bool   `json:"nfs"`
+	FTP       bool   `json:"ftp"`
+	SFTP      bool   `json:"sftp"`
+	WebDAV    bool   `json:"webdav"`
+	Workgroup string `json:"workgroup"`
+	SMBEnc    bool   `json:"smbEncrypt"`
+}
+
+type Notify struct {
+	Webhook  string `json:"webhook"`
+	SMTPHost string `json:"smtpHost"`
+	SMTPPort int    `json:"smtpPort"`
+	SMTPUser string `json:"smtpUser"`
+	SMTPPass string `json:"smtpPass"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+}
+
+type App struct {
+	ID      string `json:"id"`
+	Volume  string `json:"volume"`
+	Port    int    `json:"port"`
+	Compose string `json:"compose"`
+}
+
+type State struct {
+	Users    []User   `json:"users"`
+	Groups   []Group  `json:"groups"`
+	Volumes  []Volume `json:"volumes"`
+	Shares   []Share  `json:"shares"`
+	Remotes  []Remote `json:"remotes"`
+	Tasks    []Task   `json:"tasks"`
+	Links    []Link   `json:"links"`
+	S3       S3Conf   `json:"s3"`
+	Services Services `json:"services"`
+	Notify   Notify   `json:"notify"`
+	Apps     []App    `json:"apps"`
+	SAN      SAN      `json:"san"`
+	UPS      UPSConf  `json:"ups"`
+}
+
+var (
+	stMu sync.RWMutex
+	st   State
+	// opMu serialises operations that change the operating system
+	// (disks, accounts, shares) so that two requests cannot interleave.
+	opMu sync.Mutex
+)
+
+func loadState() error {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	st = State{Services: Services{SMB: true, Workgroup: "WORKGROUP"}, S3: S3Conf{Port: 7070, Region: "us-east-1"}}
+	b, err := os.ReadFile(filepath.Join(stateDir, "state.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &st)
+}
+
+// view reads the state; the copy is safe to use after the lock is released.
+func view() State {
+	stMu.RLock()
+	defer stMu.RUnlock()
+	b, _ := json.Marshal(&st)
+	var c State
+	json.Unmarshal(b, &c)
+	return c
+}
+
+// update changes the state and saves it. A failed change leaves it as it was.
+func update(fn func(*State) error) error {
+	stMu.Lock()
+	defer stMu.Unlock()
+	b, _ := json.Marshal(&st)
+	var c State
+	json.Unmarshal(b, &c)
+	if err := fn(&c); err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(&c, "", " ")
+	if err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(stateDir, "state.json"), string(out), 0o600); err != nil {
+		return err
+	}
+	st = c
+	return nil
+}
+
+func (s *State) user(n string) *User {
+	for i := range s.Users {
+		if s.Users[i].Name == n {
+			return &s.Users[i]
+		}
+	}
+	return nil
+}
+func (s *State) group(n string) *Group {
+	for i := range s.Groups {
+		if s.Groups[i].Name == n {
+			return &s.Groups[i]
+		}
+	}
+	return nil
+}
+func (s *State) volume(n string) *Volume {
+	for i := range s.Volumes {
+		if s.Volumes[i].Name == n {
+			return &s.Volumes[i]
+		}
+	}
+	return nil
+}
+func (s *State) share(n string) *Share {
+	for i := range s.Shares {
+		if s.Shares[i].Name == n {
+			return &s.Shares[i]
+		}
+	}
+	return nil
+}
+func (s *State) remote(id string) *Remote {
+	for i := range s.Remotes {
+		if s.Remotes[i].ID == id {
+			return &s.Remotes[i]
+		}
+	}
+	return nil
+}
+func (s *State) task(id string) *Task {
+	for i := range s.Tasks {
+		if s.Tasks[i].ID == id {
+			return &s.Tasks[i]
+		}
+	}
+	return nil
+}
+
+var (
+	reUser  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
+	reShare = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}_-]{0,59}$`)
+)
+
+var reservedShares = map[string]bool{"global": true, "homes": true, "printers": true, "print": true, "ipc": true}
+
+func checkShareName(n string) error {
+	if !reShare.MatchString(n) || reservedShares[strings.ToLower(n)] {
+		return errors.New("資料夾名稱只能用文字、數字、_ 和 -，最多 60 字")
+	}
+	return nil
+}
+
+func oneLine(what, s string) error {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%s不能有換行或控制字元", what)
+		}
+	}
+	return nil
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func randID(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+}

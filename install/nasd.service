@@ -1,0 +1,13 @@
+[Unit]
+Description=NAS management service
+After=network-online.target local-fs.target zfs-mount.service docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/nas/bin/nasd
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
