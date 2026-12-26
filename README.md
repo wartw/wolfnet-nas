@@ -41,6 +41,7 @@ sudo ./install.sh
 |---|---|---|
 | ZFS：鏡像、RAID-Z1／Z2／Z3、RAID 10 | （DSM 沒有 ZFS） | RAID-Z1 已測試，其他等級未測試 |
 | RAID 0／1／5／6／10，搭配 Btrfs、ext4、XFS | Storage Manager | RAID 1、5 已測試（擴充、壞碟更換），其他未測試 |
+| ZFS 的 SSD 讀取快取與熱備援 | SSD Cache、Hot Spare | 未測試 |
 | 混合 RAID，不同容量硬碟混用 | SHR | 已測試（單碟容錯） |
 | 硬碟健康 SMART、定期檢查儲存空間 | Storage Manager | 未測試（需要實體硬碟） |
 | 使用者、群組、資料夾權限、容量上限、資源回收筒 | 控制台 | 已測試 |
@@ -65,7 +66,7 @@ sudo ./install.sh
 - 雙控制器（高可用性）
 - 虛擬機管理（Virtual Machine Manager）
 - 把快照複製到另一台 NAS
-- SSD 快取
+- 傳統 RAID 的 SSD 快取（ZFS 有）
 - LDAP／AD 網域
 - 在網頁上改 IP、防火牆、網卡綁定（目前要在 Ubuntu 設定）
 - 不用設定就能從外面連線（QuickConnect、FN Connect）
