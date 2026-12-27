@@ -238,6 +238,9 @@ func smbEntry(h Share, e auditEv) (OpEntry, bool) {
 		// attributes, as every folder listing does, is not reading.
 		mask, _ := strconv.ParseUint(strings.TrimPrefix(e.A, "0x"), 16, 64)
 		p = e.B
+		if _, err := os.Lstat(p); err != nil && !e.OK && !e.New {
+			return o, false // looking for a file that is not there
+		}
 		switch {
 		case mask&(0x2|0x4|0x40000000|0x10000000) != 0:
 			o.Op = "write"

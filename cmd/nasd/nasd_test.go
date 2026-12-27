@@ -423,7 +423,11 @@ func TestSMBReadsInLog(t *testing.T) {
 			t.Errorf("%s: %+v", l, o)
 		}
 	}
-	e, _ := parseAudit("eve|s|10.0.0.5|create_file|fail (NT_STATUS_ACCESS_DENIED)|0x120089|file|open|" + h.path() + "/a")
+	e, _ := parseAudit("eve|s|10.0.0.5|create_file|fail (No such file or directory)|0x120089|file|open|" + h.path() + "/a")
+	if _, ok := smbEntry(h, e); ok {
+		t.Error("a missing file is not a refused read")
+	}
+	os.WriteFile(h.path()+"/a", nil, 0o644)
 	if o, ok := smbEntry(h, e); !ok || o.OK || o.Op != "read" || o.Path != "a" {
 		t.Errorf("refused read: %+v", o)
 	}

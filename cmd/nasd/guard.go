@@ -62,6 +62,7 @@ func suspicious(from, to string) bool {
 }
 
 type auditEv struct {
+	New                       bool // create_file could make a new file
 	User, Share, IP, Op, A, B string
 	OK                        bool
 }
@@ -75,6 +76,11 @@ func parseAudit(l string) (auditEv, bool) {
 	e := auditEv{User: f[0], Share: f[1], IP: f[2], Op: f[3], OK: f[4] == "ok", A: f[5]}
 	if len(f) > 6 {
 		e.B = f[len(f)-1]
+	}
+	if e.Op == "create_file" {
+		// The reason in the message is not reliable here; smbEntry looks at the file.
+		e.New = len(f) > 8 && f[7] != "open"
+		return e, true
 	}
 	// Looking for a file that is not there says nothing.
 	return e, !strings.Contains(f[4], "No such file")
