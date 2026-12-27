@@ -25,6 +25,11 @@ class NAS:
                 return x
             time.sleep(1)
         raise SystemExit("FAIL timeout " + json.dumps(x, ensure_ascii=False, indent=1))
+    def change(s, v, id, disks, limit=500):
+        """The whole confirmation of a mode change in one call."""
+        r = {"id": id, "disks": disks}; p = s(f"volumes/{v}/change/check", r)
+        if p["blocked"]: raise SystemExit("FAIL blocked " + json.dumps(p, ensure_ascii=False))
+        return s.job(s(f"volumes/{v}/change", {**r, "token": p["token"], "accept": [k["id"] for k in p["risks"]], "confirm": v}), limit)
 def check(name, cond, info=""):
     print(("ok   " if cond else "FAIL ") + name, "" if cond else info, flush=True)
     check.bad += not cond

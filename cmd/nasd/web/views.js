@@ -23,7 +23,7 @@ function menu(body, items) {
 }
 
 // ---- storage ----
-const health = { healthy: ['正常', 'ok'], degraded: ['已降級', 'bad'], rebuilding: ['重建中', 'warn'], failed: ['無法使用', 'bad'] };
+const health = { healthy: ['正常', 'ok'], degraded: ['已降級', 'bad'], rebuilding: ['重建中', 'warn'], changing: ['變更中', 'warn'], failed: ['無法使用', 'bad'] };
 const useName = d => ({ free: '未使用', foreign: '有舊資料', system: '系統碟', volume: d.volume }[d.use]);
 
 function storage(body, ctx) {
@@ -107,7 +107,7 @@ async function changeVolume(v, free) {
   const time = plan.hours < 1 ? '不到 1 小時' : plan.hours < 48 ? '約 ' + Math.ceil(plan.hours) + ' 小時' : '約 ' + Math.ceil(plan.hours / 24) + ' 天';
   const report = [h('div', { class: 'grid2' }, side('現在', plan.before), side('之後', plan.after)), h('p', { class: 'small' }, '預估時間：' + time + '。實際時間看硬碟速度和使用量。'),
     h('span', { class: 'lab' }, '檢查結果'), h('div', { class: 'stack', style: 'gap:8px' }, plan.checks.map(c => h('div', { class: 'row', style: 'align-items:flex-start;flex-wrap:nowrap' }, tag(...icon[c.state]), h('span', { class: 'small' }, c.text))))];
-  if (plan.blocked) { await dialog('檢查沒有通過', [...report, h('p', { class: 'note bad' }, '請先處理標示「不能繼續」的項目。目前沒有做任何變更。')], { wide: true }); return; }
+  if (plan.blocked) { await dialog('檢查沒有通過', [...report, h('p', { class: 'note bad' }, '請先處理標示「不能繼續」的項目。這次沒有做任何變更。')], { wide: true }); return; }
   if (!await dialog('確認風險：' + opt.title, [...report, h('span', { class: 'lab' }, '請逐項確認'), plan.risks.map(r => check('risk', r.text, false, { value: r.id }))], { wide: true, ok: '我了解這些風險', onok: f => {
     req.accept = [...f.querySelectorAll('[name=risk]:checked')].map(i => i.value);
     if (req.accept.length < plan.risks.length) throw new Error('每一項都要勾選才能繼續'); return true; } })) return;

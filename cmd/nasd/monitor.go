@@ -319,6 +319,7 @@ func healthLoop() {
 				alerted["vol:"+v.Name] = ""
 			case "rebuilding":
 				alert("vol:"+v.Name, "rebuilding", "warn", v.Name+" 正在重建")
+			case "changing":
 			case "degraded":
 				alert("vol:"+v.Name, "degraded", "error", v.Name+" 已降級，有硬碟故障或遺失，請盡快更換")
 			default:

@@ -18,7 +18,7 @@ if step == "make":     # basic -> RAID 1
     n("shares", {"create": True, "name": "keep", "volume": v["name"], "perms": {}, "nfs": []})
     d = os.urandom(20 << 20); open("/tmp/keep.sha", "w").write(hashlib.sha256(d).hexdigest())
     check("write", n.raw("PUT", "/api/files/put?path=/keep/d.bin", d)[0] == 200)
-    n.job(n(f"volumes/{v['name']}/disk", {"action": "expand", "disks": ["NASDISK5"], "wipe": True}))
+    n.change(v["name"], "to:raid1", ["NASDISK5"])
     v = settle(); check("became RAID 1 with two disks", v["level"] == "raid1" and len(v["members"]) == 2, v)
 if step == "fail":     # pull a disk out, then replace it
     name = vol()["name"]; vm("echo 1 > /sys/block/sde/device/delete"); time.sleep(4)

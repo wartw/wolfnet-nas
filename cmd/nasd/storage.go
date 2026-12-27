@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,7 +267,7 @@ type VolumeInfo struct {
 	Size      int64    `json:"size"`
 	Used      int64    `json:"used"`
 	Avail     int64    `json:"avail"`
-	Health    string   `json:"health"` // healthy, degraded, rebuilding, failed
+	Health    string   `json:"health"` // healthy, degraded, rebuilding, changing, failed
 	Detail    string   `json:"detail"`
 	Progress  float64  `json:"progress"`
 	Members   []Member `json:"members"`
@@ -308,7 +309,7 @@ func volumeInfo(v Volume) VolumeInfo {
 				i.Members = append(i.Members, Member{m.Disk, m.State, a.Dev + " " + a.Level})
 			}
 			if a.Action != "" && a.Action != "idle" && a.Action != "frozen" {
-				i.Detail = map[string]string{"recover": "重建中", "resync": "初始同步中", "reshape": "擴充中", "check": "檢查中", "repair": "修復中"}[a.Action]
+				i.Detail = map[string]string{"recover": "重建中", "resync": "初始同步中", "reshape": "變更中", "check": "檢查中", "repair": "修復中"}[a.Action]
 				i.Progress = a.Progress
 			}
 			if a.Failed {
@@ -317,6 +318,8 @@ func volumeInfo(v Volume) VolumeInfo {
 				i.Health = "degraded"
 				if a.Action == "recover" {
 					i.Health = "rebuilding"
+				} else if v.Goal != nil && a.Action == "reshape" && len(a.Members) >= v.Goal.N && !slices.ContainsFunc(a.Members, func(m mdMember) bool { return strings.Contains(m.State, "faulty") }) {
+					i.Health = "changing" // RAID 5 to 6 counts as degraded until the second parity is written
 				}
 			}
 		}

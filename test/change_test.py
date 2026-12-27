@@ -1,4 +1,4 @@
-"""Every change of a volume: disks in and out, levels up and down. Wipes NASDISK1-8. usage: change_test.py md|raid0|hybrid|zfs|move"""
+"""Every change of a volume: disks in and out, levels up and down. Wipes NASDISK1-8. usage: change_test.py md|raid0|zfs|move|crash|hybrid (hybrid needs NASDISK7-8 larger than the rest)"""
 import hashlib, os, subprocess, sys, threading
 from nasapi import *
 def vm(c): return subprocess.run(["/tmp/vm/s.sh", c], capture_output=True, text=True).stdout.strip()
@@ -26,7 +26,7 @@ class Data:
     def stop(s): vm(f"systemctl stop w-{s.s}")
 def step(d, what, id, level, count, bigger=None, **k):
     a = vol(d.v); t = time.time(); (j, p) = go(d.v, id, **k); b = vol(d.v)
-    check(f"{what} ({time.time() - t:.0f} s)", j["state"] == "done" and b["level"] == level and b["health"] == "healthy", (j["error"], j["log"][-1200:], b["level"], b["health"]))
+    check(f"{what} ({time.time() - t:.0f} s)", j["state"] == "done" and b["level"] == level and b["health"] == "healthy", (j.get("error"), j["log"][-1200:], b["level"], b["health"]))
     m = n(f"volumes/{d.v}/change")["members"]; check("  disks", len(m) == count and not set(names(k.get("drop", ()))) & set(m), m)
     if bigger is not None: check("  size", {1: b["size"] > a["size"] * 1.2, 0: abs(b["size"] - a["size"]) < a["size"] * .03, -1: b["size"] < a["size"] * .9}[bigger], (a["size"], b["size"])); check("  size as announced", abs(p["after"]["size"] - b["size"]) < b["size"] * .08, (p["after"]["size"], b["size"]))
     check("  data intact, writing went on", d.same() and d.log(), vm(f"tail -3 /{d.v}/{d.s}/log"))
@@ -36,6 +36,9 @@ def newest(): return n("volumes")[-1]["name"]
 def drop(d):
     d.stop(); n(f"shares/{d.s}?confirm={d.s}", method="DELETE"); n.job(n(f"volumes/{d.v}?confirm={d.v}", method="DELETE"))
 w = sys.argv[1]
+vm("systemctl stop 'w-*'")
+for x in n("shares"): n(f"shares/{x['name']}?confirm={x['name']}", method="DELETE")
+for x in n("volumes"): n.job(n(f"volumes/{x['name']}?confirm={x['name']}", method="DELETE"))
 if w == "md":
     make(kind="md", level="basic", fs="btrfs", disks=D(1)); d = Data(newest(), "c1")
     step(d, "Basic to RAID 1", "to:raid1", "raid1", 2, 0, new=D(2)); step(d, "RAID 1 to RAID 5", "to:raid5", "raid5", 3, 1, new=D(3))
@@ -51,4 +54,45 @@ if w == "zfs":
     c, p = ask(d.v, "remove", drop=D(5, 7)); check("half mirrors cannot be taken out", p.get("blocked"), p)
     step(d, "one mirror out", "remove", "mirror", 2, -1, drop=D(5, 6)); step(d, "third copy", "add", "mirror", 3, 0, new=D(5)); step(d, "a copy out", "remove", "mirror", 2, 0, drop=D(7))
     step(d, "mirror to single disk", "to:stripe", "stripe", 1, 0, drop=D(8)); drop(d)
+if w == "move":
+    make(kind="zfs", level="raidz1", disks=D(1, 2, 3)); d = Data(newest(), "c4"); v = d.v
+    check("snapshot", n("shares/c4/snapshots", {}, ok=False)[0] == 200); n("shares", {"create": True, "name": "vaultm", "volume": v, "perms": {"g:nasusers": "rw"}, "nfs": [], "lock": {"mode": "manual"}}, ok=False)
+    snaps = vm(f"zfs list -Ho name -t snapshot -r {v}")
+    c, p = ask(v, "move", new=D(4, 5, 6, 7), level="raidz2"); check("move is offered", c == 200 and not p["blocked"], p)
+    c, p2 = ask(v, "add", new=D(4, 5, 6)); check("a second group is offered", c == 200, p2)
+    step(d, "RAID-Z1 to RAID-Z2 on new disks", "move", "raidz2", 4, None, new=D(4, 5, 6, 7), level="raidz2")
+    check("snapshots came along", snaps and set(snaps.split()) <= set(vm(f"zfs list -Ho name -t snapshot -r {v}").split()), snaps)
+    check("old copy still there", "old-" + v in vm("zpool import -d /dev/disk/by-id"), vm("zpool import -d /dev/disk/by-id")[-600:])
+    check("shares serve again", vm("systemctl is-active smbd nfs-server").split() == ["active"] * 2)
+    c, p = ask(v, "add", new=D(1, 2)); check("group with another size of parity is refused", c != 200 or p["blocked"], p)
+    drop(d)
+if w == "crash":
+    # the power goes out in the middle of a reshape, and again while it shrinks
+    def outage(d, id, level, new=(), dr=()):
+        vm("echo 4000 > /proc/sys/dev/raid/speed_limit_max; echo 100 > /proc/sys/dev/raid/speed_limit_min")
+        j, p = go(d.v, id, new=new, drop=dr, wait=False)
+        for i in range(200):
+            m = vm("cat /proc/mdstat")
+            if "reshape =" in m and not any(f"reshape =  {x}." in m for x in "0123"): break
+            time.sleep(1)
+        else: check("reshape started", False, m); sys.exit(1)
+        print([l for l in m.splitlines() if "reshape" in l]); pid = int(open("/tmp/vm/pid").read()); os.kill(pid, 9); subprocess.run(["/tmp/vm/start.sh", "keep"], stderr=subprocess.DEVNULL)
+        t = time.time()
+        while time.time() - t < 420:
+            try:
+                n("login", {"name": "amy", "password": "amy-pass-123"}); break
+            except (SystemExit, OSError): time.sleep(4)
+        check(f"{id}: volume back after the power cut", vol(d.v)["health"] != "offline", vol(d.v)); check("  data readable right away", d.same())
+        t = time.time()
+        while time.time() - t < 600 and not (vol(d.v)["level"] == level and vol(d.v)["health"] == "healthy"): time.sleep(5)
+        x = vol(d.v); m = n(f"volumes/{d.v}/change")["members"]
+        check(f"  finished on its own as {level}", x["level"] == level and x["health"] == "healthy", (x, vm("cat /proc/mdstat; journalctl -u nasd -n 15 --no-pager -o cat")))
+        check("  data intact", d.same() and d.log()); check("  right disks", not set(names(dr)) & set(m), m)
+        check("  file system clean", "no error" in vm(f"btrfs scrub start -B /{d.v}").lower() , vm(f"btrfs scrub status /{d.v}"))
+    make(kind="md", level="raid5", fs="btrfs", disks=D(1, 2, 3)); d = Data(newest(), "c5")
+    outage(d, "add", "raid5", new=D(4)); outage(d, "to:raid6", "raid6", new=D(5)); outage(d, "to:raid5", "raid5", dr=D(1)); outage(d, "remove", "raid5", dr=D(2)); d.stop(); drop(d)
+if w == "hybrid":
+    make(kind="md", level="hybrid1", fs="btrfs", disks=D(1, 2)); d = Data(newest(), "c6")
+    step(d, "third equal disk", "add", "hybrid1", 3, 1, new=D(3))
+    c, p = ask(d.v, "add", new=D(7)); check("one larger disk is offered", c == 200, p); step(d, "larger disk", "add", "hybrid1", 4, 1, new=D(7)); step(d, "second larger disk adds a layer", "add", "hybrid1", 5, 1, new=D(8)); drop(d)
 print("failures:", check.bad)

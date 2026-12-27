@@ -13,7 +13,7 @@ same = lambda h: hashlib.sha256(n.raw("GET", "/api/files/get?path=/r5/d")[1]).di
 if sys.argv[1] == "raid5":
     h = start("raid5", ["NASDISK4", "NASDISK5", "NASDISK6"], "ext4"); a = vol()["size"]
     check("RAID 5 holds two disks of data", 5.8e9 < a < 6.5e9, a)
-    n.job(n("volumes/volume2/disk", {"action": "expand", "disks": ["NASDISK7"], "wipe": True}), limit=500)
+    n.change("volume2", "add", ["NASDISK7"])
     v = vol(); check("grew to three disks of data", v["size"] > a * 1.45 and len(v["members"]) == 4, v); check("data intact", same(h))
 if sys.argv[1] == "hybrid":
     h = start("hybrid1", ["NASDISK4", "NASDISK5", "NASDISK7", "NASDISK8"], "xfs"); v = vol()

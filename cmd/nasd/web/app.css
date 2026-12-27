@@ -80,7 +80,7 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{width:100%;border:1
 textarea{font-family:ui-monospace,Consolas,monospace;font-size:13px;min-height:150px}
 label.c{display:flex;gap:9px;align-items:flex-start;padding:4px 0}
 input[type=checkbox],input[type=radio]{width:18px;height:18px;margin:2px 0 0;accent-color:var(--acc);flex:none}
-.pick{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px}
+.pick,label.c.pick{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px}
 .pick:has(input:checked){border-color:var(--acc);background:var(--acc-soft)}
 .pick.off{opacity:.55}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px}
