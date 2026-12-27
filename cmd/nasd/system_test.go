@@ -106,3 +106,12 @@ func TestCertCheck(t *testing.T) {
 		t.Error(h)
 	}
 }
+
+func TestNextRelease(t *testing.T) {
+	l := "Dist: noble\nVersion: 24.04.5 LTS\nSupported: 1\n\nDist: resolute\nVersion: 26.04.1 LTS\nSupported: 1\n\nDist: x\nVersion: 28.04 LTS\nSupported: 0\n"
+	for now, want := range map[string]string{"24.04": "26.04", "22.04": "24.04", "26.04": ""} {
+		if n, _ := nextRelease(l, now); n != want {
+			t.Errorf("%s: %q", now, n)
+		}
+	}
+}

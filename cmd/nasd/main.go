@@ -423,6 +423,20 @@ func routes() http.Handler {
 		audit(c, "變更自動更新設定")
 		return done(update(func(s *State) error { q.Bad = s.Updates.Bad; s.Updates = q; return nil }))
 	})
+	get("updates/release", true, func(*call) (any, error) {
+		return map[string]any{"now": osRelease("PRETTY_NAME"), "blocks": releaseBlocks(), "auto": releaseWait.Hours() / 24}, nil
+	})
+	post("updates/release", true, func(c *call) (any, error) {
+		var q struct{ Confirm string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if q.Confirm != updateStatus().Release.Found || q.Confirm == "" {
+			return nil, errors.New("請輸入新的版本號碼確認")
+		}
+		audit(c, "開始升級 Ubuntu 大版本")
+		return done(startRelease())
+	})
 	post("updates/check", true, func(c *call) (any, error) {
 		if len(updates.busy) > 0 {
 			return nil, errors.New("正在檢查更新")

@@ -508,7 +508,6 @@ func smbConf(s State, open []Share) string {
 	access based share enum = yes
 	fruit:metadata = stream
 	fruit:model = MacSamba
-	fruit:posix_rename = yes
 	include = /etc/samba/nas-extra.conf
 `, s.Services.Workgroup, enc)
 	yn := func(v bool) string {

@@ -380,16 +380,22 @@ function settings(body, ctx) {
 }
 function updatesView(b, ctx) {
   ctx.every(15000, live(b, () => api('updates'), ({ conf: c, status: s, versions: v, now }, again) => {
-    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
-      h('div', {}, btn('儲存', async () => { await api('updates', { noSystem: !f.sys.checked, noTools: !f.tools.checked, noApps: !f.ap.checked, noReboot: !f.rb.checked, hour: +f.hr.value, day: +f.dy.value }); toast('已儲存'); again(); }, 'main')));
+    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), check('rl', 'Ubuntu 大版本（例如 24.04 升 26.04）。推出 7 天後，在下面的時間自動升級並重新開機', !c.noRelease), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
+      h('div', {}, btn('儲存', async () => { await api('updates', { noSystem: !f.sys.checked, noTools: !f.tools.checked, noApps: !f.ap.checked, noReboot: !f.rb.checked, noRelease: !f.rl.checked, hour: +f.hr.value, day: +f.dy.value }); toast('已儲存'); again(); }, 'main')));
     if (b.contains(document.activeElement) && document.activeElement.closest('form')) return [...b.lastChild.childNodes];
     return [head('更新', s.running ? tag('檢查中', 'warn') : s.reboot ? tag('等待重新開機', 'warn') : s.error ? tag('有項目沒檢查成功', 'warn') : tag(when(s.checked) ? '已是最新' : '尚未檢查', when(s.checked) ? 'ok' : ''), btn('立即檢查', () => job(api('updates/check', {})), 'main')),
       h('p', { class: 'small' }, '每小時檢查一次，應用程式每 4 小時一次。' + (when(s.checked) ? '上次檢查：' + when(s.checked) + '。' : '') + 'Ubuntu 的安全修補一律自動安裝，不能關閉。元件或應用程式的新版無法執行時，會自動改回舊版。'),
       s.error && s.error.split('\n').map(e => h('p', { class: 'note bad break' }, e)), s.waiting?.length > 0 && h('p', { class: 'note warn break' }, '有新版但沒有自動安裝：' + s.waiting.join('、')),
       s.open?.length > 0 && h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、'))))),
+      s.release.from ? h('p', { class: 'note warn' }, '正在升級到 Ubuntu ' + s.release.name + '。完成後會重新開機，期間請不要關機。') : s.release.found && h('div', { class: 'card' }, h('h3', {}, 'Ubuntu ' + s.release.name), h('p', { class: 'small' }, s.release.error || '有新的 Ubuntu 大版本。升級約需 1 小時，完成後會重新開機，期間服務會中斷。'), h('div', {}, btn('檢查並升級', () => upgradeRelease(s.release).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。NAS 主程式要手動更新。'),
       h('h2', {}, '更新記錄'), s.history?.length ? table(['時間', '項目', '版本'], [...s.history].reverse().slice(0, 100).map(i => tr(h('span', { class: 'small num' }, when(i.time)), [h('b', { class: 'break' }, i.name), i.cve?.length > 0 && h('div', { class: 'small break' }, '修補 ' + i.cve.join('、')), i.error && h('div', { class: 'small break' }, tag('失敗，維持舊版', 'bad'), ' ' + i.error)], h('span', { class: 'small break' }, i.from + ' → ' + i.to)))) : empty('還沒有更新記錄。')];
   }));
+}
+async function upgradeRelease(r) {
+  const x = await api('updates/release');
+  if (x.blocks.length) return dialog('現在不能升級', [h('p', {}, '目前是 ' + x.now + '。'), x.blocks.map(b => h('p', { class: 'note warn' }, b))]);
+  return typeToConfirm('升級到 Ubuntu ' + r.name + '？', '檢查都通過了。升級後不能退回舊版，請先備份重要資料，並確認電源穩定。設定會先另存一份。升級途中可能連不上 NAS，完成後會自動重新開機。', r.found, '開始升級', f => api('updates/release', { confirm: r.found }));
 }
 function totp() {
   const a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', s = [...crypto.getRandomValues(new Uint8Array(32))].map(x => a[x % 32]).join('');

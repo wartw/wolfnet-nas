@@ -28,12 +28,13 @@ the old version when the new one does not run.
 */
 
 type UpdateConf struct {
-	NoSystem bool `json:"noSystem"`
-	NoTools  bool `json:"noTools"`
-	NoApps   bool `json:"noApps"`
-	NoReboot bool `json:"noReboot"` // do not restart for a new kernel
-	Hour     int  `json:"hour"`     // when a restart may happen; 0 means 4
-	Day      int  `json:"day"`      // 0 = any day, 1 = Monday to 7 = Sunday
+	NoSystem  bool `json:"noSystem"`
+	NoTools   bool `json:"noTools"`
+	NoApps    bool `json:"noApps"`
+	NoReboot  bool `json:"noReboot"`  // do not restart for a new kernel
+	NoRelease bool `json:"noRelease"` // no upgrade to a new Ubuntu release
+	Hour      int  `json:"hour"`      // when a restart may happen; 0 means 4
+	Day       int  `json:"day"`       // 0 = any day, 1 = Monday to 7 = Sunday
 	// Versions that failed here and were rolled back, so they are not tried again.
 	Bad map[string]string `json:"bad"`
 }
@@ -76,6 +77,7 @@ type UpdateStatus struct {
 	History []UpdateItem `json:"history"`
 	Tools   []UpdateItem `json:"tools"`
 	Running bool         `json:"running"`
+	Release ReleaseState `json:"release"`
 }
 
 var updates = struct {
@@ -135,8 +137,24 @@ func updateLoop() {
 		} else {
 			alerted["update"] = ""
 		}
+		if n%24 == 0 {
+			if err := checkRelease(); err != nil {
+				event("info", "查不到 Ubuntu 的新版本："+err.Error())
+			}
+		}
 		for end := time.Now().Add(time.Hour); time.Now().Before(end); time.Sleep(time.Minute) {
 			c := view().Updates
+			followRelease()
+			if updateStatus().Release.From != "" {
+				continue
+			}
+			if releaseDue(c, time.Now(), sinceBoot()) && !updateStatus().Reboot {
+				if err := startRelease(); err != nil {
+					event("warn", "Ubuntu 大版本這次沒有自動升級。"+err.Error())
+					time.Sleep(time.Hour)
+				}
+				continue
+			}
 			if c.rebootNow(time.Now(), sinceBoot()) && updateStatus().Reboot {
 				if len(updates.busy) == 0 && !jobsRunning() {
 					event("warn", "為了讓系統核心的安全更新生效，現在重新開機")
@@ -158,6 +176,9 @@ func checkUpdates(apps bool, log func(string)) error {
 		return errors.New("正在檢查更新")
 	}
 	defer func() { <-updates.busy }()
+	if updateStatus().Release.From != "" {
+		return errors.New("正在升級 Ubuntu 大版本")
+	}
 	c := view().Updates
 	waiting := []string{}
 	var errs []error
