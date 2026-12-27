@@ -526,6 +526,104 @@ func routes() http.Handler {
 		return done(deleteSnap(c.PathValue("name"), c.PathValue("snap")))
 	})
 
+	// Network, time, names and certificates
+	get("network", true, func(*call) (any, error) {
+		c := view().Net
+		if !c.On {
+			c = currentNet()
+		}
+		return map[string]any{"conf": c, "ports": ports(), "now": interfaces(), "trial": netTrialLeft()}, nil
+	})
+	post("network", true, func(c *call) (any, error) {
+		var q NetConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更網路設定")
+		return done(saveNet(q))
+	})
+	post("network/keep", true, func(c *call) (any, error) {
+		audit(c, "確認網路設定")
+		return done(keepNet())
+	})
+	get("time", true, func(*call) (any, error) { return timeInfo(), nil })
+	get("time/zones", true, func(*call) (any, error) { return zones(), nil })
+	post("time", true, func(c *call) (any, error) {
+		var q struct {
+			TimeConf
+			Set string `json:"set"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更時間設定，時區 "+q.Zone)
+		return done(saveTime(q.TimeConf, q.Set))
+	})
+	get("ddns", true, func(*call) (any, error) {
+		l := append([]DDNS{}, view().DDNS...)
+		for i := range l {
+			l[i].Secret = ""
+		}
+		return map[string]any{"list": l, "kinds": ddnsKinds}, nil
+	})
+	post("ddns", true, func(c *call) (any, error) {
+		var q DDNS
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存 DDNS "+q.Host)
+		return done(saveDDNS(q))
+	})
+	del("ddns/{id}", func(c *call) (any, error) {
+		return done(update(func(s *State) error {
+			s.DDNS = slices.DeleteFunc(s.DDNS, func(d DDNS) bool { return d.ID == c.PathValue("id") })
+			return nil
+		}))
+	})
+	get("certs", true, func(*call) (any, error) { return certList(), nil })
+	get("certs/dns", true, func(c *call) (any, error) {
+		if p := c.FormValue("code"); p != "" {
+			return dnsHelp(p)
+		}
+		return dnsProviders(), nil
+	})
+	post("certs", true, func(c *call) (any, error) {
+		var q Cert
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "申請憑證 "+strings.Join(q.Domains, "、"))
+		return saveCert(q)
+	})
+	post("certs/upload", true, func(c *call) (any, error) {
+		var q struct{ Cert, Key, Chain string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "上傳憑證")
+		return done(uploadCert(q.Cert, q.Key, q.Chain))
+	})
+	post("certs/default", true, func(c *call) (any, error) {
+		var q struct{ ID string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更預設憑證")
+		return done(setDefaultCert(q.ID))
+	})
+	post("certs/{id}/renew", true, func(c *call) (any, error) {
+		for _, x := range view().Certs {
+			if x.ID == c.PathValue("id") && x.Kind == "acme" {
+				return startJob("更新憑證 "+x.Domains[0], func(log func(string)) error { return finishIssue(x, log, true) }), nil
+			}
+		}
+		return nil, errors.New("找不到這張憑證")
+	})
+	del("certs/{id}", func(c *call) (any, error) {
+		audit(c, "刪除憑證 "+c.PathValue("id"))
+		return done(deleteCert(c.PathValue("id")))
+	})
+
 	// Accounts
 	get("users", true, func(*call) (any, error) {
 		out := []User{}
@@ -1188,6 +1286,7 @@ func serve() error {
 	if err := ensureCert(); err != nil {
 		return err
 	}
+	wakeNet()
 	lvmFilter()
 	os.RemoveAll(runDir)
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
@@ -1226,6 +1325,8 @@ func serve() error {
 	go guardLoop()
 	go updateLoop()
 	go upsLoop()
+	go ddnsLoop()
+	go certLoop()
 
 	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}
 	srv := &http.Server{Addr: ":5001", Handler: routes(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute,
@@ -1262,7 +1363,10 @@ type tlsFiles struct {
 	c   *tls.Certificate
 }
 
-func (t *tlsFiles) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+func (t *tlsFiles) get(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if c := certFor(h.ServerName); c != nil {
+		return c, nil
+	}
 	certMu <- struct{}{}
 	defer func() { <-certMu }()
 	fi, err := os.Stat(t.dir + "/cert.pem")

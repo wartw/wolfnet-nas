@@ -1,14 +1,15 @@
 import { h, api, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
+import { network, time, ddns, certs } from './system.js';
 
-const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
-const tr = (...c) => h('tr', {}, c.map(x => x?.act ? h('td', { class: 'act' }, x.act) : h('td', {}, x)));
+export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
+export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
+export const tr = (...c) => h('tr', {}, c.map(x => x?.act ? h('td', { class: 'act' }, x.act) : h('td', {}, x)));
 const meter = p => h('div', { class: 'meter' + (p > 95 ? ' bad' : p > 85 ? ' warn' : ''), role: 'meter', 'aria-valuenow': Math.round(p), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': '已使用' }, h('i', { style: 'width:' + Math.min(100, p) + '%' }));
-const head = (t, ...b) => h('div', { class: 'row between' }, h('h2', {}, t), h('div', { class: 'row' }, b));
-const empty = t => h('p', { class: 'note' }, t);
+export const head = (t, ...b) => h('div', { class: 'row between' }, h('h2', {}, t), h('div', { class: 'row' }, b));
+export const empty = t => h('p', { class: 'note' }, t);
 
 // A view that loads data, draws it, and draws again after each change.
-function live(body, load, draw) {
+export function live(body, load, draw) {
   const box = h('div', { class: 'body', style: 'padding:0;overflow:visible;flex:none' });
   body.append(box);
   const again = async () => { try { const d = await load(); box.replaceChildren(...[draw(d, again)].flat(9).filter(Boolean)); } catch (e) { box.replaceChildren(h('p', { class: 'note bad' }, e.message)); } };
@@ -374,7 +375,7 @@ function settings(body, ctx) {
   };
   if (!ctx.me.admin) return mine(body);
   menu(body, [['我的帳號', mine], ['通知', b => live(b, () => api('notify'), n => { const send = test => api('notify', { webhook: f.wh.value.trim(), smtpHost: f.sh.value.trim(), smtpPort: +f.sp.value || 587, smtpUser: f.su.value.trim(), smtpPass: f.pw.value, from: f.fr.value.trim(), to: f.to.value.trim(), test }); const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, h('p', {}, '硬碟異常、RAID 降級、空間不足或備份失敗時通知你。'), field('Webhook 網址', input('wh', n.webhook, { type: 'url', placeholder: 'https://…' }), '可用 Discord、Slack 或自己的服務'), h('h3', {}, '電子郵件'), h('div', { class: 'grid2' }, field('SMTP 主機', input('sh', n.smtpHost)), field('連接埠', input('sp', n.smtpPort || 587, { type: 'number' })), field('帳號', input('su', n.smtpUser)), field('密碼', input('pw', '', { type: 'password', autocomplete: 'new-password' }), '不改請留空'), field('寄件人', input('fr', n.from)), field('收件人', input('to', n.to))), h('div', { class: 'row' }, h('button', { class: 'btn main', type: 'button', onclick: act(() => send(false), '已儲存') }, '儲存'), h('button', { class: 'btn', type: 'button', onclick: act(() => send(true), '已送出測試通知') }, '儲存並測試'))); return f; })],
-    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
+    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
 function updatesView(b, ctx) {

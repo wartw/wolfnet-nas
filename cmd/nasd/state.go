@@ -184,6 +184,10 @@ type State struct {
 	UPS      UPSConf           `json:"ups"`
 	Guard    Guard             `json:"guard"`
 	Updates  UpdateConf        `json:"updates"`
+	Net      NetConf           `json:"net"`
+	NTP      []string          `json:"ntp"`
+	DDNS     []DDNS            `json:"ddns"`
+	Certs    []Cert            `json:"certs"`
 }
 
 var (
