@@ -133,7 +133,7 @@ func updateLoop() {
 		if err := checkUpdates(n%4 == 0, func(string) {}); err != nil {
 			alert("update", err.Error(), "warn", "檢查更新時發生錯誤："+err.Error())
 		} else {
-			alerted["update"] = ""
+			wasAlerted("update")
 		}
 		for end := time.Now().Add(time.Hour); time.Now().Before(end); time.Sleep(time.Minute) {
 			c := view().Updates
