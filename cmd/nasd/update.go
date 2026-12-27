@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -32,6 +33,7 @@ type UpdateConf struct {
 	NoApps   bool `json:"noApps"`
 	NoReboot bool `json:"noReboot"` // do not restart for a new kernel
 	Hour     int  `json:"hour"`     // when a restart may happen; 0 means 4
+	Day      int  `json:"day"`      // 0 = any day, 1 = Monday to 7 = Sunday
 	// Versions that failed here and were rolled back, so they are not tried again.
 	Bad map[string]string `json:"bad"`
 }
@@ -41,6 +43,12 @@ func (c UpdateConf) rebootHour() int {
 		return 4
 	}
 	return c.Hour
+}
+
+// rebootNow tells if a needed restart may happen at this time (time zone of the NAS).
+func (c UpdateConf) rebootNow(now time.Time, up time.Duration) bool {
+	day := (int(now.Weekday())+6)%7 + 1
+	return !c.NoReboot && now.Hour() == c.rebootHour() && (c.Day == 0 || c.Day == day) && up > time.Hour
 }
 
 type UpdateItem struct {
@@ -129,7 +137,7 @@ func updateLoop() {
 		}
 		for end := time.Now().Add(time.Hour); time.Now().Before(end); time.Sleep(time.Minute) {
 			c := view().Updates
-			if now := time.Now(); updateStatus().Reboot && !c.NoReboot && now.Hour() == c.rebootHour() && now.Minute() < 10 && sinceBoot() > time.Hour {
+			if c.rebootNow(time.Now(), sinceBoot()) && updateStatus().Reboot {
 				if len(updates.busy) == 0 && !jobsRunning() {
 					event("warn", "為了讓系統核心的安全更新生效，現在重新開機")
 					run("systemctl", "reboot")
@@ -175,31 +183,41 @@ func checkUpdates(apps bool, log func(string)) error {
 		}
 	}
 	err := errors.Join(errs...)
-	// ubuntu.com is slow at times; the last answer stays until the next one.
-	open, cveErr := openCVEs()
 	setUpdates(func(s *UpdateStatus) {
 		s.Checked, s.Waiting, s.Error = time.Now(), waiting, ""
 		if err != nil {
 			s.Error = err.Error()
 		}
-		if cveErr == nil {
-			s.Open, s.OpenAt = open, time.Now()
-		}
 	})
-	if cveErr == nil {
-		pkgs := []string{}
-		for _, o := range open {
-			pkgs = append(pkgs, o.Pkg)
-		}
-		m := ""
-		if len(pkgs) > 0 {
-			m = "這些套件有重大漏洞，但 Ubuntu 還沒發布修補，發布後會自動安裝：" + strings.Join(pkgs, "、")
-		}
-		alert("cve", strings.Join(pkgs, ","), "warn", m)
-	} else {
-		log("Ubuntu 漏洞資料：" + cveErr.Error() + "\n")
-	}
+	// Only information, and ubuntu.com can take minutes: nothing waits for it.
+	go listCVEs()
 	return err
+}
+
+var cveBusy sync.Mutex
+
+// listCVEs looks up serious holes that have no fix yet. When that fails, the
+// last answer stays.
+func listCVEs() {
+	if !cveBusy.TryLock() {
+		return
+	}
+	defer cveBusy.Unlock()
+	open, err := openCVEs()
+	if err != nil {
+		log.Print("Ubuntu 漏洞資料：", err)
+		return
+	}
+	setUpdates(func(s *UpdateStatus) { s.Open, s.OpenAt = open, time.Now() })
+	pkgs := []string{}
+	for _, o := range open {
+		pkgs = append(pkgs, o.Pkg)
+	}
+	m := ""
+	if len(pkgs) > 0 {
+		m = "這些套件有重大漏洞，但 Ubuntu 還沒發布修補，發布後會自動安裝：" + strings.Join(pkgs, "、")
+	}
+	alert("cve", strings.Join(pkgs, ","), "warn", m)
 }
 
 // ---- Ubuntu packages ----

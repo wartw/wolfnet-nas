@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root{
   --bg:#12352f;--bg2:#1d4d44;--paper:#fff;--soft:#f1f5f4;--line:#d5dfdc;--ink:#17302d;--dim:#58706b;
   --acc:#0c6b5e;--acc-ink:#fff;--acc-soft:#dceeea;--ok:#177245;--warn:#8a5a00;--bad:#a8321f;--ok-bg:#dff3e6;--warn-bg:#fcecc8;--bad-bg:#fbe1db;
@@ -68,7 +69,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke
 .meter{height:8px;border-radius:4px;background:var(--soft);overflow:hidden}
 .meter i{display:block;height:100%;background:var(--acc)}
 .meter.warn i{background:var(--warn)}.meter.bad i{background:var(--bad)}
-.scroll{overflow-x:auto}
+.scroll{overflow-x:auto;flex-shrink:0}
 table{border-collapse:collapse;width:100%}
 th{font-weight:500;color:var(--dim);font-size:13px;text-align:left}
 th,td{padding:8px 12px 8px 0;border-bottom:1px solid var(--line);vertical-align:middle}

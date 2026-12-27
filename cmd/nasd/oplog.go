@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -219,6 +220,12 @@ func loggedAsUser(w http.ResponseWriter, r *http.Request, user, via, to string, 
 
 // smbOp records an entry that Samba wrote to the journal.
 func smbOp(h Share, e auditEv) {
+	if o, ok := smbEntry(h, e); ok {
+		opLog(h, o)
+	}
+}
+
+func smbEntry(h Share, e auditEv) (OpEntry, bool) {
 	o := OpEntry{User: e.User, IP: e.IP, Via: "SMB", OK: e.OK}
 	rel := func(p string) string {
 		p = strings.TrimPrefix(strings.TrimPrefix(p, h.path()+"/"), "./")
@@ -226,13 +233,23 @@ func smbOp(h Share, e auditEv) {
 	}
 	p := e.A
 	switch e.Op {
-	case "openat":
-		p, o.Op = e.B, "read"
-		if strings.Contains(e.A, "w") {
+	case "create_file":
+		// A is the access that the program asked for. Asking only for the
+		// attributes, as every folder listing does, is not reading.
+		mask, _ := strconv.ParseUint(strings.TrimPrefix(e.A, "0x"), 16, 64)
+		p = e.B
+		switch {
+		case mask&(0x2|0x4|0x40000000|0x10000000) != 0:
 			o.Op = "write"
+		case mask&(0x1|0x80000000|0x2000000) != 0:
+			o.Op = "read"
+		case mask&0x10000 != 0 && !e.OK:
+			o.Op = "delete"
+		default:
+			return o, false
 		}
 		if i, err := os.Lstat(filepath.Join(h.path(), rel(p))); err == nil && i.IsDir() {
-			return
+			return o, false
 		}
 	case "unlinkat":
 		o.Op = "delete"
@@ -241,11 +258,11 @@ func smbOp(h Share, e auditEv) {
 	case "mkdirat":
 		o.Op = "mkdir"
 	default:
-		return
+		return o, false
 	}
 	o.Path = rel(p)
 	if o.Path == "" || o.Path == "." || o.Path == h.path() || strings.Contains(path.Base(o.Path), ":") {
-		return
+		return o, false
 	}
-	opLog(h, o)
+	return o, true
 }

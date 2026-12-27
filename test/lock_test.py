@@ -1,7 +1,7 @@
 """File locks. usage: lock_test.py VOLUME. The volume keeps locked files afterwards."""
 import subprocess, sys
 from nasapi import *
-V = sys.argv[1]; S = "vault" + V[-1]; D = f"/{V}/{S}"
+V = sys.argv[1]; S = "vault" + V[-1] + (sys.argv[2] if len(sys.argv) > 2 else ""); D = f"/{V}/{S}"
 def vm(c): return subprocess.run(["/tmp/vm/s.sh", c], capture_output=True, text=True).stdout.strip()
 def smb(u, c): return vm(f"smbclient -U {u}%{u}-pass-123 //127.0.0.1/{S} -c '{c}' 2>&1")
 P = urllib.parse.quote
@@ -49,5 +49,7 @@ bob("files/lock", {"paths": [f"/{S}/m/one.txt"], "days": 5}); check("a lock can 
 log = n(f"shares/{S}/log"); has = lambda **k: any(all(e.get(a) == b for a, b in k.items()) for e in log)
 check("log: copy over web and SMB", has(user="bob", op="read", via="網頁", path="doc.txt", ok=True) and has(user="bob", op="read", via="SMB", path="doc.txt", ok=True), log[:12])
 check("log: refused copy and delete", has(user="eve", op="read", ok=False) and has(user="bob", op="delete", via="SMB", ok=False) and has(user="amy", op="delete", ok=False), log[:12])
+smb("eve", "allinfo doc.txt; get doc.txt /tmp/x3"); time.sleep(2); log = n(f"shares/{S}/log")
+check("log: a refused copy over SMB is not shown as done", has(user="eve", op="read", via="SMB", ok=False) and not has(user="eve", op="read", ok=True), log[:12])
 f = vm(f"ls /{V}/.nas/log/* | head -1"); check("log is append-only", "a" in vm(f"lsattr {f}").split(" ")[0] and "not permitted" in vm(f"rm -f {f} 2>&1"))
 print("failures:", check.bad)

@@ -354,14 +354,14 @@ func routes() http.Handler {
 		for _, t := range tools {
 			vs[t.Name] = t.Version("/opt/nas/bin/" + t.Name)
 		}
-		return map[string]any{"conf": view().Updates, "status": updateStatus(), "versions": vs}, nil
+		return map[string]any{"conf": view().Updates, "status": updateStatus(), "now": time.Now().Format("2006/01/02 15:04 MST"), "versions": vs}, nil
 	})
 	post("updates", true, func(c *call) (any, error) {
 		var q UpdateConf
 		if err := c.body(&q); err != nil {
 			return nil, err
 		}
-		if q.Hour < 0 || q.Hour > 23 {
+		if q.Hour < 0 || q.Hour > 23 || q.Day < 0 || q.Day > 7 {
 			return nil, errors.New("時間不正確")
 		}
 		audit(c, "變更自動更新設定")

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // A small release server stands in for GitHub.
@@ -91,5 +92,27 @@ func TestToolInstall(t *testing.T) {
 	is("1.1.0")
 	if l, _ := filepath.Glob(dir + "/update-*"); len(l) > 0 {
 		t.Error("left behind", l)
+	}
+}
+
+func TestRebootTime(t *testing.T) {
+	at := func(s string) time.Time { x, _ := time.Parse("2006-01-02 15:04", s); return x } // 2026-12-27 is a Sunday
+	for _, c := range []struct {
+		conf UpdateConf
+		at   string
+		up   time.Duration
+		want bool
+	}{
+		{UpdateConf{}, "2026-12-27 04:30", 2 * time.Hour, true},
+		{UpdateConf{}, "2026-12-27 05:00", 2 * time.Hour, false},
+		{UpdateConf{}, "2026-12-27 04:30", 10 * time.Minute, false}, // no restart loop
+		{UpdateConf{NoReboot: true}, "2026-12-27 04:30", 2 * time.Hour, false},
+		{UpdateConf{Hour: 2, Day: 7}, "2026-12-27 02:00", 2 * time.Hour, true},
+		{UpdateConf{Hour: 2, Day: 1}, "2026-12-27 02:00", 2 * time.Hour, false},
+		{UpdateConf{Hour: 2, Day: 1}, "2026-12-28 02:00", 2 * time.Hour, true},
+	} {
+		if got := c.conf.rebootNow(at(c.at), c.up); got != c.want {
+			t.Errorf("%+v at %s: %v", c.conf, c.at, got)
+		}
 	}
 }

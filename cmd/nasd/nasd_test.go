@@ -406,3 +406,25 @@ func TestSNMPUPS(t *testing.T) {
 		t.Error("secrets shown")
 	}
 }
+
+func TestSMBReadsInLog(t *testing.T) {
+	root := t.TempDir()
+	h := Share{Name: "s", Volume: strings.TrimPrefix(root, "/")}
+	os.MkdirAll(h.path(), 0o755)
+	for l, want := range map[string]string{
+		"0x80|file|open|%s/a":         "", // attributes only
+		"0x80000080|file|open|%s/a":   "read true",
+		"0x120089|file|open|%s/a":     "read true",
+		"0x40000080|file|create|%s/a": "write true",
+		"0x12019f|file|open|%s/a":     "write true",
+	} {
+		e, _ := parseAudit("bob|s|10.0.0.5|create_file|ok|" + fmt.Sprintf(l, h.path()))
+		if o, ok := smbEntry(h, e); (ok || want != "") && fmt.Sprint(o.Op, " ", o.OK) != want {
+			t.Errorf("%s: %+v", l, o)
+		}
+	}
+	e, _ := parseAudit("eve|s|10.0.0.5|create_file|fail (NT_STATUS_ACCESS_DENIED)|0x120089|file|open|" + h.path() + "/a")
+	if o, ok := smbEntry(h, e); !ok || o.OK || o.Op != "read" || o.Path != "a" {
+		t.Errorf("refused read: %+v", o)
+	}
+}

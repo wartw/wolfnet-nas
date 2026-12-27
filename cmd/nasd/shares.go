@@ -561,7 +561,7 @@ func smbConf(s State, open []Share) string {
 		}
 		ops, bad := "renameat unlinkat", "none"
 		if h.Lock.On {
-			ops = "openat renameat unlinkat mkdirat"
+			ops = "create_file renameat unlinkat mkdirat"
 			bad = ops
 		}
 		fmt.Fprintf(&b, "\tfull_audit:prefix = %%u|%s|%%I\n\tfull_audit:success = %s\n\tfull_audit:failure = %s\n\tfull_audit:facility = local5\n\tfull_audit:priority = notice\n", h.Name, ops, bad)

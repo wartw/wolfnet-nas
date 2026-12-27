@@ -37,6 +37,8 @@ fi
 install -m 644 nasd.service nas-target.service /etc/systemd/system/
 # nasd 自己還原區塊儲存設定，避免兩邊互相覆蓋
 systemctl disable --now rtslib-fb-targetctl >/dev/null 2>&1 || true
+# 套件更新後 needrestart 會重啟服務。nasd 是靜態編譯，不需要重啟，重啟反而會中斷工作
+if [ -d /etc/needrestart/conf.d ]; then echo '$nrconf{override_rc}{qr(^nasd\.service$)} = 0;' > /etc/needrestart/conf.d/nasd.conf; fi
 # 操作記錄和勒索偵測靠 Samba 的稽核訊息，不能因為量大而被丟棄
 install -d /etc/systemd/system/smbd.service.d
 printf '[Service]\nLogRateLimitIntervalSec=0\n' > /etc/systemd/system/smbd.service.d/nas.conf
