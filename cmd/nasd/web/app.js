@@ -8,7 +8,7 @@ let me = null, host = 'NAS';
 async function boot() {
   let r;
   try { r = await api('hello'); } catch (e) { root.replaceChildren(h('div', { class: 'gate' }, h('form', {}, h('h1', {}, '連不上 NAS'), h('p', {}, e.message), h('button', { class: 'btn main' }, '再試一次')))); return; }
-  host = r.host; document.title = host; me = r.user;
+  host = r.host; document.title = host; me = r.user; if (me) { me.manage = r.manage; me.files = r.files; }
   if (r.setup) setup(); else if (!me) login(); else desk();
 }
 document.addEventListener('signed-out', () => { if (me) { me = null; wins.clear(); login('登入已過期，請重新登入'); } });
@@ -52,7 +52,7 @@ let z = 1, area, tabs;
 
 function desk() {
   tabs = h('div', { class: 'tabs' });
-  const list = [files, ...apps].filter(a => me.admin || !a.admin);
+  const list = [...(me.files ? [files] : []), ...apps].filter(a => me.admin || !a.admin || me.manage.includes(a.area));
   area = h('div', { class: 'area' }, h('div', { class: 'home' }, list.map(a =>
     h('button', { class: 'launch', onclick: () => open(a) }, h('span', { class: 'tile', style: 'background:' + a.color }, icon(a.icon)), a.name))));
   root.replaceChildren(h('div', { class: 'desk' },

@@ -26,11 +26,17 @@ type User struct {
 	Groups   []string `json:"groups"`
 	Hash     string   `json:"hash,omitempty"`
 	TOTP     string   `json:"totp,omitempty"`
+	// Access allows or denies single services; see mayUse.
+	Access map[string]string `json:"access,omitempty"`
 }
 
 type Group struct {
 	Name string `json:"name"`
 	Desc string `json:"desc"`
+	// A permission group: which services its members may use, and which parts
+	// of the administration they may do without being an administrator.
+	Access map[string]string `json:"access,omitempty"`
+	Manage []string          `json:"manage,omitempty"`
 }
 
 // Volume is one storage pool with one file system, mounted at /<Name>.
@@ -161,21 +167,23 @@ type App struct {
 }
 
 type State struct {
-	Users    []User     `json:"users"`
-	Groups   []Group    `json:"groups"`
-	Volumes  []Volume   `json:"volumes"`
-	Shares   []Share    `json:"shares"`
-	Remotes  []Remote   `json:"remotes"`
-	Tasks    []Task     `json:"tasks"`
-	Links    []Link     `json:"links"`
-	S3       S3Conf     `json:"s3"`
-	Services Services   `json:"services"`
-	Notify   Notify     `json:"notify"`
-	Apps     []App      `json:"apps"`
-	SAN      SAN        `json:"san"`
-	UPS      UPSConf    `json:"ups"`
-	Guard    Guard      `json:"guard"`
-	Updates  UpdateConf `json:"updates"`
+	Users  []User  `json:"users"`
+	Groups []Group `json:"groups"`
+	// Everyone holds the service rights of people without an own rule.
+	Everyone map[string]string `json:"everyone,omitempty"`
+	Volumes  []Volume          `json:"volumes"`
+	Shares   []Share           `json:"shares"`
+	Remotes  []Remote          `json:"remotes"`
+	Tasks    []Task            `json:"tasks"`
+	Links    []Link            `json:"links"`
+	S3       S3Conf            `json:"s3"`
+	Services Services          `json:"services"`
+	Notify   Notify            `json:"notify"`
+	Apps     []App             `json:"apps"`
+	SAN      SAN               `json:"san"`
+	UPS      UPSConf           `json:"ups"`
+	Guard    Guard             `json:"guard"`
+	Updates  UpdateConf        `json:"updates"`
 }
 
 var (

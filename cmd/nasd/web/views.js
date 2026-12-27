@@ -115,18 +115,19 @@ async function changeVolume(v, free) {
 }
 
 // ---- shares ----
-function shares(body) {
+function shares(body, ctx) {
+  const boss = ctx.me.admin;
   live(body, async () => { const [s, v, u, g] = await Promise.all(['shares', 'volumes', 'users', 'groups'].map(p => api(p))); return { s, v, u, g }; }, ({ s, v, u, g }, again) => [
-    head('共享資料夾', btn('新增', () => editShare(null, v, u, g).then(again), 'main')),
+    head('共享資料夾', btn('新增', () => editShare(null, v, u, g, boss).then(again), 'main')),
     !v.length ? empty('請先到「儲存空間」建立一個儲存空間。') : !s.length ? empty('還沒有共享資料夾。') : h('div', { class: 'cards' }, s.map(x => h('div', { class: 'card' },
       h('div', { class: 'row between' }, h('h3', { class: 'break' }, x.name), x.encrypted && tag(x.locked ? '已上鎖' : '已解鎖', x.locked ? 'warn' : 'ok')),
       h('div', { class: 'small dim' }, x.volume + (x.quotaGB ? '，上限 ' + x.quotaGB + ' GB' : '') + (x.nfs.length ? '，NFS' : '') + (x.timeMachine ? '，Time Machine' : '')), x.desc && h('div', { class: 'small break' }, x.desc),
       x.lock.on && h('div', { class: 'small' }, tag('檔案上鎖', 'ok'), ' ' + (x.lock.auto ? '新檔案 ' + x.lock.grace + ' 分鐘沒有變動就鎖 ' + x.lock.days + ' 天' : '手動上鎖')), x.lockLeft > 0 && h('div', { class: 'small' }, '最長的鎖定還有 ' + span(x.lockLeft)),
-      h('div', { class: 'row' }, !x.locked && btn('設定', () => editShare(x, v, u, g).then(again), 'sm'), x.snapshot && !x.locked && btn('快照', () => snapshots(x), 'sm'), x.lock.on && btn('操作記錄', () => opLog(x), 'sm'),
-        x.encrypted && (x.locked ? btn('解鎖', () => dialog('解鎖「' + x.name + '」', field('加密密碼', input('p', '', { type: 'password', required: true })), { ok: '解鎖', onok: f => api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: false, passphrase: f.p.value }) }).then(again), 'sm') : btn('上鎖', async () => { await api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: true }); again(); }, 'sm')),
+      h('div', { class: 'row' }, !x.locked && btn('設定', () => editShare(x, v, u, g, boss).then(again), 'sm'), boss && x.snapshot && !x.locked && btn('快照', () => snapshots(x), 'sm'), boss && x.lock.on && btn('操作記錄', () => opLog(x), 'sm'),
+        boss && x.encrypted && (x.locked ? btn('解鎖', () => dialog('解鎖「' + x.name + '」', field('加密密碼', input('p', '', { type: 'password', required: true })), { ok: '解鎖', onok: f => api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: false, passphrase: f.p.value }) }).then(again), 'sm') : btn('上鎖', async () => { await api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: true }); again(); }, 'sm')),
         !x.lockLeft && btn('刪除', () => typeToConfirm('刪除「' + x.name + '」？', '裡面的檔案和快照會全部消失，無法復原。', x.name, '刪除', () => del('shares/' + encodeURIComponent(x.name) + '?confirm=' + encodeURIComponent(x.name))).then(again), 'sm bad')))))]);
 }
-function editShare(x, vols, users, groups) {
+function editShare(x, vols, users, groups, boss) {
   const isNew = !x; x ||= { name: '', desc: '', volume: vols[0]?.name, perms: { 'g:nasusers': 'rw' }, recycle: true, nfs: [], quotaGB: 0, lock: { readers: [] } };
   const L = { grace: 10, days: 30, ...x.lock }; if (!L.grace) L.grace = 10; if (!L.days) L.days = 30;
   const auto = h('div', { class: 'grid2' }, field('幾分鐘沒有變動就上鎖', input('lg', L.grace, { type: 'number', min: 1, max: 10080 })), field('上鎖天數', input('ld', L.days, { type: 'number', min: 1, max: 3650 }), '從上鎖時開始算')), aBox = check('la', '新檔案自動上鎖', L.auto, { onchange: () => showLock() });
@@ -146,7 +147,7 @@ function editShare(x, vols, users, groups) {
     isNew && field('名稱', input('name', '', { required: true, maxlength: 60 })), isNew && field('儲存空間', vol), field('說明', input('desc', x.desc)), quota, enc,
     h('span', { class: 'lab' }, '權限'), h('p', { class: 'small dim' }, '管理員一律可讀寫。使用者的設定優先於群組。'), h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, perm('g:nasusers', '所有使用者'), groups.map(g => perm('g:' + g.name, '群組 ' + g.name)), users.filter(u => !u.admin).map(u => perm('u:' + u.name, u.name, true))))),
     h('span', { class: 'lab' }, '選項'), h('div', {}, check('recycle', '刪除的檔案先放到回收桶', x.recycle), check('hidden', '在「網路上的芳鄰」隱藏', x.hidden), check('tm', '讓 Mac 用來做 Time Machine 備份', x.timeMachine)),
-    h('span', { class: 'lab' }, '防勒索'), onBox, lockBox, snapDays,
+    boss && h('span', { class: 'lab' }, '防勒索'), boss ? onBox : h('div', { hidden: true }, onBox), boss ? lockBox : h('div', { hidden: true }, lockBox), h('div', { hidden: !boss }, snapDays),
     h('div', { class: 'row between' }, h('span', { class: 'lab' }, 'NFS 來源'), btn('加入', () => rule(), 'sm')), rules,
   ], { wide: true, ok: isNew ? '建立' : '儲存', onok: async f => {
     const lock = { on: f.lo.checked, auto: f.lo.checked && f.la.checked, grace: +f.lg.value || 0, days: +f.ld.value || 0, snap: snapDays.hidden ? 0 : +f.ls.value || 0, readers: [...f.querySelectorAll('[name=lr]:checked')].map(i => i.value) };
@@ -181,19 +182,37 @@ function blocked(b) {
     h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, '勒索軟體偵測'), tag(g.off ? '已關閉' : '運作中', g.off ? 'warn' : 'ok')), h('p', { class: 'small' }, '有人經 SMB 在一分鐘內把 20 個以上的檔案改成不明格式時，會切斷這個帳號、為他能寫入的資料夾建立受保護的快照，並通知你。'), h('div', {}, btn(g.off ? '開啟' : '關閉', async () => { await api('guard', { off: !g.off }); again(); }, 'sm')))]; });
 }
 function users(body, ctx) {
-  menu(body, [['使用者', b => live(b, async () => ({ u: await api('users'), g: await api('groups') }), ({ u, g }, again) => [head('使用者', btn('新增', () => editUser(null, g).then(again), 'main')),
+  const boss = ctx.me.admin, tabs = [['使用者', b => live(b, async () => ({ u: await api('users'), g: await api('groups') }), ({ u, g }, again) => [head('使用者', btn('新增', () => editUser(null, g, boss).then(again), 'main')),
     table(['帳號', '群組', ''], u.map(x => tr([h('b', {}, x.name), ' ', x.admin && tag('管理員'), ' ', x.disabled && tag('已停用', 'warn'), ' ', x.totp && tag('兩步驟', 'ok'), x.desc && h('div', { class: 'small dim break' }, x.desc)], x.groups.join('、'),
-      { act: [btn('編輯', () => editUser(x, g).then(again), 'sm'), ' ', x.name !== ctx.me.name && btn('刪除', () => confirmBox('刪除 ' + x.name + '？', '帳號會被刪除，檔案會保留。', '刪除', () => del('users/' + x.name)).then(again), 'sm bad')] })))])],
-  ['防勒索', blocked],
-  ['群組', b => live(b, () => api('groups'), (g, again) => [head('群組', btn('新增', () => dialog('新增群組', [field('名稱', input('n', '', { required: true, autocapitalize: 'off' }), '小寫英文、數字、_ 和 -'), field('說明', input('d'))], { ok: '建立', onok: f => api('groups', { create: true, name: f.n.value.trim(), desc: f.d.value }) }).then(again), 'main')),
-    g.length ? table(['名稱', '說明', ''], g.map(x => tr(x.name, x.desc, { act: btn('刪除', () => confirmBox('刪除群組 ' + x.name + '？', '成員的帳號不受影響，但會失去這個群組的權限。', '刪除', () => del('groups/' + x.name)).then(again), 'sm bad') }))) : empty('還沒有群組。')])]]);
+      { act: (boss || !x.admin) && [btn('編輯', () => editUser(x, g, boss).then(again), 'sm'), ' ', btn('改名', () => rename('帳號', x.name, 'users').then(again), 'sm'), ' ', x.name !== ctx.me.name && btn('刪除', () => confirmBox('刪除 ' + x.name + '？', '帳號會被刪除，檔案會保留。', '刪除', () => del('users/' + x.name)).then(again), 'sm bad')] })))])]];
+  if (boss) tabs.push(['權限組', b => live(b, async () => ({ g: await api('groups'), u: await api('users'), e: await api('everyone') }), ({ g, u, e }, again) => [head('權限組', btn('新增', () => editGroup(null, u).then(again), 'main')),
+    h('p', { class: 'small' }, '把人加進權限組，就會得到這個組的資料夾權限、服務權限和管理權限。資料夾權限在「共享資料夾」的設定裡選。'),
+    g.length ? table(['名稱', '成員', ''], g.map(x => { const m = u.filter(k => k.groups.includes(x.name)).map(k => k.name); return tr([h('b', {}, x.name), x.desc && h('div', { class: 'small dim break' }, x.desc), rightsText(x)], h('span', { class: 'small break' }, m.join('、') || '沒有成員'),
+      { act: [btn('編輯', () => editGroup(x, u).then(again), 'sm'), ' ', btn('改名', () => rename('權限組', x.name, 'groups').then(again), 'sm'), ' ', btn('刪除', () => confirmBox('刪除權限組 ' + x.name + '？', '成員的帳號不受影響，但會失去這個組的權限。', '刪除', () => del('groups/' + x.name)).then(again), 'sm bad')] }); })) : empty('還沒有權限組。'),
+    h('div', { class: 'card' }, h('h3', {}, '所有人的服務權限'), rightsText({ access: e.access }) || h('p', { class: 'small dim' }, '沒有另外設定的人可以使用所有服務。'), h('div', {}, btn('更改', () => dialog('所有人的服務權限', [h('p', { class: 'small' }, '帳號或權限組有設定時，以那邊的為準。管理員不受限制。'), useBox(e.access, [['', '允許'], ['deny', '拒絕']])], { ok: '儲存', onok: f => api('everyone', { access: uses(f) }) }).then(again), 'sm')))])], ['防勒索', blocked]);
+  if (tabs.length > 1) menu(body, tabs); else tabs[0][1](body);
 }
-function editUser(x, groups) {
+const useNames = { smb: 'SMB', files: '網頁檔案管理', webdav: 'WebDAV', sftp: 'SFTP', ftp: 'FTP' }, areaNames = { users: '管理一般使用者', shares: '管理共享資料夾', monitor: '查看系統監控與記錄' };
+const useBox = (a, opts) => h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, Object.entries(useNames).map(([k, n]) => tr(n, select('use:' + k, opts, a?.[k] || '', { 'aria-label': n + '的權限' }))))));
+const uses = f => Object.fromEntries(Object.keys(useNames).map(k => [k, f['use:' + k].value]).filter(x => x[1]));
+const rightsText = x => { const l = v => Object.keys(useNames).filter(k => x.access?.[k] === v).map(k => useNames[k]).join('、'), t = [l('deny') && '拒絕：' + l('deny'), l('allow') && '允許：' + l('allow'), x.manage?.length > 0 && '可以' + x.manage.map(k => areaNames[k]).join('、')].filter(Boolean); return t.length > 0 && h('div', { class: 'small' }, t.join('；')); };
+const nameHint = '小寫英文開頭，可用數字、_ 和 -';
+const rename = (what, name, path) => dialog('更改' + what + '名稱', [field('新的名稱', input('n', name, { required: true, autocapitalize: 'off' }), nameHint), h('p', { class: 'small' }, what === '帳號' ? '密碼和檔案不變。這個人會被登出，之後要用新的名稱登入。' : '成員和權限不變。')], { ok: '更改', onok: f => api(path + '/' + name + '/rename', { name: f.n.value.trim() }) });
+function editUser(x, groups, boss) {
   const isNew = !x; x ||= { name: '', groups: [], desc: '', email: '' };
-  return dialog(isNew ? '新增使用者' : '編輯 ' + x.name, [isNew && field('帳號', input('n', '', { required: true, autocapitalize: 'off' }), '小寫英文開頭，建立後不能更改'), field(isNew ? '密碼' : '新密碼（不改請留空）', input('p', '', { type: 'password', required: isNew, minlength: 8, autocomplete: 'new-password' }), '至少 8 個字元'), field('說明', input('d', x.desc)),
-    groups.length > 0 && h('div', {}, h('span', { class: 'lab' }, '群組'), groups.map(g => check('g', g.name, x.groups.includes(g.name), { value: g.name }))),
-    h('div', {}, check('admin', '管理員（可以更改所有設定）', x.admin), !isNew && check('dis', '停用帳號', x.disabled), x.totp && check('rt', '關閉此人的兩步驟驗證', false))],
-  { ok: isNew ? '建立' : '儲存', onok: f => api('users', { create: isNew, name: isNew ? f.n.value.trim() : x.name, password: f.p.value, desc: f.d.value, email: x.email, admin: f.admin.checked, disabled: !!f.dis?.checked, resetTotp: !!f.rt?.checked, groups: [...f.querySelectorAll('[name=g]:checked')].map(i => i.value) }) });
+  return dialog(isNew ? '新增使用者' : '編輯 ' + x.name, [isNew && field('帳號', input('n', '', { required: true, autocapitalize: 'off' }), nameHint), field(isNew ? '密碼' : '新密碼（不改請留空）', input('p', '', { type: 'password', required: isNew, minlength: 8, autocomplete: 'new-password' }), '至少 8 個字元'), h('div', { class: 'grid2' }, field('說明', input('d', x.desc)), field('電子郵件', input('em', x.email, { type: 'email' }))),
+    groups.length > 0 && h('div', {}, h('span', { class: 'lab' }, '權限組'), groups.map(g => check('g', g.name, x.groups.includes(g.name), { value: g.name, disabled: !boss && g.manage?.length > 0 }))),
+    h('div', {}, boss && check('admin', '管理員（可以更改所有設定）', x.admin), !isNew && check('dis', '停用帳號', x.disabled), x.totp && check('rt', '關閉此人的兩步驟驗證', false)),
+    h('details', {}, h('summary', {}, '服務權限'), h('p', { class: 'small dim', style: 'margin:10px 0' }, '這裡的設定優先於權限組。'), useBox(x.access, [['', '依權限組'], ['allow', '允許'], ['deny', '拒絕']]))],
+  { ok: isNew ? '建立' : '儲存', onok: f => api('users', { create: isNew, name: isNew ? f.n.value.trim() : x.name, password: f.p.value, desc: f.d.value, email: f.em.value.trim(), admin: !!f.admin?.checked, disabled: !!f.dis?.checked, resetTotp: !!f.rt?.checked, access: uses(f), groups: [...f.querySelectorAll('[name=g]:checked')].map(i => i.value) }) });
+}
+function editGroup(x, us) {
+  const isNew = !x; x ||= { name: '', desc: '' };
+  return dialog(isNew ? '新增權限組' : '編輯 ' + x.name, [isNew && field('名稱', input('n', '', { required: true, autocapitalize: 'off' }), nameHint), field('說明', input('d', x.desc)),
+    h('div', {}, h('span', { class: 'lab' }, '成員'), us.map(u => check('m', u.name, u.groups.includes(x.name), { value: u.name }))),
+    h('span', { class: 'lab' }, '服務權限'), h('p', { class: 'small dim' }, '一個人在多個組時，只要有一個組拒絕就不能用。'), useBox(x.access, [['', '不設定'], ['allow', '允許'], ['deny', '拒絕']]),
+    h('div', {}, h('span', { class: 'lab' }, '管理權限'), h('p', { class: 'small dim' }, '讓成員不是管理員也能做這些事。'), Object.entries(areaNames).map(([k, n]) => check('mg', n, x.manage?.includes(k), { value: k })))],
+  { wide: true, ok: isNew ? '建立' : '儲存', onok: f => { const on = k => [...f.querySelectorAll('[name=' + k + ']:checked')].map(i => i.value); return api('groups', { create: isNew, name: isNew ? f.n.value.trim() : x.name, desc: f.d.value, members: on('m'), access: uses(f), manage: on('mg') }); } });
 }
 
 // ---- file services ----
@@ -337,17 +356,19 @@ function monitor(body, ctx) {
   ctx.every(5000, live(body, () => api('overview'), o => [h('div', { class: 'cards' }, chart('處理器', o.history, [{ k: 'cpu', n: '使用率' }], pc, 100), chart('記憶體', o.history, [{ k: 'mem', n: bytes(o.memTotal - o.memAvail) + '／' + bytes(o.memTotal) }], pc, 100), chart('網路', o.history, [{ k: 'rx', n: '接收' }, { k: 'tx', n: '傳送' }], bs), chart('硬碟', o.history, [{ k: 'read', n: '讀取' }, { k: 'write', n: '寫入' }], bs)),
     h('h2', {}, '這台 NAS'), h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [['主機名稱', o.host], ['已開機', dur(o.uptime)], ['處理器', o.cpu + '，' + o.cores + ' 核心' + (o.temp ? '，' + o.temp + '°C' : '')], ['作業系統', o.os + '，核心 ' + o.kernel], ['版本', o.version], ...o.net.map(n => ['網路 ' + n.name, (n.up ? n.ips.join('，') : '沒有連線') + (n.speed > 0 ? '，' + n.speed + ' Mbps' : '')])].map(r => tr(h('span', { class: 'dim' }, r[0]), h('span', { class: 'break' }, r[1])))))) ]));
 }
-function logs(body) {
+function logs(body, ctx) {
   const lv = { info: ['資訊', ''], warn: ['注意', 'warn'], error: ['錯誤', 'bad'] };
-  menu(body, [['事件', b => live(b, () => api('events'), l => l.length ? table(['時間', '', '內容'], l.map(e => tr(h('span', { class: 'small num', style: 'white-space:nowrap' }, when(e.t)), tag(...lv[e.level]), h('span', { class: 'break' }, e.msg)))) : empty('沒有事件。'))],
+  const tabs = [['事件', b => live(b, () => api('events'), l => l.length ? table(['時間', '', '內容'], l.map(e => tr(h('span', { class: 'small num', style: 'white-space:nowrap' }, when(e.t)), tag(...lv[e.level]), h('span', { class: 'break' }, e.msg)))) : empty('沒有事件。'))],
     ['工作進度', b => live(b, () => api('jobs'), l => l.length ? l.map(j => h('details', { class: 'card', open: j.state === 'running' }, h('summary', {}, j.title + ' ', tag({ running: '執行中', done: '完成', failed: '失敗' }[j.state], { running: 'warn', done: 'ok', failed: 'bad' }[j.state]), h('span', { class: 'small dim' }, ' ' + when(j.start))), j.error && h('p', { class: 'note bad break' }, j.error), h('pre', {}, j.log || '沒有輸出'))) : empty('開機後還沒有執行過工作。'))],
-    ['系統記錄', b => { const out = h('pre', {}), s = select('u', [['nasd', 'NAS 系統'], ['smbd', 'SMB'], ['nfs-server', 'NFS'], ['nas-s3', 'S3'], ['docker', 'Docker'], ['ssh', 'SSH 與 SFTP'], ['vsftpd', 'FTP'], ['kernel', '核心']], 'nasd', { 'aria-label': '選擇服務', onchange: () => act(load)() }), load = async () => { out.textContent = (await api('journal?unit=' + s.value)).text; out.scrollTop = 1e9; }; b.append(s, out); act(load)(); }]]);
+    ['系統記錄', b => { const out = h('pre', {}), s = select('u', [['nasd', 'NAS 系統'], ['smbd', 'SMB'], ['nfs-server', 'NFS'], ['nas-s3', 'S3'], ['docker', 'Docker'], ['ssh', 'SSH 與 SFTP'], ['vsftpd', 'FTP'], ['kernel', '核心']], 'nasd', { 'aria-label': '選擇服務', onchange: () => act(load)() }), load = async () => { out.textContent = (await api('journal?unit=' + s.value)).text; out.scrollTop = 1e9; }; b.append(s, out); act(load)(); }]];
+  if (ctx.me.admin) menu(body, tabs); else tabs[0][1](body);
 }
 
 // ---- settings ----
 function settings(body, ctx) {
   const mine = b => {
-    b.append(h('div', { class: 'card' }, h('h3', {}, '更改密碼'), h('p', { class: 'small dim' }, '網路資料夾（SMB）也會改用新密碼。'), h('div', {}, btn('更改密碼', () => dialog('更改密碼', [field('目前的密碼', input('o', '', { type: 'password', required: true, autocomplete: 'current-password' })), field('新密碼', input('n', '', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }), '至少 8 個字元')], { ok: '更改', onok: async f => { await api('me/password', { old: f.o.value, new: f.n.value }); toast('密碼已更改，請重新登入'); } })))),
+    b.append(h('div', { class: 'card' }, h('h3', {}, '帳號名稱'), h('div', {}, h('b', {}, ctx.me.name)), h('div', {}, btn('更改名稱', () => dialog('更改帳號名稱', [field('新的名稱', input('n', ctx.me.name, { required: true, autocapitalize: 'off' }), nameHint), field('目前的密碼', input('p', '', { type: 'password', required: true, autocomplete: 'current-password' })), h('p', { class: 'small' }, '密碼和檔案不變。更改後要用新的名稱重新登入，網路資料夾也是。')], { ok: '更改', onok: async f => { await api('me/name', { name: f.n.value.trim(), password: f.p.value }); toast('名稱已更改，請重新登入'); setTimeout(() => location.reload(), 1500); } })))),
+      h('div', { class: 'card' }, h('h3', {}, '更改密碼'), h('p', { class: 'small dim' }, '網路資料夾（SMB）也會改用新密碼。'), h('div', {}, btn('更改密碼', () => dialog('更改密碼', [field('目前的密碼', input('o', '', { type: 'password', required: true, autocomplete: 'current-password' })), field('新密碼', input('n', '', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }), '至少 8 個字元')], { ok: '更改', onok: async f => { await api('me/password', { old: f.o.value, new: f.n.value }); toast('密碼已更改，請重新登入'); } })))),
       h('div', { class: 'card' }, h('h3', {}, '兩步驟驗證'), h('p', { class: 'small dim' }, '登入網頁時，除了密碼還要輸入手機上的 6 位數驗證碼。'), h('div', {}, ctx.me.totp ? btn('關閉', () => dialog('關閉兩步驟驗證', field('密碼', input('p', '', { type: 'password', required: true })), { ok: '關閉', onok: async f => { await api('me/totp', { secret: '', password: f.p.value }); toast('已關閉'); location.reload(); } }), 'bad') : btn('開啟', totp))));
     live(b, () => api('links'), (l, again) => [h('h2', {}, '分享連結'), l.length ? table(['檔案', '到期', ''], l.map(x => tr([h('span', { class: 'break' }, x.path), ' ', x.hasPass && tag('有密碼'), x.user !== ctx.me.name && h('div', { class: 'small dim' }, x.user)], when(x.expires), { act: [btn('複製', () => navigator.clipboard.writeText(location.origin + '/s/' + x.token).then(() => toast('已複製')), 'sm'), ' ', btn('停止分享', async () => { await del('links/' + x.token); again(); }, 'sm bad')] }))) : empty('沒有分享中的檔案。')]);
   };
@@ -376,14 +397,14 @@ function totp() {
 
 export const apps = [
   { id: 'storage', name: '儲存空間', icon: 'disk', color: '#0c6b5e', admin: true, render: storage },
-  { id: 'shares', name: '共享資料夾', icon: 'share', color: '#94521a', admin: true, render: shares },
-  { id: 'users', name: '使用者', icon: 'users', color: '#3a5a99', admin: true, render: users },
+  { id: 'shares', name: '共享資料夾', icon: 'share', color: '#94521a', admin: true, area: 'shares', render: shares },
+  { id: 'users', name: '使用者', icon: 'users', color: '#3a5a99', admin: true, area: 'users', render: users },
   { id: 'services', name: '檔案服務', icon: 'net', color: '#4b6b2f', admin: true, width: 720, render: services },
   { id: 's3', name: 'S3 伺服器', icon: 'bucket', color: '#a8432b', admin: true, render: s3 },
   { id: 'san', name: '區塊儲存', icon: 'san', color: '#7a5c12', admin: true, render: san },
   { id: 'backup', name: '備份與排程', icon: 'backup', color: '#6a4a94', admin: true, render: backup },
   { id: 'apps', name: '應用中心', icon: 'apps', color: '#9a3b63', admin: true, width: 980, render: appCenter },
-  { id: 'monitor', name: '系統監控', icon: 'chart', color: '#1f6f8b', admin: true, render: monitor },
-  { id: 'logs', name: '記錄', icon: 'log', color: '#5c6166', admin: true, render: logs },
+  { id: 'monitor', name: '系統監控', icon: 'chart', color: '#1f6f8b', admin: true, area: 'monitor', render: monitor },
+  { id: 'logs', name: '記錄', icon: 'log', color: '#5c6166', admin: true, area: 'monitor', render: logs },
   { id: 'settings', name: '設定', icon: 'gear', color: '#444f5a', width: 760, render: settings },
 ];

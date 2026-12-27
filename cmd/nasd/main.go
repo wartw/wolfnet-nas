@@ -122,7 +122,7 @@ func guarded(admin bool, fn func(w http.ResponseWriter, r *http.Request, u *User
 			fail(w, 401, errors.New("請先登入"))
 			return
 		}
-		if admin && !u.Admin {
+		if s := view(); admin && !s.allowed(u, r.Method, r.URL.Path) {
 			fail(w, 403, errors.New("需要管理員權限"))
 			return
 		}
@@ -178,7 +178,10 @@ func routes() http.Handler {
 		host, _ := os.Hostname()
 		out := map[string]any{"host": host, "setup": len(view().Users) == 0}
 		if u := sessionUser(r); u != nil {
+			s := view()
 			out["user"] = publicUser(*u)
+			out["manage"] = s.managed(u)
+			out["files"] = s.mayUse(u, "files")
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		wjson(w, out)
@@ -216,6 +219,22 @@ func routes() http.Handler {
 		}
 		return done(saveUser(UserReq{User: *c.u, Password: q.New}, false))
 	})
+	post("me/name", false, func(c *call) (any, error) {
+		var q struct{ Name, Password string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		key := "帳號 " + c.u.Name
+		if blocked(key) {
+			return nil, errors.New("嘗試次數太多，請稍後再試")
+		}
+		if verify(c.u.Name, q.Password) == nil {
+			failed(key, "驗證密碼")
+			return nil, errors.New("密碼不正確")
+		}
+		audit(c, "把自己的帳號改名成 "+q.Name)
+		return done(renameUser(c.u.Name, q.Name))
+	})
 	post("me/totp", false, func(c *call) (any, error) {
 		var q struct{ Secret, Code, Password string }
 		if err := c.body(&q); err != nil {
@@ -233,7 +252,7 @@ func routes() http.Handler {
 	// System
 	get("overview", false, func(c *call) (any, error) {
 		o := overview()
-		if !c.u.Admin {
+		if s := view(); !s.mayManage(c.u, "monitor") {
 			return map[string]any{"host": o["host"], "version": version}, nil
 		}
 		return o, nil
@@ -459,6 +478,17 @@ func routes() http.Handler {
 		if err := c.body(&q); err != nil {
 			return nil, err
 		}
+		if !c.u.Admin {
+			// Locks cannot be undone, so only administrators set them.
+			var now LockPolicy
+			s := view()
+			if h := s.share(q.Name); h != nil && !q.Create {
+				now = h.Lock
+			}
+			if a, b := fmt.Sprintf("%v", q.Lock), fmt.Sprintf("%v", now); q.Lock.On && a != b || now.On && a != b {
+				return nil, errors.New("只有管理員能變更檔案上鎖")
+			}
+		}
 		if q.Create {
 			audit(c, "建立共享資料夾 "+q.Name)
 			return done(createShare(q.Share, q.Passphrase, q.Confirm))
@@ -513,6 +543,9 @@ func routes() http.Handler {
 		if err := c.body(&q); err != nil {
 			return nil, err
 		}
+		if err := limitUser(c.u, &q.UserReq); err != nil {
+			return nil, err
+		}
 		audit(c, "儲存帳號 "+q.Name)
 		if err := saveUser(q.UserReq, q.Create); err != nil {
 			return nil, err
@@ -526,23 +559,74 @@ func routes() http.Handler {
 		defer opMu.Unlock()
 		return done(applyServices())
 	})
+	post("users/{name}/rename", true, func(c *call) (any, error) {
+		var q struct{ Name string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		old := c.PathValue("name")
+		if err := limitUser(c.u, &UserReq{User: User{Name: old}}); err != nil {
+			return nil, err
+		}
+		audit(c, "把帳號 "+old+" 改名成 "+q.Name)
+		return done(renameUser(old, q.Name))
+	})
 	del("users/{name}", func(c *call) (any, error) {
 		if c.PathValue("name") == c.u.Name {
 			return nil, errors.New("不能刪除自己")
+		}
+		if err := limitUser(c.u, &UserReq{User: User{Name: c.PathValue("name")}}); err != nil {
+			return nil, err
 		}
 		audit(c, "刪除帳號 "+c.PathValue("name"))
 		return done(deleteUser(c.PathValue("name")))
 	})
 	get("groups", true, func(*call) (any, error) { return append([]Group{}, view().Groups...), nil })
 	post("groups", true, func(c *call) (any, error) {
+		var q GroupReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存群組 "+q.Name)
+		if err := saveGroup(q.Group, q.Create); err != nil {
+			return nil, err
+		}
+		opMu.Lock()
+		defer opMu.Unlock()
+		if q.Members != nil {
+			if err := setMembers(q.Name, *q.Members); err != nil {
+				return nil, err
+			}
+			resetWorkers()
+		}
+		return done(applyServices())
+	})
+	post("groups/{name}/rename", true, func(c *call) (any, error) {
+		var q struct{ Name string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "把群組 "+c.PathValue("name")+" 改名成 "+q.Name)
+		return done(renameGroup(c.PathValue("name"), q.Name))
+	})
+	get("everyone", true, func(*call) (any, error) { return map[string]any{"access": view().Everyone}, nil })
+	post("everyone", true, func(c *call) (any, error) {
 		var q struct {
-			Group
-			Create bool `json:"create"`
+			Access map[string]string `json:"access"`
 		}
 		if err := c.body(&q); err != nil {
 			return nil, err
 		}
-		return done(saveGroup(q.Group, q.Create))
+		if err := checkAccess(q.Access); err != nil {
+			return nil, err
+		}
+		audit(c, "變更所有人的服務權限")
+		opMu.Lock()
+		defer opMu.Unlock()
+		if err := update(func(s *State) error { s.Everyone = q.Access; return nil }); err != nil {
+			return nil, err
+		}
+		return done(applyServices())
 	})
 	del("groups/{name}", func(c *call) (any, error) { return done(deleteGroup(c.PathValue("name"))) })
 
@@ -840,6 +924,10 @@ func routes() http.Handler {
 
 	// Files: handled by the worker that runs as the signed-in person
 	m.HandleFunc("/api/files/{op}", guarded(false, func(w http.ResponseWriter, r *http.Request, u *User) {
+		if s := view(); !s.mayUse(u, "files") {
+			fail(w, 403, errors.New("你的帳號不能使用網頁檔案管理"))
+			return
+		}
 		loggedAsUser(w, r, u.Name, "網頁", "/"+r.PathValue("op"), nil)
 	}))
 	m.HandleFunc("/dav/", func(w http.ResponseWriter, r *http.Request) {
@@ -851,6 +939,10 @@ func routes() http.Handler {
 		if u == nil {
 			w.Header().Set("WWW-Authenticate", `Basic realm="NAS", charset="UTF-8"`)
 			http.Error(w, "Unauthorized", 401)
+			return
+		}
+		if s := view(); !s.mayUse(u, "webdav") {
+			http.Error(w, "Forbidden", 403)
 			return
 		}
 		loggedAsUser(w, r, u.Name, "WebDAV", r.URL.Path, nil)

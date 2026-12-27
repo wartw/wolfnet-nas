@@ -120,7 +120,7 @@ func saveUser(r UserReq, create bool) error {
 			return undo(err)
 		}
 	}
-	if _, err := run("usermod", "-G", linuxGroups(r.User, s.Services.SFTP), r.Name); err != nil {
+	if _, err := run("usermod", "-G", linuxGroups(r.User, s.Services.SFTP && s.mayUse(&r.User, "sftp")), r.Name); err != nil {
 		return undo(err)
 	}
 	lock, smb := "-U", "-e"
@@ -130,6 +130,9 @@ func saveUser(r UserReq, create bool) error {
 	run("usermod", lock, r.Name)
 	run("smbpasswd", smb, r.Name)
 	u := r.User
+	if err := checkAccess(u.Access); err != nil {
+		return undo(err)
+	}
 	if u.Groups == nil {
 		u.Groups = []string{}
 	}
@@ -215,6 +218,14 @@ func saveGroup(g Group, create bool) error {
 	defer opMu.Unlock()
 	if err := oneLine("說明", g.Desc); err != nil {
 		return err
+	}
+	if err := checkAccess(g.Access); err != nil {
+		return err
+	}
+	for _, m := range g.Manage {
+		if manageNames[m] == "" {
+			return errors.New("管理權限不正確")
+		}
 	}
 	if create {
 		if !reUser.MatchString(g.Name) {

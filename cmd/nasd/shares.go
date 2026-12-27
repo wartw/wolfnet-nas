@@ -522,7 +522,7 @@ func smbConf(s State, open []Share) string {
 		var valid, write []string
 		for i := range s.Users {
 			u := &s.Users[i]
-			if u.Disabled || s.Guard.Blocked[u.Name] != 0 {
+			if u.Disabled || s.Guard.Blocked[u.Name] != 0 || !s.mayUse(u, "smb") {
 				continue
 			}
 			switch access(u, &h) {
@@ -633,7 +633,7 @@ func applyServices() error {
 	s := view()
 	names := ""
 	for _, u := range s.Users {
-		if !u.Disabled {
+		if !u.Disabled && s.mayUse(&u, "ftp") {
 			names += u.Name + "\n"
 		}
 	}
@@ -669,7 +669,7 @@ func applyServices() error {
 		os.Remove(sshd)
 	}
 	for _, u := range s.Users {
-		run("usermod", "-G", linuxGroups(u, s.Services.SFTP), u.Name)
+		run("usermod", "-G", linuxGroups(u, s.Services.SFTP && s.mayUse(&u, "sftp")), u.Name)
 	}
 	run("systemctl", "reload", "ssh")
 	if _, err := os.Stat("/etc/samba/nas-extra.conf"); err != nil {
