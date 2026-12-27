@@ -115,7 +115,7 @@ dialog.wide{width:min(860px,calc(100vw - 24px))}
 dialog::backdrop{background:#0008}
 dialog form{display:flex;flex-direction:column;max-height:calc(100dvh - 24px)}
 dialog header{padding:16px 20px 4px}
-dialog .in{padding:12px 20px;overflow:auto;display:grid;gap:14px}.in>*{min-width:0}
+dialog .in{padding:12px 20px;overflow:auto;display:grid;grid-auto-rows:max-content;gap:14px}.in>*{min-width:0}
 dialog footer{padding:12px 20px 16px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 #toasts{position:fixed;right:14px;bottom:14px;z-index:99999;display:grid;gap:8px;max-width:min(420px,calc(100vw - 28px))}
 .toast{background:var(--ink);color:var(--paper);border-radius:10px;padding:11px 15px;box-shadow:0 8px 24px #0006;overflow-wrap:anywhere}
