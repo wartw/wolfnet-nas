@@ -76,6 +76,12 @@ func saveUser(r UserReq, create bool) error {
 		}
 	}
 	old := s.user(r.Name)
+	r.From, r.Gone = "", false
+	for _, g := range r.Groups {
+		if s.group(g).From == fromDomain && (old == nil || old.From != fromDomain) {
+			return fmt.Errorf("%s 是網域的群組，只能在網域裡加入成員", g)
+		}
+	}
 	if create {
 		if !reUser.MatchString(r.Name) {
 			return errors.New("帳號只能用小寫英文、數字、_ 和 -，並以英文開頭")
@@ -98,6 +104,10 @@ func saveUser(r UserReq, create bool) error {
 	} else {
 		if old == nil {
 			return errors.New("找不到帳號")
+		}
+		r.From, r.Gone = old.From, old.Gone
+		if old.From == fromDomain {
+			return saveDomainUser(s, old, r)
 		}
 		if r.Password != "" {
 			if err := checkPassword(r.Password); err != nil {
@@ -165,10 +175,50 @@ func saveUser(r UserReq, create bool) error {
 	return nil
 }
 
+// saveDomainUser changes what the NAS decides about a directory account:
+// rights, local groups and whether it may be used. The rest belongs to the directory.
+func saveDomainUser(s State, old *User, r UserReq) error {
+	if r.Password != "" {
+		return errors.New("這是網域帳號，請在網域更改密碼")
+	}
+	if (!r.Admin || r.Disabled) && old.Admin && !old.off() && admins(s) == 1 {
+		return errors.New("至少要保留一個可用的管理員")
+	}
+	if err := checkAccess(r.Access); err != nil {
+		return err
+	}
+	dom := func(n string) bool { g := s.group(n); return g != nil && g.From == fromDomain }
+	g := []string{}
+	for _, n := range r.Groups {
+		if !dom(n) {
+			g = append(g, n)
+		}
+	}
+	for _, n := range old.Groups {
+		if dom(n) {
+			g = append(g, n)
+		}
+	}
+	err := update(func(s *State) error {
+		u := s.user(r.Name)
+		u.Admin, u.Disabled, u.Access, u.Groups = r.Admin, r.Disabled, r.Access, g
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if r.Disabled {
+		dropSessions(r.Name, "")
+		run("smbcontrol", "smbd", "close-denied-share", "*")
+	}
+	resetWorkers()
+	return nil
+}
+
 func admins(s State) int {
 	n := 0
 	for _, u := range s.Users {
-		if u.Admin && !u.Disabled {
+		if u.Admin && !u.off() {
 			n++
 		}
 	}
@@ -183,7 +233,10 @@ func deleteUser(name string) error {
 	if u == nil {
 		return errors.New("找不到帳號")
 	}
-	if u.Admin && !u.Disabled && admins(s) == 1 {
+	if u.From == fromDomain && !u.Gone {
+		return errors.New("這是網域帳號，請在網域刪除，或在這裡停用")
+	}
+	if u.Admin && !u.off() && admins(s) == 1 {
 		return errors.New("不能刪除最後一個管理員")
 	}
 	for _, k := range s.S3.Keys {
@@ -207,8 +260,10 @@ func deleteUser(name string) error {
 	run("smbpasswd", "-x", name)
 	// Samba or SFTP may still run something for this person.
 	run("pkill", "-KILL", "-U", name)
-	if _, err := run("userdel", "-f", name); err != nil {
-		return err
+	if u.From != fromDomain {
+		if _, err := run("userdel", "-f", name); err != nil {
+			return err
+		}
 	}
 	return applyShares()
 }
@@ -240,6 +295,7 @@ func saveGroup(g Group, create bool) error {
 	}
 	return update(func(s *State) error {
 		if o := s.group(g.Name); o != nil {
+			g.From = o.From
 			*o = g
 		} else if create {
 			s.Groups = append(s.Groups, g)
@@ -254,8 +310,10 @@ func deleteGroup(name string) error {
 	opMu.Lock()
 	defer opMu.Unlock()
 	s := view()
-	if s.group(name) == nil {
+	if g := s.group(name); g == nil {
 		return errors.New("找不到群組")
+	} else if g.From == fromDomain {
+		return errors.New("這是網域的群組，不能在這裡刪除")
 	}
 	if _, err := run("groupdel", name); err != nil {
 		return err

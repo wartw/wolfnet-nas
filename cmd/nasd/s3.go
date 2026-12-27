@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -152,7 +151,7 @@ func addS3Key(name, role string) (S3Key, error) {
 	if role != "user" && role != "userplus" && role != "admin" {
 		return S3Key{}, errors.New("角色不正確")
 	}
-	u, err := user.Lookup(name)
+	u, err := findUser(name)
 	if err != nil {
 		return S3Key{}, err
 	}

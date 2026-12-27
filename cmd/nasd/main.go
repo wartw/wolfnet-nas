@@ -22,7 +22,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"os/user"
 	"path"
 	"path/filepath"
 	"slices"
@@ -78,7 +77,7 @@ func resetPassword(name string) error {
 }
 
 func ids(name string) (string, string, error) {
-	u, err := user.Lookup(name)
+	u, err := findUser(name)
 	if err != nil {
 		return "", "", err
 	}
@@ -721,6 +720,31 @@ func routes() http.Handler {
 		audit(c, "把群組 "+c.PathValue("name")+" 改名成 "+q.Name)
 		return done(renameGroup(c.PathValue("name"), q.Name))
 	})
+	get("domain", true, func(*call) (any, error) {
+		d := view().Domain
+		d.BindPW = ""
+		return d, nil
+	})
+	post("domain/join", true, func(c *call) (any, error) {
+		var q JoinReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "加入網域 "+q.name())
+		return startJob("加入網域 "+q.name(), func(log func(string)) error { return joinDomain(log, q) }), nil
+	})
+	post("domain/sync", true, func(*call) (any, error) { return done(syncDomain()) })
+	post("domain/leave", true, func(c *call) (any, error) {
+		var q struct{ User, Pass string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if c.u.From == fromDomain {
+			return nil, errors.New("請先用不屬於網域的管理員登入")
+		}
+		audit(c, "離開網域")
+		return done(leaveDomain(q.User, q.Pass))
+	})
 	get("everyone", true, func(*call) (any, error) { return map[string]any{"access": view().Everyone}, nil })
 	post("everyone", true, func(c *call) (any, error) {
 		var q struct {
@@ -1341,6 +1365,7 @@ func serve() error {
 	go upsLoop()
 	go ddnsLoop()
 	go certLoop()
+	go domainLoop()
 
 	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}
 	srv := &http.Server{Addr: ":5001", Handler: routes(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute,

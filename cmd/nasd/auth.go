@@ -128,10 +128,20 @@ func verify(name, pass string) *User {
 	s := view()
 	u := s.user(name)
 	h := fake
+	if d := s.Domain; u != nil && u.From == fromDomain && !u.off() {
+		if d.Kind == "ad" && d.adLogin(u.Name, pass) {
+			return u
+		}
+		if d.Kind == "ldap" && d.ldapLogin(u.Name, pass) {
+			ldapSMB(u.Name, pass)
+			return u
+		}
+		return nil
+	}
 	if u != nil {
 		h = u.Hash
 	}
-	if !checkPass(h, pass) || u == nil || u.Disabled {
+	if !checkPass(h, pass) || u == nil || u.off() {
 		return nil
 	}
 	return u
@@ -196,7 +206,7 @@ func sessionUser(r *http.Request) *User {
 	}
 	v := view()
 	u := v.user(s.user)
-	if u == nil || u.Disabled {
+	if u == nil || u.off() {
 		return nil
 	}
 	return u
@@ -223,7 +233,7 @@ func basicUser(r *http.Request) *User {
 		return nil
 	}
 	s := view()
-	if u := s.user(n); u != nil && !u.Disabled {
+	if u := s.user(n); u != nil && !u.off() {
 		k := davKey(u, p)
 		davCache.Lock()
 		t, hit := davCache.m[k]

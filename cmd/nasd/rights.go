@@ -140,6 +140,9 @@ type GroupReq struct {
 // setMembers writes the member list from the group's side.
 func setMembers(name string, members []string) error {
 	s := view()
+	if g := s.group(name); g != nil && g.From == fromDomain {
+		return nil // the directory decides
+	}
 	for _, m := range members {
 		if s.user(m) == nil {
 			return fmt.Errorf("沒有帳號 %s", m)
@@ -163,8 +166,10 @@ func renameUser(from, to string) error {
 	opMu.Lock()
 	defer opMu.Unlock()
 	s := view()
-	if s.user(from) == nil {
+	if u := s.user(from); u == nil {
 		return errors.New("找不到帳號")
+	} else if u.From == fromDomain {
+		return errors.New("這是網域帳號，請在網域改名")
 	}
 	if from == to {
 		return errors.New("新的名稱和原來一樣")
@@ -282,8 +287,10 @@ func renameGroup(from, to string) error {
 	opMu.Lock()
 	defer opMu.Unlock()
 	s := view()
-	if s.group(from) == nil {
+	if g := s.group(from); g == nil {
 		return errors.New("找不到群組")
+	} else if g.From == fromDomain {
+		return errors.New("這是網域的群組，請在網域改名")
 	}
 	if err := unusedName(to); err != nil {
 		return err

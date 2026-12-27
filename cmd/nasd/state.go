@@ -28,7 +28,12 @@ type User struct {
 	TOTP     string   `json:"totp,omitempty"`
 	// Access allows or denies single services; see mayUse.
 	Access map[string]string `json:"access,omitempty"`
+	From   string            `json:"from,omitempty"` // "domain": from a directory
+	Gone   bool              `json:"gone,omitempty"` // no longer in the directory
 }
+
+// off tells that an account must not be used for anything.
+func (u *User) off() bool { return u.Disabled || u.Gone }
 
 type Group struct {
 	Name string `json:"name"`
@@ -37,6 +42,7 @@ type Group struct {
 	// of the administration they may do without being an administrator.
 	Access map[string]string `json:"access,omitempty"`
 	Manage []string          `json:"manage,omitempty"`
+	From   string            `json:"from,omitempty"`
 }
 
 // Volume is one storage pool with one file system, mounted at /<Name>.
@@ -188,6 +194,7 @@ type State struct {
 	NTP      []string          `json:"ntp"`
 	DDNS     []DDNS            `json:"ddns"`
 	Certs    []Cert            `json:"certs"`
+	Domain   Domain            `json:"domain"`
 }
 
 var (

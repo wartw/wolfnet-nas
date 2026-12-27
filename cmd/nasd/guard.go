@@ -204,7 +204,7 @@ func guardRelease(name string) error {
 	if err := update(func(s *State) error { delete(s.Guard.Blocked, name); return nil }); err != nil {
 		return err
 	}
-	if !u.Disabled {
+	if !u.off() {
 		run("smbpasswd", "-e", name)
 	}
 	return applyShares()

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -69,6 +68,13 @@ func aclSpec(h Share) string {
 	sort.Strings(keys)
 	for _, k := range keys {
 		if b := bits[h.Perms[k]]; b != "" {
+			if strings.Contains(k, " ") { // setfacl would end the name there
+				g, err := findGroup(k[2:])
+				if err != nil {
+					continue
+				}
+				k = "g:" + g.Gid
+			}
 			e = append(e, k+":"+b)
 		}
 	}
@@ -482,6 +488,10 @@ func toggle(on bool, units ...string) error {
 }
 
 func smbConf(s State, open []Share) string {
+	role := smbDomain(s.Domain)
+	if role == "" {
+		role = "\tserver role = standalone server\n\tsecurity = user\n"
+	}
 	var b strings.Builder
 	enc := "desired"
 	if s.Services.SMBEnc {
@@ -491,9 +501,7 @@ func smbConf(s State, open []Share) string {
 [global]
 	workgroup = %s
 	server string = NAS
-	server role = standalone server
-	security = user
-	map to guest = never
+%s	map to guest = never
 	passdb backend = tdbsam
 	server min protocol = SMB2_10
 	server smb encrypt = %s
@@ -509,7 +517,7 @@ func smbConf(s State, open []Share) string {
 	fruit:metadata = stream
 	fruit:model = MacSamba
 	include = /etc/samba/nas-extra.conf
-`, s.Services.Workgroup, enc)
+`, s.Services.Workgroup, role, enc)
 	yn := func(v bool) string {
 		if v {
 			return "yes"
@@ -521,7 +529,7 @@ func smbConf(s State, open []Share) string {
 		var valid, write []string
 		for i := range s.Users {
 			u := &s.Users[i]
-			if u.Disabled || s.Guard.Blocked[u.Name] != 0 || !s.mayUse(u, "smb") {
+			if u.off() || s.Guard.Blocked[u.Name] != 0 || !s.mayUse(u, "smb") {
 				continue
 			}
 			switch access(u, &h) {
@@ -589,7 +597,7 @@ func exportsConf(s State, open []Share) string {
 			}
 			o += ",sync,no_subtree_check,fsid=" + fsid
 			if r.MapUser != "" {
-				if u, err := user.Lookup(r.MapUser); err == nil {
+				if u, err := findUser(r.MapUser); err == nil {
 					o += ",all_squash,anonuid=" + u.Uid + ",anongid=" + u.Gid
 				}
 			} else {
@@ -632,14 +640,14 @@ func applyServices() error {
 	s := view()
 	names := ""
 	for _, u := range s.Users {
-		if !u.Disabled && s.mayUse(&u, "ftp") {
+		if !u.off() && s.mayUse(&u, "ftp") {
 			names += u.Name + "\n"
 		}
 	}
 	if err := writeFile("/etc/vsftpd.nas-users", names, 0o600); err != nil {
 		return err
 	}
-	if err := writeFile("/etc/pam.d/nas-ftp", "auth required pam_unix.so\naccount required pam_unix.so\nsession required pam_unix.so\n", 0o644); err != nil {
+	if err := writeFile("/etc/pam.d/nas-ftp", "@include common-auth\n@include common-account\n@include common-session-noninteractive\n", 0o644); err != nil {
 		return err
 	}
 	if s.Services.FTP {
@@ -668,7 +676,13 @@ func applyServices() error {
 		os.Remove(sshd)
 	}
 	for _, u := range s.Users {
+		if u.From == fromDomain {
+			continue
+		}
 		run("usermod", "-G", linuxGroups(u, s.Services.SFTP && s.mayUse(&u, "sftp")), u.Name)
+	}
+	if err := domainMembers(s); err != nil {
+		return err
 	}
 	run("systemctl", "reload", "ssh")
 	if _, err := os.Stat("/etc/samba/nas-extra.conf"); err != nil {

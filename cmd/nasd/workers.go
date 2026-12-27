@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"os/user"
 	"path"
 	"strconv"
 	"sync"
@@ -56,7 +55,7 @@ func groupIDs(u *User) ([]uint32, error) {
 	}
 	var out []uint32
 	for _, n := range names {
-		g, err := user.LookupGroup(n)
+		g, err := findGroup(n)
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +77,7 @@ func resetWorkers() {
 	defer workers.Unlock()
 	for n, p := range workers.m {
 		u := s.user(n)
-		if u == nil || u.Disabled || p.cfg != workerKey(s, u) {
+		if u == nil || u.off() || p.cfg != workerKey(s, u) {
 			p.stop()
 			delete(workers.m, n)
 		}
@@ -93,7 +92,7 @@ func workerKey(s State, u *User) string {
 func getWorker(name string) (*proc, error) {
 	s := view()
 	u := s.user(name)
-	if u == nil || u.Disabled {
+	if u == nil || u.off() {
 		return nil, errors.New("帳號無法使用")
 	}
 	key := workerKey(s, u)
@@ -108,7 +107,7 @@ func getWorker(name string) (*proc, error) {
 		p.stop()
 		delete(workers.m, name)
 	}
-	acc, err := user.Lookup(name)
+	acc, err := findUser(name)
 	if err != nil {
 		return nil, err
 	}
