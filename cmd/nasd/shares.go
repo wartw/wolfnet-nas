@@ -506,6 +506,7 @@ func smbConf(s State, open []Share) string {
 	server min protocol = SMB2_10
 	server smb encrypt = %s
 	log file = /var/log/samba/log.%%m
+	log level = 0 auth_audit:2@/var/log/samba/nas-auth.log
 	max log size = 1000
 	load printers = no
 	printing = bsd
@@ -634,6 +635,9 @@ ssl_ciphers=HIGH
 pasv_min_port=55536
 pasv_max_port=55663
 secure_chroot_dir=/var/run/vsftpd/empty
+xferlog_enable=YES
+xferlog_std_format=NO
+vsftpd_log_file=/var/log/vsftpd.log
 `
 
 func applyServices() error {

@@ -176,25 +176,29 @@ type State struct {
 	Users  []User  `json:"users"`
 	Groups []Group `json:"groups"`
 	// Everyone holds the service rights of people without an own rule.
-	Everyone map[string]string `json:"everyone,omitempty"`
-	Volumes  []Volume          `json:"volumes"`
-	Shares   []Share           `json:"shares"`
-	Remotes  []Remote          `json:"remotes"`
-	Tasks    []Task            `json:"tasks"`
-	Links    []Link            `json:"links"`
-	S3       S3Conf            `json:"s3"`
-	Services Services          `json:"services"`
-	Notify   Notify            `json:"notify"`
-	Apps     []App             `json:"apps"`
-	SAN      SAN               `json:"san"`
-	UPS      UPSConf           `json:"ups"`
-	Guard    Guard             `json:"guard"`
-	Updates  UpdateConf        `json:"updates"`
-	Net      NetConf           `json:"net"`
-	NTP      []string          `json:"ntp"`
-	DDNS     []DDNS            `json:"ddns"`
-	Certs    []Cert            `json:"certs"`
-	Domain   Domain            `json:"domain"`
+	Everyone  map[string]string `json:"everyone,omitempty"`
+	Volumes   []Volume          `json:"volumes"`
+	Shares    []Share           `json:"shares"`
+	Remotes   []Remote          `json:"remotes"`
+	Tasks     []Task            `json:"tasks"`
+	Links     []Link            `json:"links"`
+	S3        S3Conf            `json:"s3"`
+	Services  Services          `json:"services"`
+	Notify    Notify            `json:"notify"`
+	Apps      []App             `json:"apps"`
+	SAN       SAN               `json:"san"`
+	UPS       UPSConf           `json:"ups"`
+	Guard     Guard             `json:"guard"`
+	Updates   UpdateConf        `json:"updates"`
+	Net       NetConf           `json:"net"`
+	NTP       []string          `json:"ntp"`
+	DDNS      []DDNS            `json:"ddns"`
+	Certs     []Cert            `json:"certs"`
+	Domain    Domain            `json:"domain"`
+	Gateway   Gateway           `json:"gateway"`
+	Firewall  Firewall          `json:"firewall"`
+	AutoBlock AutoBlock         `json:"autoBlock"`
+	Blocks    []Block           `json:"blocks"`
 }
 
 var (

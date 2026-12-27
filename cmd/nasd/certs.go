@@ -155,7 +155,7 @@ func (c Cert) issue(log func(string), force bool) error {
 	if c.Method == "dns" {
 		a = append(a, "--dns", c.Provider)
 	} else {
-		a = append(a, "--http")
+		a = append(a, acmeArgs()...)
 	}
 	if force {
 		a = append(a, "--renew-force")

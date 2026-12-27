@@ -81,6 +81,12 @@ func clientIP(r *http.Request) string {
 	if err != nil {
 		return r.RemoteAddr
 	}
+	// The proxy on this machine tells who the visitor is, and proves itself.
+	if x := r.Header.Get(gateHeader); x != "" && net.ParseIP(h).IsLoopback() && subtle.ConstantTimeCompare([]byte(x), []byte(gateSecret)) == 1 {
+		if ip := net.ParseIP(r.Header.Get("X-Real-Ip")); ip != nil {
+			return ip.String()
+		}
+	}
 	return h
 }
 
@@ -106,6 +112,7 @@ func failed(key, what string) {
 	}
 	t.n++
 	hit := t.n == 5
+	guardAddr(key, "NAS 網頁")
 	if t.n >= 5 {
 		t.until = now.Add(30 * time.Minute)
 	}

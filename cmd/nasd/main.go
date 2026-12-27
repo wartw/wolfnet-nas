@@ -30,7 +30,7 @@ import (
 	"time"
 )
 
-var version = "0.4.0"
+var version = "0.5.0"
 
 //go:embed web
 var webFS embed.FS
@@ -39,6 +39,10 @@ func main() {
 	var err error
 	if len(os.Args) > 1 && os.Args[1] == "worker" {
 		err = workerMain()
+	} else if len(os.Args) > 1 && os.Args[1] == "proxy" {
+		err = gateMain()
+	} else if len(os.Args) > 1 && os.Args[1] == "firewall-off" {
+		err = firewallRescue()
 	} else if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Println(version)
 	} else if len(os.Args) > 2 && os.Args[1] == "reset-password" {
@@ -558,6 +562,126 @@ func routes() http.Handler {
 	post("network/keep", true, func(c *call) (any, error) {
 		audit(c, "確認網路設定")
 		return done(keepNet())
+	})
+	get("gateway", true, func(*call) (any, error) { return gatewayInfo(), nil })
+	post("gateway/ports", true, func(c *call) (any, error) {
+		var q struct {
+			HTTP  int `json:"http"`
+			HTTPS int `json:"https"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更代理的連接埠")
+		return done(changeGateway(func(g *Gateway) error { g.HTTP, g.HTTPS = q.HTTP, q.HTTPS; return nil }))
+	})
+	post("gateway/test", true, func(c *call) (any, error) {
+		var q struct {
+			To   string `json:"to"`
+			Port int    `json:"port"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(testTarget(q.To, q.Port))
+	})
+	post("gateway/rules", true, func(c *call) (any, error) {
+		var q ProxyRule
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存代理規則 "+q.Host)
+		return done(changeGateway(func(g *Gateway) error {
+			if g.HTTPS == 0 {
+				g.HTTP, g.HTTPS = 80, 443
+				if freePort("tcp:80") != nil {
+					g.HTTP = 0
+				}
+			}
+			if q.ID == "" {
+				q.ID = randHex(4)
+				g.Rules = append(g.Rules, q)
+				return nil
+			}
+			i := slices.IndexFunc(g.Rules, func(r ProxyRule) bool { return r.ID == q.ID })
+			if i < 0 {
+				return errors.New("找不到這條規則")
+			}
+			g.Rules[i] = q
+			return nil
+		}))
+	})
+	del("gateway/rules/{id}", func(c *call) (any, error) {
+		audit(c, "刪除代理規則")
+		return done(changeGateway(func(g *Gateway) error {
+			g.Rules = slices.DeleteFunc(g.Rules, func(r ProxyRule) bool { return r.ID == c.PathValue("id") })
+			return nil
+		}))
+	})
+	post("gateway/forwards", true, func(c *call) (any, error) {
+		var q Forward
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存連接埠轉發 "+q.Name)
+		return done(changeGateway(func(g *Gateway) error {
+			if q.ID == "" {
+				q.ID = randHex(4)
+				g.Forwards = append(g.Forwards, q)
+				return nil
+			}
+			i := slices.IndexFunc(g.Forwards, func(f Forward) bool { return f.ID == q.ID })
+			if i < 0 {
+				return errors.New("找不到這條規則")
+			}
+			g.Forwards[i] = q
+			return nil
+		}))
+	})
+	del("gateway/forwards/{id}", func(c *call) (any, error) {
+		audit(c, "刪除連接埠轉發")
+		return done(changeGateway(func(g *Gateway) error {
+			g.Forwards = slices.DeleteFunc(g.Forwards, func(f Forward) bool { return f.ID == c.PathValue("id") })
+			return nil
+		}))
+	})
+	get("firewall", true, func(c *call) (any, error) { return firewallInfo(clientIP(c.Request)), nil })
+	post("firewall", true, func(c *call) (any, error) {
+		var q Firewall
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更防火牆")
+		return done(saveFirewall(q, c.Request))
+	})
+	post("firewall/autoblock", true, func(c *call) (any, error) {
+		var q AutoBlock
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更自動封鎖")
+		return done(saveAutoBlock(q))
+	})
+	post("firewall/block", true, func(c *call) (any, error) {
+		var q struct {
+			IP    string `json:"ip"`
+			Hours int    `json:"hours"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "封鎖 "+q.IP)
+		return done(blockByHand(q.IP, q.Hours, clientIP(c.Request)))
+	})
+	post("firewall/unblock", true, func(c *call) (any, error) {
+		var q struct {
+			IP string `json:"ip"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "解除封鎖 "+q.IP)
+		return done(unblock(q.IP))
 	})
 	get("time", true, func(*call) (any, error) { return timeInfo(), nil })
 	get("time/zones", true, func(*call) (any, error) { return zones(), nil })
@@ -1365,6 +1489,9 @@ func serve() error {
 	go upsLoop()
 	go ddnsLoop()
 	go certLoop()
+	go gatewayLoop()
+	go firewallLoop()
+	go loginLoop()
 	go domainLoop()
 
 	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}
