@@ -1,6 +1,7 @@
 """Small client for the integration tests. Needs a disposable VM."""
 import json, ssl, time, http.cookiejar, urllib.request, urllib.parse, urllib.error
-BASE = "https://127.0.0.1:5001"
+import os
+BASE = "https://127.0.0.1:" + os.environ.get("NAS_PORT", "5001")
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE  # self-signed test VM
 
 class NAS:

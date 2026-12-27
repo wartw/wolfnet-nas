@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -483,13 +482,14 @@ var tools = []tool{
 		return nil
 	}},
 	{"rclone", "rclone/rclone", "SHA256SUMS", func(v string) string { return "rclone-v" + v + "-linux-amd64.deb" }, toolVersion, func() error { return nil }},
+	{"lego", "go-acme/lego", "checksums.txt", func(v string) string { return "lego_v" + v + "_linux_amd64.tar.gz" }, toolVersion, func() error { return nil }},
 }
 
 var reVer = regexp.MustCompile(`v?(\d+\.\d+\.\d+)`)
 
 func toolVersion(bin string) string {
 	arg := "--version"
-	if path.Base(bin) != "versitygw" && !strings.Contains(bin, "versitygw") {
+	if strings.Contains(bin, "rclone") {
 		arg = "version"
 	}
 	out, err := runOpt(cmdOpt{Timeout: 20 * time.Second}, bin, arg)
@@ -582,7 +582,12 @@ func (t tool) install(bin, v string) error {
 	if !sumListed(string(sums), strings.Fields(out)[0], deb) {
 		return errors.New("下載的檔案和官方檢查碼不符")
 	}
-	if _, err := run("dpkg-deb", "-x", d+"/"+deb, d+"/x"); err != nil {
+	unpack := []string{"dpkg-deb", "-x", d + "/" + deb, d + "/x"}
+	if strings.HasSuffix(deb, ".tar.gz") {
+		os.MkdirAll(d+"/x/usr/bin", 0o700)
+		unpack = []string{"tar", "-xzf", d + "/" + deb, "-C", d + "/x/usr/bin", "--no-same-owner", t.Name}
+	}
+	if _, err := run(unpack[0], unpack[1:]...); err != nil {
 		return err
 	}
 	var src string

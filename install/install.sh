@@ -6,11 +6,11 @@ cd "$(dirname "$(readlink -f "$0")")"
 die() { echo "錯誤：$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "請用 sudo 執行"
 . /etc/os-release
-if [ "${ID:-}" != ubuntu ] || [ "${VERSION_ID:-}" != 24.04 ]; then
-  [ "${NAS_FORCE:-}" = 1 ] || die "只在 Ubuntu Server 24.04 測試過，這台是 ${PRETTY_NAME:-未知系統}。要強制安裝請加 NAS_FORCE=1"
+if [ "${ID:-}" != ubuntu ] || [[ ! " 24.04 26.04 " == *" ${VERSION_ID:-} "* ]]; then
+  [ "${NAS_FORCE:-}" = 1 ] || die "只在 Ubuntu Server 24.04 和 26.04 測試過，這台是 ${PRETTY_NAME:-未知系統}。要強制安裝請加 NAS_FORCE=1"
 fi
 [ "$(uname -m)" = x86_64 ] || die "目前只提供 x86_64 版本"
-for b in nasd versitygw rclone; do [ -x "bin/$b" ] || die "安裝檔不完整，缺少 bin/$b"; done
+for b in nasd versitygw rclone lego; do [ -x "bin/$b" ] || die "安裝檔不完整，缺少 bin/$b"; done
 
 echo "== 安裝系統套件（需要幾分鐘）"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
@@ -23,7 +23,7 @@ apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends \
 
 echo "== 安裝程式"
 install -d /opt/nas/bin
-for b in nasd versitygw rclone; do
+for b in nasd versitygw rclone lego; do
   install -m 755 "bin/$b" "/opt/nas/bin/.$b.new"
   mv -f "/opt/nas/bin/.$b.new" "/opt/nas/bin/$b"
 done

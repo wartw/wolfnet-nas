@@ -167,9 +167,6 @@ func (c Cert) issue(log func(string), force bool) error {
 	if c.EABHmac != "" {
 		env = append(env, "LEGO_EAB_HMAC="+c.EABHmac)
 	}
-	if ca := os.Getenv("NAS_ACME_CA"); ca != "" {
-		env = append(env, "LEGO_CA_CERTIFICATES="+ca)
-	}
 	if out, err := runOpt(cmdOpt{Timeout: 15 * time.Minute, Env: env, Log: log}, "/opt/nas/bin/lego", a...); err != nil {
 		return errors.New(acmeError(out + "\n" + err.Error()))
 	}
