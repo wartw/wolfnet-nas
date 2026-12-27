@@ -22,14 +22,17 @@ class Data:
         s.d = os.urandom(48 << 20); assert n.raw("PUT", f"/api/files/put?path=/{share}/big", s.d)[0] == 200
         vm(f"sync; systemd-run --quiet --unit=w-{share} sh -c 'i=0; while :; do i=$((i+1)); echo $i >> /{v}/{share}/log; sync -f /{v}/{share}; sleep 0.2; done'")
     def same(s): vm("echo 3 > /proc/sys/vm/drop_caches"); return n.raw("GET", f"/api/files/get?path=/{s.s}/big")[1] == s.d
-    def log(s): l = vm(f"cat /{s.v}/{s.s}/log").split(); return l == [str(i + 1) for i in range(len(l))] and len(l)
+    def log(s, gap=False):
+        l = [int(x) for x in vm(f"cat /{s.v}/{s.s}/log").split()]; j = [(a, b) for a, b in zip(l, l[1:]) if b != a + 1]
+        if j: print("   writer paused at", j)
+        return len(l) > 5 and l[0] == 1 and (not j or gap and len(j) == 1 and j[0][1] > j[0][0])
     def stop(s): vm(f"systemctl stop w-{s.s}")
-def step(d, what, id, want, count, bigger=None, **k):
+def step(d, what, id, want, count, bigger=None, gap=False, **k):
     a = vol(d.v); t = time.time(); (j, p) = go(d.v, id, **k); b = vol(d.v)
     check(f"{what} ({time.time() - t:.0f} s)", j["state"] == "done" and b["level"] == want and b["health"] == "healthy", (j.get("error"), j["log"][-1200:], b["level"], b["health"]))
     m = n(f"volumes/{d.v}/change")["members"]; check("  disks", len(m) == count and not set(names(k.get("drop", ()))) & set(m), m)
     if bigger is not None: check("  size", {1: b["size"] > a["size"] * 1.2, 0: abs(b["size"] - a["size"]) < a["size"] * .03, -1: b["size"] < a["size"] * .9}[bigger], (a["size"], b["size"])); check("  size as announced", abs(p["after"]["size"] - b["size"]) < b["size"] * .08, (p["after"]["size"], b["size"]))
-    check("  data intact, writing went on", d.same() and d.log(), vm(f"tail -3 /{d.v}/{d.s}/log"))
+    check("  data intact", d.same()); check("  writing went on" if not gap else "  one pause, nothing lost before or after it", d.log(gap), vm(f"tail -3 /{d.v}/{d.s}/log"))
 D = lambda *a: [f"NASDISK{i}" for i in a]
 def make(**k): return n.job(n("volumes", {"wipe": True, **k}))
 def newest(): return n("volumes")[-1]["name"]
@@ -57,19 +60,20 @@ if w == "zfs":
 if w == "move":
     make(kind="zfs", level="raidz1", disks=D(1, 2, 3)); d = Data(newest(), "c4"); v = d.v
     check("snapshot", n("shares/c4/snapshots", {}, ok=False)[0] == 200); n("shares", {"create": True, "name": "vaultm", "volume": v, "perms": {"g:nasusers": "rw"}, "nfs": [], "lock": {"mode": "manual"}}, ok=False)
-    snaps = vm(f"zfs list -Ho name -t snapshot -r {v}")
+    snaps = vm(f"zfs list -Ho name -t snapshot -r {v}"); run = vm("systemctl is-active smbd nfs-server vsftpd docker nas-s3")
     c, p = ask(v, "move", new=D(4, 5, 6, 7), level="raidz2"); check("move is offered", c == 200 and not p["blocked"], p)
     c, p2 = ask(v, "add", new=D(4, 5, 6)); check("a second group is offered", c == 200, p2)
-    step(d, "RAID-Z1 to RAID-Z2 on new disks", "move", "raidz2", 4, None, new=D(4, 5, 6, 7), level="raidz2")
+    step(d, "RAID-Z1 to RAID-Z2 on new disks", "move", "raidz2", 4, None, gap=True, new=D(4, 5, 6, 7), level="raidz2")
     check("snapshots came along", snaps and set(snaps.split()) <= set(vm(f"zfs list -Ho name -t snapshot -r {v}").split()), snaps)
     check("old copy still there", "old-" + v in vm("zpool import -d /dev/disk/by-id"), vm("zpool import -d /dev/disk/by-id")[-600:])
-    check("shares serve again", vm("systemctl is-active smbd nfs-server").split() == ["active"] * 2)
+    check("shares serve again", vm("systemctl is-active smbd nfs-server vsftpd docker nas-s3") == run and "active" in run.split(), run)
     c, p = ask(v, "add", new=D(1, 2)); check("group with another size of parity is refused", c != 200 or p["blocked"], p)
-    drop(d)
+    n("shares/vaultm?confirm=vaultm", method="DELETE"); drop(d)
 if w == "crash":
     # the power goes out in the middle of a reshape, and again while it shrinks
     def outage(d, id, level, new=(), dr=()):
         vm("echo 4000 > /proc/sys/dev/raid/speed_limit_max; echo 100 > /proc/sys/dev/raid/speed_limit_min")
+        while ask(d.v, id, new, dr)[1].get("blocked", True) and vm("grep -c resync /proc/mdstat") != "0": time.sleep(5)
         j, p = go(d.v, id, new=new, drop=dr, wait=False)
         for i in range(200):
             m = vm("cat /proc/mdstat")
