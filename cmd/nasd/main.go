@@ -31,7 +31,7 @@ import (
 	"time"
 )
 
-var version = "0.2.0"
+var version = "0.3.0"
 
 //go:embed web
 var webFS embed.FS
@@ -332,6 +332,43 @@ func routes() http.Handler {
 		}
 		audit(c, "變更 "+c.PathValue("name")+" 的硬碟："+q.Action)
 		return volumeDiskOp(c.PathValue("name"), q)
+	})
+	get("volumes/{name}/change", true, func(c *call) (any, error) {
+		s := view()
+		v := s.volume(c.PathValue("name"))
+		if v == nil {
+			return nil, errors.New("找不到儲存空間")
+		}
+		m := dataMembers(*v)
+		groups := [][]string{}
+		if v.Kind == "zfs" {
+			g, err := zpoolGroups(v.Name)
+			if err != nil {
+				return nil, err
+			}
+			for _, x := range g {
+				groups = append(groups, x.Disks)
+			}
+		}
+		return map[string]any{"options": changeOptions(*v, len(m)), "members": m, "groups": groups}, nil
+	})
+	post("volumes/{name}/change/check", true, func(c *call) (any, error) {
+		var q ChangeReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return offerPlan(c.PathValue("name"), q)
+	})
+	post("volumes/{name}/change", true, func(c *call) (any, error) {
+		var q ChangeReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		j, err := startChange(c.PathValue("name"), q)
+		if err == nil {
+			audit(c, "開始"+j.Title)
+		}
+		return j, err
 	})
 	post("volumes/{name}/scrub", true, func(c *call) (any, error) { return done(scrubVolume(c.PathValue("name"))) })
 	del("volumes/{name}", func(c *call) (any, error) {
@@ -1068,10 +1105,11 @@ func serve() error {
 		opMu.Lock()
 		// The boot-time mount can run without a UTF-8 locale and then skips
 		// folders with non-ASCII names. Mounting again is harmless.
+		wakeMD()
 		for _, v := range view().Volumes {
 			if v.Kind == "zfs" {
 				run("zfs", "mount", "-a")
-				break
+				syncZFSLevel(v.Name)
 			}
 		}
 		if err := applyServices(); err != nil {
@@ -1086,7 +1124,7 @@ func serve() error {
 			event("error", "啟動區塊儲存失敗："+err.Error())
 		}
 		opMu.Unlock()
-		resumeGrow()
+		resumeMD()
 		healthLoop()
 	}()
 	go sampler()

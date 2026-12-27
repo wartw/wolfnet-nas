@@ -81,6 +81,37 @@ func steps(log func(string), cmds ...[]string) error {
 	return nil
 }
 
+// pipe connects two programs. It has no time limit.
+func pipe(log func(string), from, to []string) error {
+	a, b := exec.Command(from[0], from[1:]...), exec.Command(to[0], to[1:]...)
+	var ea, eb bytes.Buffer
+	a.Stderr, b.Stderr = &ea, &eb
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	a.Stdout, b.Stdin = w, r
+	if err := a.Start(); err != nil {
+		r.Close()
+		w.Close()
+		return err
+	}
+	err = b.Start()
+	r.Close()
+	w.Close()
+	if err == nil {
+		err = b.Wait()
+	}
+	if e := a.Wait(); err == nil {
+		err = e
+	}
+	log(ea.String() + eb.String())
+	if err != nil {
+		return fmt.Errorf("%s 失敗（%v）：%s", from[0], err, strings.TrimSpace(eb.String()+ea.String()))
+	}
+	return nil
+}
+
 // writeFile replaces a file atomically.
 func writeFile(path, data string, mode os.FileMode) error {
 	tmp := path + ".nasd-tmp"

@@ -50,14 +50,14 @@ function disk(d) {
 }
 function volume(v, free, again) {
   const [t, c] = health[v.health], can = a => v.actions.includes(a), p = v.size ? v.used / v.size * 100 : 0;
-  const op = (title, action, multi, text) => btn(title, () => diskOp(v, free, title, action, multi, text));
+  const op = (title, action) => btn(title, () => diskOp(v, free, title, action));
   return h('div', { class: 'card' },
     h('div', { class: 'row between' }, h('div', { class: 'row' }, h('h3', {}, v.name), tag(t, c)), h('span', { class: 'dim small' }, v.levelName + '，' + ({ zfs: 'ZFS', btrfs: 'Btrfs', ext4: 'ext4', xfs: 'XFS' }[v.fs]))),
     meter(p), h('div', { class: 'small num' }, '已用 ' + bytes(v.used) + '，共 ' + bytes(v.size)),
     v.detail && h('div', { class: 'small' }, v.detail + (v.progress >= 0 ? ' ' + v.progress + '%' : '')),
     h('div', { class: 'row small' }, v.members.map(m => tag(m.disk + '：' + ({ ONLINE: '正常', in_sync: '正常', AVAIL: '待命', INUSE: '使用中', spare: '備援' }[m.state] || m.state) + (m.role === '熱備援' || m.role === '快取' ? '（' + m.role + '）' : ''), /ONLINE|in_sync|AVAIL|INUSE|spare/.test(m.state) ? '' : 'bad'))),
     h('div', { class: 'row' },
-      can('replace') && op('更換硬碟', 'replace'), can('expand') && op('擴充', 'expand', true, v.kind === 'zfs' ? 'ZFS 一次要加入一整組硬碟，數量和原本的 RAID 類型相同。加入後不能移除。' : v.level === 'raid1' || v.level === 'basic' ? 'RAID 1 加入硬碟會多一份副本，容量不變。' : '加入硬碟後會重新分配資料，可能需要數小時到數天，期間可正常使用。'),
+      can('replace') && op('更換硬碟', 'replace'), can('change') && btn('變更硬碟或模式', () => changeVolume(v, free).then(again), 'main'),
       can('spare') && op('加熱備援', 'spare'), can('cache') && op('加 SSD 快取', 'cache'),
       btn('檢查資料', async () => { await api('volumes/' + v.name + '/scrub', {}); toast('已開始檢查'); again(); }),
       btn('刪除', () => typeToConfirm('刪除 ' + v.name + '？', '上面的資料會全部消失，無法復原。', v.name, '刪除', () => job(del('volumes/' + v.name + '?confirm=' + v.name))), 'bad')));
@@ -84,10 +84,34 @@ function createVolume(free, levels) {
   return dialog('建立儲存空間', [h('span', { class: 'lab' }, '硬碟'), disks, h('span', { class: 'lab' }, 'RAID 類型'), rec, fs, wipeBox()], {
     wide: true, ok: '建立', onok: async f => { const [kind, level] = (f.level?.value || '').split('/'); if (!level) throw new Error('請選擇硬碟和 RAID 類型'); await job(api('volumes', { kind, level, fs: f.fs.value, disks: picked(f).map(i => i.value), wipe: f.wipe.checked })); } });
 }
-function diskOp(v, free, title, action, multi, text) {
+function diskOp(v, free, title, action) {
   const old = action === 'replace' && field('要換掉的硬碟', select('old', [['', '已經拔掉或故障消失的那顆'], ...[...new Set(v.members.map(m => m.disk))].map(d => [d, d])], ''));
-  return dialog(title + '：' + v.name, [text && h('p', {}, text), old, h('span', { class: 'lab' }, action === 'replace' ? '新硬碟' : '硬碟'), diskPick(free, multi), wipeBox()], {
+  return dialog(title + '：' + v.name, [old, h('span', { class: 'lab' }, action === 'replace' ? '新硬碟' : '硬碟'), diskPick(free, false), wipeBox()], {
     ok: title, onok: f => job(api('volumes/' + v.name + '/disk', { action, disks: picked(f).map(i => i.value), old: f.old?.value || '', wipe: true })) });
+}
+
+// Three steps: choose, read the checks and tick every risk, type the name.
+async function changeVolume(v, free) {
+  const { options, members, groups } = await api('volumes/' + v.name + '/change'), url = 'volumes/' + v.name + '/change';
+  const list = h('div', { class: 'stack', style: 'gap:8px' }, options.map(o => h('label', { class: 'c pick' + (o.why ? ' off' : '') }, h('input', { type: 'radio', name: 'opt', value: o.id, disabled: !!o.why }), h('span', {}, h('b', {}, o.title), h('div', { class: 'small dim' }, o.why || o.desc)))));
+  let opt;
+  if (!await dialog('變更 ' + v.name, [h('p', { class: 'small' }, '目前是 ' + v.levelName + '，' + members.length + ' 顆硬碟。先選要做什麼，下一步會檢查，確認後才會開始。'), list], { wide: true, ok: '下一步', onok: f => { opt = options.find(o => o.id === f.opt?.value); if (!opt) throw new Error('請選擇一項'); return true; } })) return;
+  let req, plan;
+  const zlv = [['mirror', 'ZFS 鏡像（2 顆以上）'], ['raidz1', 'ZFS RAID-Z1（3 顆以上，可壞 1 顆）'], ['raidz2', 'ZFS RAID-Z2（4 顆以上，可壞 2 顆）'], ['raidz3', 'ZFS RAID-Z3（5 顆以上，可壞 3 顆）'], ['raid10', 'ZFS 鏡像條帶（4 顆以上，偶數）'], ['stripe', 'ZFS 單碟／條帶（沒有容錯）']];
+  const wantNew = opt.add > 0 || opt.id === 'add' || opt.id === 'move', many = !opt.max || opt.max > 1;
+  const dropBox = opt.drop !== 0 && h('div', {}, h('span', { class: 'lab' }, opt.drop > 0 ? '要移除的硬碟（選 ' + opt.drop + ' 顆）' : '要移除的硬碟（至少保留 ' + opt.keep + ' 顆）'), groups.some(g => g.length > 1) && v.level === 'raid10' && h('p', { class: 'small dim' }, '鏡像分組：' + groups.map(g => g.join('＋')).join('，')), members.map(m => check('drop', m, false, { value: m })));
+  if (!await dialog(opt.title + '：' + v.name, [h('p', {}, opt.desc), opt.id === 'move' && field('新的模式', select('lv', zlv, 'raidz2')), dropBox, wantNew && h('span', { class: 'lab' }, opt.add > 0 ? '新硬碟（至少 ' + opt.add + ' 顆' + (opt.mult ? '，' + opt.mult + ' 的倍數' : '') + '）' : '新硬碟'), wantNew && diskPick(free, many)], { wide: true, ok: '開始檢查', onok: async f => {
+    req = { id: opt.id, level: f.lv?.value || '', disks: picked(f).map(i => i.value), drop: [...f.querySelectorAll('[name=drop]:checked')].map(i => i.value) };
+    plan = await api(url + '/check', req); return true; } })) return;
+  const icon = { ok: ['通過', 'ok'], warn: ['注意', 'warn'], block: ['不能繼續', 'bad'] }, side = (t, s) => h('div', { class: 'card' }, h('div', { class: 'small dim' }, t), h('b', {}, s.level), h('div', { class: 'small num' }, s.disks + ' 顆硬碟，' + bytes(s.size)), h('div', { class: 'small' }, s.failures ? '可壞 ' + s.failures + ' 顆' : '沒有容錯'));
+  const time = plan.hours < 1 ? '不到 1 小時' : plan.hours < 48 ? '約 ' + Math.ceil(plan.hours) + ' 小時' : '約 ' + Math.ceil(plan.hours / 24) + ' 天';
+  const report = [h('div', { class: 'grid2' }, side('現在', plan.before), side('之後', plan.after)), h('p', { class: 'small' }, '預估時間：' + time + '。實際時間看硬碟速度和使用量。'),
+    h('span', { class: 'lab' }, '檢查結果'), h('div', { class: 'stack', style: 'gap:8px' }, plan.checks.map(c => h('div', { class: 'row', style: 'align-items:flex-start;flex-wrap:nowrap' }, tag(...icon[c.state]), h('span', { class: 'small' }, c.text))))];
+  if (plan.blocked) { await dialog('檢查沒有通過', [...report, h('p', { class: 'note bad' }, '請先處理標示「不能繼續」的項目。目前沒有做任何變更。')], { wide: true }); return; }
+  if (!await dialog('確認風險：' + opt.title, [...report, h('span', { class: 'lab' }, '請逐項確認'), plan.risks.map(r => check('risk', r.text, false, { value: r.id }))], { wide: true, ok: '我了解這些風險', onok: f => {
+    req.accept = [...f.querySelectorAll('[name=risk]:checked')].map(i => i.value);
+    if (req.accept.length < plan.risks.length) throw new Error('每一項都要勾選才能繼續'); return true; } })) return;
+  await typeToConfirm('最後確認', '按下「開始變更」後就會動到 ' + v.name + ' 的硬碟' + (opt.id === 'move' ? '。' : '，而且不能取消或還原。') + '過程中請保持供電。', v.name, '開始變更', f => job(api(url, { ...req, token: plan.token, confirm: v.name })));
 }
 
 // ---- shares ----

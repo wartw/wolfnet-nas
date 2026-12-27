@@ -297,7 +297,7 @@ func volumeInfo(v Volume) VolumeInfo {
 		if v.Level != "stripe" {
 			i.Actions = append(i.Actions, "replace")
 		}
-		i.Actions = append(i.Actions, "expand")
+		i.Actions = append(i.Actions, "change")
 	} else {
 		arrays := mdArrays(v)
 		if len(arrays) == 0 {
@@ -326,14 +326,18 @@ func volumeInfo(v Volume) VolumeInfo {
 		i.Actions = []string{"scrub"}
 		switch v.Level {
 		case "raid1", "raid5", "raid6":
-			i.Actions = append(i.Actions, "replace", "spare", "expand")
+			i.Actions = append(i.Actions, "replace", "spare")
 		case "raid10":
 			i.Actions = append(i.Actions, "replace", "spare")
 		case "hybrid1", "hybrid2":
 			i.Actions = append(i.Actions, "replace")
-		case "basic":
-			i.Actions = append(i.Actions, "expand")
 		}
+	}
+	if v.Kind == "md" {
+		i.Actions = append(i.Actions, "change")
+	}
+	if v.Goal != nil && i.Detail == "" {
+		i.Detail = "正在變更成 " + findLevel(v.Kind, v.Goal.Level).Name
 	}
 	if !i.Mounted {
 		i.Health = "failed"
@@ -1003,7 +1007,7 @@ func scrubVolume(name string) error {
 }
 
 type DiskOp struct {
-	Action string   `json:"action"` // replace, spare, cache, expand
+	Action string   `json:"action"` // replace, spare, cache
 	Disks  []string `json:"disks"`
 	Old    string   `json:"old"` // kernel name of the disk to replace
 	Wipe   bool     `json:"wipe"`
@@ -1023,13 +1027,13 @@ func volumeDiskOp(name string, r DiskOp) (*Job, error) {
 	if !ok {
 		return nil, errors.New("這種儲存空間不支援此操作")
 	}
-	if len(r.Disks) == 0 || r.Action != "expand" && len(r.Disks) != 1 {
+	if len(r.Disks) != 1 {
 		return nil, errors.New("請選擇一顆硬碟")
 	}
 	if _, err := pickDisks(r.Disks, r.Wipe); err != nil {
 		return nil, err
 	}
-	title := map[string]string{"replace": "更換硬碟", "spare": "加入熱備援", "cache": "加入 SSD 快取", "expand": "擴充容量"}[r.Action]
+	title := map[string]string{"replace": "更換硬碟", "spare": "加入熱備援", "cache": "加入 SSD 快取"}[r.Action]
 	return startJob(title+" "+name, func(log func(string)) error {
 		if !claim(name) {
 			return errBusy
@@ -1043,8 +1047,8 @@ func volumeDiskOp(name string, r DiskOp) (*Job, error) {
 		}
 		if v.Kind == "md" && r.Action != "replace" {
 			for _, a := range mdArrays(*v) {
-				if a.Degraded > 0 && r.Action == "expand" && v.Level != "basic" || a.Action == "reshape" {
-					return errors.New("陣列目前降級或正在擴充，請先完成修復")
+				if a.Action == "reshape" {
+					return errors.New("陣列正在重組，請等它完成")
 				}
 			}
 		}
@@ -1070,17 +1074,6 @@ func zfsDiskOp(log func(string), v Volume, r DiskOp, disks []Disk) error {
 		return steps(log, append([]string{"zpool", "add", "-f", v.Name, "spare"}, paths...))
 	case "cache":
 		return steps(log, append([]string{"zpool", "add", "-f", v.Name, "cache"}, paths...))
-	case "expand":
-		have := 0
-		for _, d := range zpoolStatus(v.Name).Devs {
-			if d.Role == "資料" {
-				have++
-			}
-		}
-		if l := findLevel("zfs", v.Level); len(paths) < l.Min || v.Level == "raid10" && len(paths)%2 != 0 {
-			return fmt.Errorf("ZFS 要以整組硬碟擴充，%s 至少再加 %d 顆", l.Name, l.Min)
-		}
-		return steps(log, append([]string{"zpool", "add", "-f", v.Name}, zfsSpec(v.Level, paths)...))
 	}
 	// replace: ask zpool for its own name of the old device, which also works
 	// when the disk is already gone.
@@ -1187,13 +1180,9 @@ func mdDiskOp(log func(string), v Volume, r DiskOp, disks []Disk) error {
 
 	a := arr[0]
 	ref := ""
-	active := 0
 	for _, m := range a.Members {
 		if healthy(m) {
 			ref = m.Part
-		}
-		if strings.Contains(m.State, "in_sync") {
-			active++
 		}
 	}
 	start, size := partGeometry(ref)
@@ -1209,35 +1198,7 @@ func mdDiskOp(log func(string), v Volume, r DiskOp, disks []Disk) error {
 			return err
 		}
 	}
-	if r.Action == "spare" {
-		return nil
-	}
-	if err := waitMD(log, a.Dev); err != nil {
-		return err
-	}
-	// Right after a resync the kernel can still refuse for a moment.
-	for i := 0; ; i++ {
-		err := steps(log, []string{"mdadm", "--grow", md, fmt.Sprintf("--raid-devices=%d", active+len(disks))})
-		if err == nil {
-			break
-		}
-		if i == 9 {
-			return err
-		}
-		time.Sleep(3 * time.Second)
-	}
-	if v.Level == "basic" {
-		if err := update(func(s *State) error { s.volume(v.Name).Level = "raid1"; return nil }); err != nil {
-			return err
-		}
-	}
-	if err := waitMD(log, a.Dev); err != nil {
-		return err
-	}
-	if v.Level == "basic" || v.Level == "raid1" {
-		return nil // more copies, same size
-	}
-	return growToFit(log, v)
+	return nil
 }
 
 // growToFit gives the file system all the space its arrays have. It does
@@ -1259,27 +1220,6 @@ func growToFit(log func(string), v Volume) error {
 		"xfs":   {"xfs_growfs", "/" + v.Name},
 	}[v.FS]
 	return steps(log, []string{"lvextend", "-l", "+100%FREE", v.vg() + "/data"}, grow)
-}
-
-func resumeGrow() {
-	for _, v := range view().Volumes {
-		if v.Kind != "md" || !isMounted("/"+v.Name) || !claim(v.Name) {
-			continue
-		}
-		go func() {
-			defer release(v.Name)
-			opMu.Lock()
-			defer opMu.Unlock()
-			for _, a := range mdArrays(v) {
-				if a.Action == "reshape" {
-					waitMD(func(string) {}, a.Dev)
-				}
-			}
-			if err := growToFit(func(string) {}, v); err != nil {
-				event("warn", "無法完成 "+v.Name+" 的擴充："+err.Error())
-			}
-		}()
-	}
 }
 
 // Rebuilding takes hours or days, so opMu is released meanwhile. claim keeps
@@ -1317,6 +1257,9 @@ func waitMD(log func(string), dev string) error {
 		d := "/sys/block/" + dev + "/md"
 		act := sysStr(d + "/sync_action")
 		if act == "" {
+			if sysStr(d+"/level") != "" {
+				return nil // RAID 0 has nothing to sync
+			}
 			return errors.New("陣列已停止")
 		}
 		if act == "idle" || act == "frozen" {

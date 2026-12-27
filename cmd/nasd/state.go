@@ -42,7 +42,8 @@ type Volume struct {
 	UUID  string `json:"uuid"`
 	// Tag makes array and volume group names unique. A disk from an earlier
 	// "volume2" that comes back must not be taken for part of the new one.
-	Tag string `json:"tag"`
+	Tag  string `json:"tag"`
+	Goal *Goal  `json:"goal,omitempty"` // a change that is not finished
 }
 
 func (v Volume) md() string { return v.Name + "_" + v.Tag + "-" }
