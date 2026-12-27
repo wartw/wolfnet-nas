@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -758,20 +759,53 @@ const smbAuthLog = "/var/log/samba/nas-auth.log"
 
 var (
 	reSSHFail = regexp.MustCompile(`^Failed \S+ for (?:invalid user )?.* from (\S+) port \d+`)
-	reFTPFail = regexp.MustCompile(`FAIL LOGIN: Client "([^"]+)"`)
-	reSMBFail = regexp.MustCompile(`status \[NT_STATUS_(?:WRONG_PASSWORD|LOGON_FAILURE|ACCOUNT_LOCKED_OUT)\].*remote host \[ipv[46]:(.+):\d+\]`)
+	reFTPFail = regexp.MustCompile(`^.*FAIL LOGIN: Client "([^"]+)"$`)
 )
 
+// Names in these lines come from the visitor. Only the last address of a line,
+// and in Samba's case a proper field, is one that the service wrote itself.
+func lastMatch(re *regexp.Regexp) func(string) string {
+	return func(l string) string {
+		if m := re.FindStringSubmatch(l); m != nil {
+			return m[1]
+		}
+		return ""
+	}
+}
+
+func smbFail(l string) string {
+	i := strings.Index(l, "{")
+	if i < 0 {
+		return ""
+	}
+	var e struct {
+		Authentication struct {
+			Status        string `json:"status"`
+			RemoteAddress string `json:"remoteAddress"`
+		}
+	}
+	// An unknown name does not count: Windows tries the name of its own
+	// user first, before it asks for another one.
+	if json.Unmarshal([]byte(l[i:]), &e) != nil || e.Authentication.Status != "NT_STATUS_WRONG_PASSWORD" {
+		return ""
+	}
+	a := strings.TrimPrefix(strings.TrimPrefix(e.Authentication.RemoteAddress, "ipv4:"), "ipv6:")
+	if n := strings.LastIndex(a, ":"); n > 0 {
+		return a[:n]
+	}
+	return ""
+}
+
 func loginLoop() {
-	follow := func(what string, re *regexp.Regexp, args ...string) {
+	follow := func(what string, find func(string) string, args ...string) {
 		for {
 			c := exec.Command(args[0], args[1:]...)
 			out, err := c.StdoutPipe()
 			if err == nil && c.Start() == nil {
 				sc := bufio.NewScanner(out)
 				for sc.Scan() {
-					if m := re.FindStringSubmatch(sc.Text()); m != nil {
-						guardAddr(strings.Trim(m[1], "[]"), what)
+					if ip := find(sc.Text()); ip != "" {
+						guardAddr(ip, what)
 					}
 				}
 				c.Process.Kill()
@@ -780,7 +814,7 @@ func loginLoop() {
 			time.Sleep(5 * time.Second)
 		}
 	}
-	go follow("SSH", reSSHFail, "journalctl", "-f", "-n", "0", "-o", "cat", "-t", "sshd", "-t", "sshd-session")
-	go follow("FTP", reFTPFail, "tail", "-n0", "-F", "/var/log/vsftpd.log")
-	follow("SMB", reSMBFail, "tail", "-n0", "-F", smbAuthLog)
+	go follow("SSH", lastMatch(reSSHFail), "journalctl", "-f", "-n", "0", "-o", "cat", "-t", "sshd", "-t", "sshd-session")
+	go follow("FTP", lastMatch(reFTPFail), "tail", "-n0", "-F", "/var/log/vsftpd.log")
+	follow("SMB", smbFail, "tail", "-n0", "-F", smbAuthLog)
 }
