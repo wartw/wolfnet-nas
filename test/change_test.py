@@ -24,9 +24,9 @@ class Data:
     def same(s): vm("echo 3 > /proc/sys/vm/drop_caches"); return n.raw("GET", f"/api/files/get?path=/{s.s}/big")[1] == s.d
     def log(s): l = vm(f"cat /{s.v}/{s.s}/log").split(); return l == [str(i + 1) for i in range(len(l))] and len(l)
     def stop(s): vm(f"systemctl stop w-{s.s}")
-def step(d, what, id, level, count, bigger=None, **k):
+def step(d, what, id, want, count, bigger=None, **k):
     a = vol(d.v); t = time.time(); (j, p) = go(d.v, id, **k); b = vol(d.v)
-    check(f"{what} ({time.time() - t:.0f} s)", j["state"] == "done" and b["level"] == level and b["health"] == "healthy", (j.get("error"), j["log"][-1200:], b["level"], b["health"]))
+    check(f"{what} ({time.time() - t:.0f} s)", j["state"] == "done" and b["level"] == want and b["health"] == "healthy", (j.get("error"), j["log"][-1200:], b["level"], b["health"]))
     m = n(f"volumes/{d.v}/change")["members"]; check("  disks", len(m) == count and not set(names(k.get("drop", ()))) & set(m), m)
     if bigger is not None: check("  size", {1: b["size"] > a["size"] * 1.2, 0: abs(b["size"] - a["size"]) < a["size"] * .03, -1: b["size"] < a["size"] * .9}[bigger], (a["size"], b["size"])); check("  size as announced", abs(p["after"]["size"] - b["size"]) < b["size"] * .08, (p["after"]["size"], b["size"]))
     check("  data intact, writing went on", d.same() and d.log(), vm(f"tail -3 /{d.v}/{d.s}/log"))

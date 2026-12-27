@@ -134,7 +134,7 @@ func updateLoop() {
 		if err := checkUpdates(n%4 == 0, func(string) {}); err != nil {
 			alert("update", err.Error(), "warn", "檢查更新時發生錯誤："+err.Error())
 		} else {
-			alerted["update"] = ""
+			wasAlerted("update")
 		}
 		if n%24 == 0 {
 			if err := checkRelease(); err != nil {

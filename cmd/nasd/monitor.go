@@ -294,14 +294,29 @@ func notify(n Notify, e Event) error {
 
 // ---- health checks ----
 
-var alerted = map[string]string{}
+var (
+	alertMu sync.Mutex
+	alerted = map[string]string{}
+)
+
+// wasAlerted forgets a condition that is over, and tells whether there was one.
+func wasAlerted(key string) bool {
+	alertMu.Lock()
+	defer alertMu.Unlock()
+	was := alerted[key] != ""
+	alerted[key] = ""
+	return was
+}
 
 // alert reports a condition once, and again when it changes.
 func alert(key, val, level, msg string) {
-	if alerted[key] == val {
+	alertMu.Lock()
+	same := alerted[key] == val
+	alerted[key] = val
+	alertMu.Unlock()
+	if same {
 		return
 	}
-	alerted[key] = val
 	if msg != "" {
 		event(level, msg)
 	}
@@ -313,10 +328,9 @@ func healthLoop() {
 			i := volumeInfo(v)
 			switch i.Health {
 			case "healthy":
-				if alerted["vol:"+v.Name] != "" {
+				if wasAlerted("vol:" + v.Name) {
 					event("info", v.Name+" 已恢復正常")
 				}
-				alerted["vol:"+v.Name] = ""
 			case "rebuilding":
 				alert("vol:"+v.Name, "rebuilding", "warn", v.Name+" 正在重建")
 			case "changing":
