@@ -65,6 +65,7 @@ type Share struct {
 	Encrypted   bool              `json:"encrypted"`
 	QuotaGB     int               `json:"quotaGB"`
 	NFS         []NFSRule         `json:"nfs"`
+	Lock        LockPolicy        `json:"lock"`
 }
 
 type Remote struct {
@@ -159,19 +160,21 @@ type App struct {
 }
 
 type State struct {
-	Users    []User   `json:"users"`
-	Groups   []Group  `json:"groups"`
-	Volumes  []Volume `json:"volumes"`
-	Shares   []Share  `json:"shares"`
-	Remotes  []Remote `json:"remotes"`
-	Tasks    []Task   `json:"tasks"`
-	Links    []Link   `json:"links"`
-	S3       S3Conf   `json:"s3"`
-	Services Services `json:"services"`
-	Notify   Notify   `json:"notify"`
-	Apps     []App    `json:"apps"`
-	SAN      SAN      `json:"san"`
-	UPS      UPSConf  `json:"ups"`
+	Users    []User     `json:"users"`
+	Groups   []Group    `json:"groups"`
+	Volumes  []Volume   `json:"volumes"`
+	Shares   []Share    `json:"shares"`
+	Remotes  []Remote   `json:"remotes"`
+	Tasks    []Task     `json:"tasks"`
+	Links    []Link     `json:"links"`
+	S3       S3Conf     `json:"s3"`
+	Services Services   `json:"services"`
+	Notify   Notify     `json:"notify"`
+	Apps     []App      `json:"apps"`
+	SAN      SAN        `json:"san"`
+	UPS      UPSConf    `json:"ups"`
+	Guard    Guard      `json:"guard"`
+	Updates  UpdateConf `json:"updates"`
 }
 
 var (

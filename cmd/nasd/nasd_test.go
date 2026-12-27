@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -306,5 +307,102 @@ func TestAppTemplates(t *testing.T) {
 	}
 	if _, err := renderApp("{{share:media}}", AppReq{}, State{}, "1", "1"); err == nil {
 		t.Error("missing folder accepted")
+	}
+}
+
+func TestSuspicious(t *testing.T) {
+	yes := [][2]string{{"a.docx", "a.docx.k8f2"}, {"x/b.jpg", "x/9f.locked"}, {"c.pdf", "c.pdf.id-1.[m@x].enc1"}}
+	no := [][2]string{{"a.docx", "A1B2.tmp"}, {"a.jpeg", "a.jpg"}, {"~$a.docx", "a.docx"}, {"a.docx", "b.docx"}, {"notes", "notes2"}, {"a.txt", "a.txt.bak"}}
+	for _, c := range yes {
+		if !suspicious(c[0], c[1]) {
+			t.Error("missed", c)
+		}
+	}
+	for _, c := range no {
+		if suspicious(c[0], c[1]) {
+			t.Error("false alarm", c)
+		}
+	}
+	g, now := guardCount{}, time.Now()
+	for i := 0; i < 100; i++ { // slow, normal work
+		if g.hit(now.Add(time.Duration(i) * 10 * time.Second)) {
+			t.Fatal("slow changes must not trigger")
+		}
+	}
+	e, ok := parseAudit("bob|work|10.0.0.5|renameat|ok|/volume1/work/a.docx|/volume1/work/a.docx.zz1")
+	if !ok || e.B != "/volume1/work/a.docx.zz1" || !e.OK || e.IP != "10.0.0.5" {
+		t.Error(e)
+	}
+}
+
+func TestUpdateParsing(t *testing.T) {
+	l := parseApt("Inst libexpat1 [2.6.1-2ubuntu0.1] (2.6.1-2ubuntu0.10 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])\nInst htop [3.3.0-4] (3.3.0-5 Ubuntu:24.04/noble-updates [amd64])\nInst new (1 x)\nConf x\n")
+	if len(l) != 2 || !l[0].Security || l[1].Security || l[0].To != "2.6.1-2ubuntu0.10" {
+		t.Errorf("%+v", l)
+	}
+	log := "expat (3) noble-security; urgency=medium\n\n  * SECURITY UPDATE\n    - CVE-2026-1111\n\nexpat (2) noble; urgency=medium\n  * CVE-2026-0002\n\nexpat (1) noble; urgency=low\n  * CVE-2020-0001\n"
+	if c := cvesSince(log, "1"); fmt.Sprint(c) != "[CVE-2026-1111 CVE-2026-0002]" {
+		t.Error(c)
+	}
+	if !newer("1.13.0", "1.12.9") || newer("1.12.0", "1.12.0") || newer("1.9.0", "1.12.0") {
+		t.Error("version order")
+	}
+	if !sumListed("aa  x.deb\nbb  y.deb\n", "bb", "y.deb") || sumListed("aa  x.deb\n", "aa", "y.deb") {
+		t.Error("checksums")
+	}
+}
+
+func TestComposePowers(t *testing.T) {
+	s := State{Shares: []Share{{Name: "work", Volume: "volume1"}, {Name: "vault", Volume: "volume1", Lock: LockPolicy{On: true}}}}
+	f := func(j string, live bool) error {
+		return composePowers([]byte(`{"services":{"a":`+j+`}}`), s, "/volume1/.apps/a", live)
+	}
+	bind := func(p string) string { return `{"volumes":[{"type":"bind","source":"` + p + `"}]}` }
+	for _, j := range []string{bind("/volume1/vault"), bind("/volume1/vault/x"), bind("/volume1"), bind("/"), bind("/volume1/work/../vault")} {
+		if f(j, false) == nil {
+			t.Error("must refuse", j)
+		}
+	}
+	for _, j := range []string{`{"privileged":true}`, `{"cap_add":["CAP_LINUX_IMMUTABLE"]}`, `{"cap_add":["ALL"]}`, `{"pid":"host"}`, bind("/var/run/docker.sock"), bind("/etc"), `{"devices":[{"source":"/dev/sda"}]}`} {
+		if f(j, true) == nil {
+			t.Error("must refuse while locks run", j)
+		}
+	}
+	for _, j := range []string{bind("/volume1/work/a"), bind("/volume1/.apps/a/data"), `{"cap_add":["NET_ADMIN"]}`} {
+		if err := f(j, true); err != nil {
+			t.Error(j, err)
+		}
+	}
+}
+
+func TestParseImport(t *testing.T) {
+	l := parseImport("   pool: volume1\n     id: 123\n  state: ONLINE\n config:\n\n\tvolume1  ONLINE\n\t  raidz1-0  ONLINE\n\t    sdb1  ONLINE\n\t    /dev/sdc1  ONLINE\n\n   pool: b\n     id: 9\n config:\n\tnvme0n1p1 ONLINE\n")
+	if len(l) != 2 || l[0].ID != "123" || fmt.Sprint(l[0].Disks) != "[sdb sdc]" || l[1].Disks[0] != "nvme0n1" {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestSNMPUPS(t *testing.T) {
+	ok := SNMPConf{Host: "192.168.1.9", Version: "v3", User: "nas", AuthProto: "SHA", AuthPass: "auth-pass-1", PrivProto: "AES", PrivPass: "priv-pass-1"}
+	if err := ok.check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]func(*SNMPConf){
+		"host with a new line":    func(c *SNMPConf) { c.Host = "1.2.3.4\n\tdriver = x" },
+		"password with a quote":   func(c *SNMPConf) { c.AuthPass = "aaaaaaaa\"\nx" },
+		"short password":          func(c *SNMPConf) { c.PrivPass = "short" },
+		"unknown protocol":        func(c *SNMPConf) { c.AuthProto = "SHA\nx" },
+		"unknown version":         func(c *SNMPConf) { c.Version = "v4" },
+		"v2c without a community": func(c *SNMPConf) { c.Version = "v2c" },
+	} {
+		c := ok
+		f(&c)
+		if c.check() == nil {
+			t.Errorf("accepted: %s", name)
+		}
+	}
+	p := UPSConf{Mode: "snmp", Pass: "x", Local: "x", SNMP: SNMPConf{Community: "x", AuthPass: "x", PrivPass: "x"}}.public()
+	if p.Pass+p.Local+p.SNMP.Community+p.SNMP.AuthPass+p.SNMP.PrivPass != "" {
+		t.Error("secrets shown")
 	}
 }

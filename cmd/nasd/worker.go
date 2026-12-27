@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"golang.org/x/net/webdav"
+	"golang.org/x/sys/unix"
 )
 
 /*
@@ -116,7 +117,7 @@ func wfail(w http.ResponseWriter, err error) {
 	case errors.Is(err, fs.ErrNotExist):
 		code, msg = 404, "找不到檔案或資料夾"
 	case errors.Is(err, fs.ErrPermission):
-		code, msg = 403, "沒有權限"
+		code, msg = 403, "沒有權限，或檔案已上鎖"
 	case errors.Is(err, fs.ErrExist):
 		code, msg = 409, "已有同名的檔案或資料夾"
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
@@ -139,6 +140,14 @@ type entry struct {
 	Size int64  `json:"size"`
 	Time int64  `json:"time"`
 	RW   bool   `json:"rw"`
+	Lock bool   `json:"lock"`
+}
+
+// immutable asks the kernel for the flag that file locks use.
+func immutable(dir *os.File, name string) bool {
+	var x unix.Statx_t
+	err := unix.Statx(int(dir.Fd()), name, unix.AT_SYMLINK_NOFOLLOW|unix.AT_STATX_DONT_SYNC, 0, &x)
+	return err == nil && x.Attributes&unix.STATX_ATTR_IMMUTABLE != 0
 }
 
 func (w *worker) list(rw http.ResponseWriter, r *http.Request) {
@@ -176,7 +185,7 @@ func (w *worker) list(rw http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue // broken link, or a link that leaves the share
 		}
-		out = append(out, entry{e.Name(), path.Join(p, e.Name()), i.IsDir(), i.Size(), i.ModTime().Unix(), s.RW})
+		out = append(out, entry{e.Name(), path.Join(p, e.Name()), i.IsDir(), i.Size(), i.ModTime().Unix(), s.RW, immutable(f, e.Name())})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Dir != out[j].Dir {
@@ -401,7 +410,7 @@ func (w *worker) search(rw http.ResponseWriter, r *http.Request) {
 				return fs.SkipDir
 			}
 			if p != rel && strings.Contains(strings.ToLower(i.Name()), q) {
-				out = append(out, entry{i.Name(), path.Join("/", s.Name, p), i.IsDir(), i.Size(), i.ModTime().Unix(), s.RW})
+				out = append(out, entry{i.Name(), path.Join("/", s.Name, p), i.IsDir(), i.Size(), i.ModTime().Unix(), s.RW, false})
 				if len(out) >= 300 {
 					return full
 				}

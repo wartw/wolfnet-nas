@@ -634,6 +634,11 @@ func pickDisks(ids []string, wipe bool) ([]Disk, error) {
 		case d.Use == "foreign" && !wipe:
 			return nil, fmt.Errorf("%s 上有舊資料，請先勾選「清除硬碟上的資料」", d.Name)
 		}
+		if hit[0].Use == "foreign" {
+			if err := diskLocked(hit[0]); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, hit[0])
 	}
 	return out, nil
@@ -911,6 +916,9 @@ func deleteVolume(name string) (*Job, error) {
 		if a.Volume == name {
 			return nil, fmt.Errorf("請先移除應用程式 %s", a.ID)
 		}
+	}
+	if err := liveVolume(name); err != nil {
+		return nil, err
 	}
 	return startJob("刪除儲存空間 "+name, func(log func(string)) error {
 		if !claim(name) {

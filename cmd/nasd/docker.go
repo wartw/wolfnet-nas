@@ -132,6 +132,10 @@ func renderApp(text string, r AppReq, s State, uid, gid string) (string, error) 
 			bad = errors.New("請選擇應用程式要使用的共享資料夾")
 			return ""
 		}
+		if h.Lock.On {
+			bad = errLockMount(h.Name)
+			return ""
+		}
 		return h.path()
 	})
 	if bad != nil {
@@ -181,6 +185,7 @@ func installApp(r AppReq, by string) (*Job, error) {
 	}
 	b, err := appFS.ReadFile("apps/" + r.ID + ".yml")
 	text := string(b)
+	custom := err != nil
 	if err != nil {
 		if strings.TrimSpace(r.Compose) == "" {
 			return nil, errors.New("請貼上 Compose 內容")
@@ -216,6 +221,11 @@ func installApp(r AppReq, by string) (*Job, error) {
 		}
 		if err := compose(a, log, "config", "-q"); err != nil {
 			return err
+		}
+		if custom {
+			if err := checkPowers(a); err != nil {
+				return err
+			}
 		}
 		if err := compose(a, log, "up", "-d", "--quiet-pull"); err != nil {
 			compose(a, log, "down")
@@ -318,6 +328,9 @@ func redeploy(id, text string) (*Job, error) {
 		}
 		err := compose(a, log, "config", "-q")
 		if err == nil {
+			err = checkPowers(a)
+		}
+		if err == nil {
 			err = compose(a, log, "up", "-d", "--remove-orphans", "--quiet-pull")
 		}
 		if err == nil {
@@ -407,6 +420,9 @@ func composeFor(r RunReq, s State) (string, int, error) {
 			if h == nil || shareLocked(*h) {
 				return "", 0, fmt.Errorf("共享資料夾「%s」無法使用", m.Share)
 			}
+			if h.Lock.On {
+				return "", 0, errLockMount(m.Share)
+			}
 			src = h.path()
 		}
 		vols = append(vols, map[string]any{"type": "bind", "source": src, "target": esc(m.Path), "read_only": m.RO, "bind": map[string]bool{"create_host_path": true}})
@@ -484,4 +500,97 @@ func removeImage(id string) error {
 	}
 	_, err := run("docker", "rmi", id)
 	return err
+}
+
+func errLockMount(n string) error {
+	return fmt.Errorf("「%s」啟用了檔案上鎖，不能給容器使用，因為無法記錄是誰在讀取", n)
+}
+
+// checkPowers refuses projects that could get around file locks: root on the
+// host is the only way to remove one, and some container options give just that.
+func checkPowers(a App) error {
+	out, err := run("docker", "compose", "-p", "nas-"+a.ID, "--project-directory", appDir(a), "-f", appDir(a)+"/compose.yml", "config", "--format", "json")
+	if err != nil {
+		return err
+	}
+	return composePowers([]byte(out), view(), appDir(a), anyLive())
+}
+
+func composePowers(b []byte, s State, own string, live bool) error {
+	var c struct {
+		Services map[string]struct {
+			Privileged bool     `json:"privileged"`
+			CapAdd     []string `json:"cap_add"`
+			Pid        string   `json:"pid"`
+			Security   []string `json:"security_opt"`
+			CgroupRule []string `json:"device_cgroup_rules"`
+			Devices    []struct {
+				Source string `json:"source"`
+			} `json:"devices"`
+			Volumes []struct {
+				Type   string `json:"type"`
+				Source string `json:"source"`
+			} `json:"volumes"`
+		} `json:"services"`
+		Volumes map[string]struct {
+			Opts map[string]string `json:"driver_opts"`
+		} `json:"volumes"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return err
+	}
+	no := func(what string) error {
+		return errors.New("NAS 上有未到期的檔案鎖定，不能部署可取得主機最高權限的容器：" + what)
+	}
+	bind := func(src string) error {
+		src = path.Clean(src)
+		for i := range s.Shares {
+			h := &s.Shares[i]
+			if h.Lock.On && (src == h.path() || strings.HasPrefix(src, h.path()+"/") || strings.HasPrefix(h.path()+"/", strings.TrimSuffix(src, "/")+"/")) {
+				return errLockMount(h.Name)
+			}
+		}
+		if !live || strings.HasPrefix(src+"/", own+"/") || slices.Contains([]string{"/etc/localtime", "/etc/timezone"}, src) {
+			return nil
+		}
+		for i := range s.Shares {
+			if strings.HasPrefix(src+"/", s.Shares[i].path()+"/") {
+				return nil
+			}
+		}
+		return no("掛載 " + src)
+	}
+	for n, v := range c.Services {
+		for _, m := range v.Volumes {
+			if m.Type == "bind" {
+				if err := bind(m.Source); err != nil {
+					return err
+				}
+			}
+		}
+		if !live {
+			continue
+		}
+		if v.Privileged || v.Pid == "host" || len(v.CgroupRule) > 0 {
+			return no(n + " 使用 privileged、pid: host 或 device_cgroup_rules")
+		}
+		for _, k := range v.CapAdd {
+			if !slices.Contains([]string{"NET_ADMIN", "NET_RAW", "NET_BIND_SERVICE", "CHOWN", "SETUID", "SETGID", "FOWNER", "DAC_OVERRIDE", "KILL", "SYS_NICE", "IPC_LOCK"}, strings.TrimPrefix(strings.ToUpper(k), "CAP_")) {
+				return no(n + " 的 cap_add " + k)
+			}
+		}
+		for _, d := range v.Devices {
+			if !strings.HasPrefix(d.Source, "/dev/dri") && !strings.HasPrefix(d.Source, "/dev/ttyUSB") && !strings.HasPrefix(d.Source, "/dev/ttyACM") && !strings.HasPrefix(d.Source, "/dev/serial/") && d.Source != "/dev/net/tun" {
+				return no(n + " 使用裝置 " + d.Source)
+			}
+		}
+	}
+	for _, v := range c.Volumes {
+		if d := v.Opts["device"]; d != "" {
+			if err := bind(d); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

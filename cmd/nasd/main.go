@@ -31,7 +31,7 @@ import (
 	"time"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 //go:embed web
 var webFS embed.FS
@@ -342,18 +342,72 @@ func routes() http.Handler {
 		return deleteVolume(c.PathValue("name"))
 	})
 
+	get("foreign", true, func(*call) (any, error) { return foreignVolumes(), nil })
+	post("foreign/{id}/adopt", true, func(c *call) (any, error) {
+		audit(c, "加回儲存空間")
+		return adoptVolume(c.PathValue("id"))
+	})
+
+	// Updates and ransomware guard
+	get("updates", true, func(*call) (any, error) {
+		vs := map[string]string{"nasd": version}
+		for _, t := range tools {
+			vs[t.Name] = t.Version("/opt/nas/bin/" + t.Name)
+		}
+		return map[string]any{"conf": view().Updates, "status": updateStatus(), "versions": vs}, nil
+	})
+	post("updates", true, func(c *call) (any, error) {
+		var q UpdateConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if q.Hour < 0 || q.Hour > 23 {
+			return nil, errors.New("時間不正確")
+		}
+		audit(c, "變更自動更新設定")
+		return done(update(func(s *State) error { q.Bad = s.Updates.Bad; s.Updates = q; return nil }))
+	})
+	post("updates/check", true, func(c *call) (any, error) {
+		if len(updates.busy) > 0 {
+			return nil, errors.New("正在檢查更新")
+		}
+		return startJob("檢查更新", func(log func(string)) error { return checkUpdates(true, log) }), nil
+	})
+	get("guard", true, func(*call) (any, error) { return view().Guard, nil })
+	post("guard", true, func(c *call) (any, error) {
+		var q struct{ Off bool }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, map[bool]string{true: "關閉", false: "開啟"}[q.Off]+"勒索偵測")
+		return done(update(func(s *State) error { s.Guard.Off = q.Off; return nil }))
+	})
+	post("guard/release/{name}", true, func(c *call) (any, error) {
+		audit(c, "解除封鎖 "+c.PathValue("name"))
+		return done(guardRelease(c.PathValue("name")))
+	})
+
 	// Shares and snapshots
+	get("shares/{name}/log", true, func(c *call) (any, error) {
+		s := view()
+		h := s.share(c.PathValue("name"))
+		if h == nil {
+			return nil, errors.New("找不到共享資料夾")
+		}
+		return readOps(*h, c.FormValue("q"), 1000), nil
+	})
 	get("shares", true, func(*call) (any, error) {
 		type info struct {
 			Share
-			Locked   bool `json:"locked"`
-			Snapshot bool `json:"snapshot"`
+			Locked   bool  `json:"locked"`
+			LockLeft int64 `json:"lockLeft"`
+			Snapshot bool  `json:"snapshot"`
 		}
 		s := view()
 		out := []info{}
 		for _, h := range s.Shares {
 			v := s.volume(h.Volume)
-			out = append(out, info{h, shareLocked(h), v != nil && (v.FS == "zfs" || v.FS == "btrfs")})
+			out = append(out, info{h, shareLocked(h), lockLeft(h), v != nil && (v.FS == "zfs" || v.FS == "btrfs")})
 		}
 		return out, nil
 	})
@@ -361,6 +415,7 @@ func routes() http.Handler {
 		Share
 		Create     bool   `json:"create"`
 		Passphrase string `json:"passphrase"`
+		Confirm    bool   `json:"confirm"` // for locks over 90 days
 	}
 	post("shares", true, func(c *call) (any, error) {
 		var q shareReq
@@ -369,10 +424,10 @@ func routes() http.Handler {
 		}
 		if q.Create {
 			audit(c, "建立共享資料夾 "+q.Name)
-			return done(createShare(q.Share, q.Passphrase))
+			return done(createShare(q.Share, q.Passphrase, q.Confirm))
 		}
 		audit(c, "修改共享資料夾 "+q.Name)
-		return done(updateShare(q.Share))
+		return done(updateShare(q.Share, q.Confirm))
 	})
 	del("shares/{name}", func(c *call) (any, error) {
 		if c.FormValue("confirm") != c.PathValue("name") {
@@ -707,11 +762,11 @@ func routes() http.Handler {
 
 	// UPS
 	get("ups", true, func(*call) (any, error) {
-		c := view().UPS
+		s := view()
+		c := s.UPS.public()
 		if c.Mode == "" {
 			c.Mode = "off"
 		}
-		c.Pass, c.Local = "", ""
 		upsNow.Lock()
 		defer upsNow.Unlock()
 		return map[string]any{"conf": c, "state": upsNow.s, "drivers": upsDrivers[:len(upsDrivers)-1]}, nil
@@ -726,9 +781,29 @@ func routes() http.Handler {
 		return done(saveUPS(q))
 	})
 
+	post("files/lock", false, func(c *call) (any, error) {
+		var q struct {
+			Paths   []string
+			Days    int
+			Confirm bool
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		n, err := lockPaths(c.u, q.Paths, q.Days, q.Confirm, clientIP(c.Request))
+		if n > 0 {
+			audit(c, fmt.Sprintf("上鎖 %d 個檔案，%d 天", n, q.Days))
+		}
+		return map[string]int{"count": n}, err
+	})
+	get("files/lockinfo", false, func(c *call) (any, error) {
+		n, err := lockInfo(c.u, c.FormValue("path"))
+		return map[string]int64{"left": n}, err
+	})
+
 	// Files: handled by the worker that runs as the signed-in person
 	m.HandleFunc("/api/files/{op}", guarded(false, func(w http.ResponseWriter, r *http.Request, u *User) {
-		asUser(w, r, u.Name, "/"+r.PathValue("op"), nil)
+		loggedAsUser(w, r, u.Name, "網頁", "/"+r.PathValue("op"), nil)
 	}))
 	m.HandleFunc("/dav/", func(w http.ResponseWriter, r *http.Request) {
 		if !view().Services.WebDAV {
@@ -741,7 +816,7 @@ func routes() http.Handler {
 			http.Error(w, "Unauthorized", 401)
 			return
 		}
-		asUser(w, r, u.Name, r.URL.Path, nil)
+		loggedAsUser(w, r, u.Name, "WebDAV", r.URL.Path, nil)
 	})
 
 	// Share links
@@ -931,7 +1006,7 @@ func linkPage(w http.ResponseWriter, r *http.Request) {
 	if e.Dir {
 		to = "/zip"
 	}
-	asUser(w, r, l.User, to, q)
+	loggedAsUser(w, r, l.User, "分享連結", to, q)
 }
 
 // ---- start ----
@@ -1017,6 +1092,9 @@ func serve() error {
 	go sampler()
 	go scheduler()
 	go reapWorkers()
+	go lockLoop()
+	go guardLoop()
+	go updateLoop()
 	go upsLoop()
 
 	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}

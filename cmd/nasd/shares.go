@@ -82,10 +82,15 @@ func aclSpec(h Share) string {
 func applyACL(h Share) error {
 	// Ownership is reset because an owner always keeps full access, also
 	// after an administrator has reduced that person's permission.
-	if _, err := run("chown", "-R", "-h", "root:root", h.path()); err != nil {
+	if _, err := run("chown", "-R", "-h", "root:root", h.path()); err != nil && lockLeft(h) == 0 {
 		return err
 	}
+	// Locked files keep the permissions they had when they were locked.
+	locked := lockLeft(h) > 0
 	_, err := runOpt(cmdOpt{Timeout: 6 * 3600e9}, "setfacl", "-R", "-P", "--set", aclSpec(h), h.path())
+	if locked {
+		return nil
+	}
 	return err
 }
 
@@ -126,7 +131,7 @@ func checkShare(s State, h *Share) error {
 	return nil
 }
 
-func createShare(h Share, passphrase string) error {
+func createShare(h Share, passphrase string, confirmed bool) error {
 	opMu.Lock()
 	defer opMu.Unlock()
 	s := view()
@@ -143,6 +148,9 @@ func createShare(h Share, passphrase string) error {
 		return errors.New("儲存空間不存在或尚未掛載")
 	}
 	if err := checkShare(s, &h); err != nil {
+		return err
+	}
+	if err := checkLock(s, &h, nil, confirmed); err != nil {
 		return err
 	}
 	if h.Encrypted && v.Kind != "zfs" {
@@ -223,7 +231,7 @@ func setQuota(v Volume, h Share) error {
 	return nil
 }
 
-func updateShare(h Share) error {
+func updateShare(h Share, confirmed bool) error {
 	opMu.Lock()
 	defer opMu.Unlock()
 	s := view()
@@ -237,6 +245,9 @@ func updateShare(h Share) error {
 	}
 	if shareLocked(*old) {
 		return errors.New("請先解鎖這個加密資料夾")
+	}
+	if err := checkLock(s, &h, old, confirmed); err != nil {
+		return err
 	}
 	if h.QuotaGB != old.QuotaGB {
 		if err := setQuota(*s.volume(h.Volume), h); err != nil {
@@ -272,6 +283,7 @@ func removeShareData(v Volume, h Share) error {
 		_, err := run("btrfs", "subvolume", "delete", h.path())
 		return err
 	}
+	run("chattr", "-R", "-i", h.path()) // locks that have ended
 	return os.RemoveAll(h.path())
 }
 
@@ -290,6 +302,9 @@ func deleteShare(name string) error {
 		if slices.Contains(t.Shares, name) {
 			return fmt.Errorf("排程「%s」正在使用這個資料夾", t.Name)
 		}
+	}
+	if err := liveShare(*h); err != nil {
+		return err
 	}
 	// Remove it from every service first, so that nothing holds it open.
 	if err := update(func(s *State) error {
@@ -393,7 +408,10 @@ func applyShares() error {
 	// FTP and SFTP.
 	os.MkdirAll(bindRoot, 0o755)
 	want := map[string]bool{}
-	for _, h := range open {
+	// FTP and SFTP do not record who reads what, so folders with file locks
+	// stay out of their tree.
+	tree := slices.DeleteFunc(slices.Clone(open), func(h Share) bool { return h.Lock.On })
+	for _, h := range tree {
 		want[h.Name] = true
 	}
 	if es, err := os.ReadDir(bindRoot); err == nil {
@@ -403,7 +421,7 @@ func applyShares() error {
 			}
 		}
 	}
-	for _, h := range open {
+	for _, h := range tree {
 		p := bindRoot + "/" + h.Name
 		if !isMounted(p) {
 			os.Mkdir(p, 0o755)
@@ -504,7 +522,7 @@ func smbConf(s State, open []Share) string {
 		var valid, write []string
 		for i := range s.Users {
 			u := &s.Users[i]
-			if u.Disabled {
+			if u.Disabled || s.Guard.Blocked[u.Name] != 0 {
 				continue
 			}
 			switch access(u, &h) {
@@ -518,7 +536,7 @@ func smbConf(s State, open []Share) string {
 		if len(valid) == 0 {
 			valid = []string{"root"} // an empty list would mean everyone
 		}
-		vfs := []string{"catia", "fruit", "streams_xattr"}
+		vfs := []string{"full_audit", "catia", "fruit", "streams_xattr"}
 		if h.Recycle {
 			vfs = append(vfs, "recycle")
 		}
@@ -541,6 +559,12 @@ func smbConf(s State, open []Share) string {
 			}
 			fmt.Fprintf(&b, "\tshadow:snapdir = %s\n\tshadow:format = %s\n\tshadow:sort = desc\n\tshadow:localtime = no\n", d, "GMT-%Y.%m.%d-%H.%M.%S")
 		}
+		ops, bad := "renameat unlinkat", "none"
+		if h.Lock.On {
+			ops = "openat renameat unlinkat mkdirat"
+			bad = ops
+		}
+		fmt.Fprintf(&b, "\tfull_audit:prefix = %%u|%s|%%I\n\tfull_audit:success = %s\n\tfull_audit:failure = %s\n\tfull_audit:facility = local5\n\tfull_audit:priority = notice\n", h.Name, ops, bad)
 		if h.TimeMachine {
 			b.WriteString("\tfruit:time machine = yes\n")
 		}

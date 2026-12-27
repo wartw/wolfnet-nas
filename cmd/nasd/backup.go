@@ -473,10 +473,33 @@ func doTask(t Task, log func(string)) error {
 		}
 		return nil
 	case "script":
+		if anyLive() {
+			// While files are locked, a script keeps root for ordinary work but
+			// cannot lift locks, reach the disks or start other services.
+			_, err := runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "systemd-run", append(scriptBox(s), "/bin/bash", "-c", t.Script)...)
+			return err
+		}
 		_, err := runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "/bin/bash", "-c", t.Script)
 		return err
 	}
 	return errors.New("不支援的排程類型")
+}
+
+func scriptBox(s State) []string {
+	a := []string{"--quiet", "--wait", "--collect", "--pipe", "--expand-environment=no", "--unit=nas-script-" + randHex(3)}
+	for _, p := range []string{"NoNewPrivileges=yes", "PrivateDevices=yes", "ProtectSystem=strict", "ProtectKernelModules=yes", "ProtectKernelTunables=yes", "ProtectControlGroups=yes", "RestrictNamespaces=yes", "PrivateTmp=yes",
+		"CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETUID CAP_SETGID CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_KILL",
+		// Every way to ask a more powerful process for help. All of /run/systemd
+		// can't be hidden, because systemd needs it to build the sandbox.
+		"InaccessiblePaths=/var/lib/nasd /run/dbus /run/systemd/private /run/systemd/system /run/docker.sock -/run/containerd -/run/nasd -/run/snapd.socket -/run/snapd-snap.socket -/run/udev -/run/lvm -/run/nut"} {
+		a = append(a, "--property="+p)
+	}
+	for _, h := range s.Shares {
+		if !shareLocked(h) {
+			a = append(a, "--property=ReadWritePaths="+h.path())
+		}
+	}
+	return a
 }
 
 func restic(t Task, log func(string), args ...string) (string, error) {

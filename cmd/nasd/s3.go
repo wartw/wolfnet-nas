@@ -57,6 +57,9 @@ func saveS3(c S3Conf) error {
 		return nil
 	}
 	h := s.share(c.Share)
+	if h != nil && h.Lock.On {
+		return errors.New("啟用檔案上鎖的資料夾不能給 S3 使用")
+	}
 	if h == nil || shareLocked(*h) {
 		return errors.New("請選擇一個可用的共享資料夾")
 	}

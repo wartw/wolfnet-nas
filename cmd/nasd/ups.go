@@ -13,10 +13,11 @@ import (
 )
 
 // UPS support uses Network UPS Tools. "usb" watches a UPS on this machine and
-// can share it with other devices; "net" follows a UPS that another NAS shares.
+// can share it with other devices; "snmp" does the same for a UPS with a network
+// card; "net" follows a UPS that another NAS shares.
 
 type UPSConf struct {
-	Mode    string `json:"mode"` // off, usb, net
+	Mode    string `json:"mode"` // off, usb, snmp, net
 	Driver  string `json:"driver"`
 	Host    string `json:"host"`
 	Name    string `json:"name"`
@@ -25,6 +26,98 @@ type UPSConf struct {
 	Share   bool   `json:"share"`
 	Minutes int    `json:"minutes"` // on battery before shutdown; 0 = until the battery is low
 	Local   string `json:"local,omitempty"`
+
+	SNMP SNMPConf `json:"snmp"`
+}
+
+type SNMPConf struct {
+	Host      string `json:"host"`
+	Version   string `json:"version"` // v1, v2c, v3
+	Community string `json:"community,omitempty"`
+	User      string `json:"user"`
+	AuthProto string `json:"authProto"`
+	AuthPass  string `json:"authPass,omitempty"`
+	PrivProto string `json:"privProto"` // empty = not encrypted
+	PrivPass  string `json:"privPass,omitempty"`
+}
+
+// attached is true when this NAS talks to the UPS itself.
+func (c UPSConf) attached() bool { return c.Mode == "usb" || c.Mode == "snmp" }
+
+// public returns the settings without their secrets.
+func (c UPSConf) public() UPSConf {
+	c.Pass, c.Local, c.SNMP.Community, c.SNMP.AuthPass, c.SNMP.PrivPass = "", "", "", "", ""
+	return c
+}
+
+func (c SNMPConf) check() error {
+	if net.ParseIP(c.Host) == nil && !reDomain.MatchString(strings.ToLower(c.Host)) {
+		return errors.New("UPS 的位址不正確")
+	}
+	secret := func(what, v string, min int) error {
+		if len(v) < min || len(v) > 64 {
+			return fmt.Errorf("%s要有 %d 到 64 個字元", what, min)
+		}
+		for _, r := range v {
+			if r <= ' ' || r > '~' || strings.ContainsRune("\"\\#", r) {
+				return fmt.Errorf("%s不能有空格、引號、#、\\ 或中文", what)
+			}
+		}
+		return nil
+	}
+	switch c.Version {
+	case "v1", "v2c":
+		return secret("社群名稱", c.Community, 1)
+	case "v3":
+		if !slices.Contains([]string{"MD5", "SHA", "SHA256", "SHA384", "SHA512"}, c.AuthProto) || !slices.Contains([]string{"", "DES", "AES", "AES192", "AES256"}, c.PrivProto) {
+			return errors.New("不支援的 SNMP 加密方式")
+		}
+		if err := secret("SNMP 帳號", c.User, 1); err != nil {
+			return err
+		}
+		if err := secret("驗證密碼", c.AuthPass, 8); err != nil {
+			return err
+		}
+		if c.PrivProto != "" {
+			return secret("加密密碼", c.PrivPass, 8)
+		}
+		return nil
+	}
+	return errors.New("不支援的 SNMP 版本")
+}
+
+// probe asks the UPS once, with a private copy of the settings, so that a
+// mistake does not disturb the UPS that is set up now.
+func (c SNMPConf) probe() error {
+	dir, err := os.MkdirTemp("", "nas-ups-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := writeFile(dir+"/ups.conf", "[ups]\n"+c.driver(), 0o600); err != nil {
+		return err
+	}
+	out, _ := runOpt(cmdOpt{Timeout: 25 * time.Second, Env: []string{"NUT_CONFPATH=" + dir, "NUT_STATEPATH=" + dir}}, "/lib/nut/snmp-ups", "-a", "ups", "-d", "1", "-u", "root")
+	if parseUPS(out).Raw == "" {
+		return errors.New("連不到 UPS，請確認位址、SNMP 版本和密碼，以及 UPS 的網路卡已開啟 SNMP。原本的設定沒有變更")
+	}
+	return nil
+}
+
+func (c SNMPConf) driver() string {
+	o := "\tdriver = snmp-ups\n\tport = " + c.Host + "\n\tmibs = auto\n\tpollfreq = 15\n\tsnmp_retries = 2\n\tsnmp_timeout = 2\n\tsnmp_version = " + c.Version + "\n"
+	if c.Version != "v3" {
+		return o + "\tcommunity = \"" + c.Community + "\"\n"
+	}
+	level := "authNoPriv"
+	if c.PrivProto != "" {
+		level = "authPriv"
+	}
+	o += fmt.Sprintf("\tsecLevel = %s\n\tsecName = \"%s\"\n\tauthProtocol = %s\n\tauthPassword = \"%s\"\n", level, c.User, c.AuthProto, c.AuthPass)
+	if c.PrivProto != "" {
+		o += fmt.Sprintf("\tprivProtocol = %s\n\tprivPassword = \"%s\"\n", c.PrivProto, c.PrivPass)
+	}
+	return o
 }
 
 // dummy-ups plays back /etc/nut/nas-test.dev and exists for testing.
@@ -43,10 +136,14 @@ func upsFiles(c UPSConf) map[string]string {
 		return head + fmt.Sprintf("MONITOR %s 1 %s %s %s\nMINSUPPLIES 1\nSHUTDOWNCMD \"/sbin/shutdown -h +0\"\nPOLLFREQ 5\nPOLLFREQALERT 5\nHOSTSYNC 15\nDEADTIME 25\nPOWERDOWNFLAG /etc/killpower\nFINALDELAY 5\n", c.target(), user, pass, role)
 	}
 	switch c.Mode {
-	case "usb":
+	case "usb", "snmp":
 		port := "auto"
 		if c.Driver == "dummy-ups" {
 			port = "/etc/nut/nas-test.dev"
+		}
+		driver := "\tdriver = " + c.Driver + "\n\tport = " + port + "\n"
+		if c.Mode == "snmp" {
+			driver = c.SNMP.driver()
 		}
 		listen, users := "LISTEN 127.0.0.1 3493\n", fmt.Sprintf("[nasd]\n\tpassword = %s\n\tupsmon primary\n\tactions = SET\n\tinstcmds = ALL\n", c.Local)
 		mode := "standalone"
@@ -56,7 +153,7 @@ func upsFiles(c UPSConf) map[string]string {
 			// They allow reading the state only.
 			users += "[monuser]\n\tpassword = secret\n\tupsmon secondary\n"
 		}
-		return map[string]string{"nut.conf": head + "MODE=" + mode + "\n", "ups.conf": head + "maxretry = 3\n[ups]\n\tdriver = " + c.Driver + "\n\tport = " + port + "\n",
+		return map[string]string{"nut.conf": head + "MODE=" + mode + "\n", "ups.conf": head + "maxretry = 3\n[ups]\n" + driver,
 			"upsd.conf": head + listen, "upsd.users": head + users, "upsmon.conf": mon("nasd", c.Local, "primary")}
 	case "net":
 		return map[string]string{"nut.conf": head + "MODE=netclient\n", "ups.conf": head, "upsmon.conf": mon(c.User, c.Pass, "secondary")}
@@ -71,9 +168,25 @@ func saveUPS(c UPSConf) error {
 	old := s.UPS
 	switch c.Mode {
 	case "off":
-	case "usb":
-		if !slices.Contains(upsDrivers, c.Driver) {
+	case "usb", "snmp":
+		if c.Mode == "usb" && !slices.Contains(upsDrivers, c.Driver) {
 			return errors.New("不支援的 UPS 驅動程式")
+		}
+		if c.Mode == "snmp" {
+			// An empty secret keeps the stored one, but never sends it to another address.
+			if o := old.SNMP; o.Host == c.SNMP.Host {
+				for _, f := range [][2]*string{{&c.SNMP.Community, &o.Community}, {&c.SNMP.AuthPass, &o.AuthPass}, {&c.SNMP.PrivPass, &o.PrivPass}} {
+					if *f[0] == "" {
+						*f[0] = *f[1]
+					}
+				}
+			}
+			if err := c.SNMP.check(); err != nil {
+				return err
+			}
+			if err := c.SNMP.probe(); err != nil {
+				return err
+			}
 		}
 		c.Local = old.Local
 		if c.Local == "" {
@@ -118,9 +231,12 @@ func saveUPS(c UPSConf) error {
 		return nil
 	}
 	units := []string{"nut-monitor"}
-	if c.Mode == "usb" {
+	if c.attached() {
 		run("systemctl", "restart", "nut-driver-enumerator")
 		if _, err := run("systemctl", "restart", "nut-driver@ups"); err != nil {
+			if c.Mode == "snmp" {
+				return errors.New("設定已儲存，但 UPS 的監看程式沒有啟動，請再試一次")
+			}
 			return errors.New("找不到 UPS，請確認 USB 線已接好，或換一個驅動程式")
 		}
 		units = []string{"nut-server", "nut-monitor"}
@@ -206,7 +322,7 @@ func upsLoop() {
 	asked := false
 	for range time.Tick(5 * time.Second) {
 		c := view().UPS
-		if c.Mode != "usb" && c.Mode != "net" {
+		if !c.attached() && c.Mode != "net" {
 			last, failed, asked, since = "", 0, false, time.Time{}
 			continue
 		}
@@ -247,7 +363,7 @@ func upsLoop() {
 				asked = true
 				event("error", fmt.Sprintf("停電已超過 %d 分鐘，系統現在關機", c.Minutes))
 				var err error
-				if c.Mode == "usb" {
+				if c.attached() {
 					// Tells connected devices first, then shuts this one down.
 					_, err = run("upsmon", "-c", "fsd")
 				}

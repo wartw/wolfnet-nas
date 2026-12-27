@@ -19,7 +19,7 @@ apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends \
   mdadm lvm2 gdisk parted xfsprogs btrfs-progs zfsutils-linux zfs-zed smartmontools \
   samba samba-vfs-modules smbclient wsdd-server avahi-daemon nfs-kernel-server vsftpd openssh-server \
   acl attr rsync restic openssl curl ca-certificates docker.io docker-compose-v2 \
-  targetcli-fb nut-server nut-client "linux-modules-extra-$(uname -r)"
+  targetcli-fb nut-server nut-client nut-snmp "linux-modules-extra-$(uname -r)"
 
 echo "== 安裝程式"
 install -d /opt/nas/bin
@@ -37,7 +37,11 @@ fi
 install -m 644 nasd.service nas-target.service /etc/systemd/system/
 # nasd 自己還原區塊儲存設定，避免兩邊互相覆蓋
 systemctl disable --now rtslib-fb-targetctl >/dev/null 2>&1 || true
+# 操作記錄和勒索偵測靠 Samba 的稽核訊息，不能因為量大而被丟棄
+install -d /etc/systemd/system/smbd.service.d
+printf '[Service]\nLogRateLimitIntervalSec=0\n' > /etc/systemd/system/smbd.service.d/nas.conf
 systemctl daemon-reload
+systemctl try-restart smbd
 systemctl enable nasd nas-target >/dev/null
 systemctl start nas-target
 systemctl restart nasd

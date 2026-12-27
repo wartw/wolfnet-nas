@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,6 +25,7 @@ type Snap struct {
 	Time time.Time `json:"time"`
 	Auto bool      `json:"auto"`
 	Size int64     `json:"size"`
+	Left int64     `json:"left"` // seconds until it may be deleted
 }
 
 func snapDir(v Volume, h Share) string { return "/" + v.Name + "/.snapshots/" + h.Name }
@@ -50,39 +52,56 @@ func listSnaps(share string) ([]Snap, error) {
 		return nil, err
 	}
 	out := []Snap{}
-	add := func(n string, auto bool, size int64) {
+	now, _ := volNow(v.Name)
+	add := func(n string, auto bool, size int64, until string) {
 		if reSnap.MatchString(n) {
 			t, _ := time.Parse(snapFormat, n)
-			out = append(out, Snap{n, t, auto, size})
+			e, _ := strconv.ParseInt(until, 10, 64)
+			out = append(out, Snap{n, t, auto, size, max(0, e-now)})
 		}
 	}
 	if v.FS == "zfs" {
-		o, err := run("zfs", "list", "-Hp", "-t", "snapshot", "-d", "1", "-o", "name,used,nas:auto", h.dataset())
+		o, err := run("zfs", "list", "-Hp", "-t", "snapshot", "-d", "1", "-o", "name,used,nas:auto,nas:until", h.dataset())
 		if err != nil {
 			return nil, err
 		}
 		for _, l := range strings.Split(o, "\n") {
-			if f := strings.Fields(l); len(f) == 3 {
+			if f := strings.Fields(l); len(f) == 4 {
 				_, n, _ := strings.Cut(f[0], "@")
 				sz, _ := strconv.ParseInt(f[1], 10, 64)
-				add(n, f[2] == "1", sz)
+				add(n, f[2] == "1", sz, f[3])
 			}
 		}
 	} else {
 		es, _ := os.ReadDir(snapDir(v, h))
 		for _, e := range es {
 			_, err := os.Stat(filepath.Join(snapDir(v, h), "."+e.Name()+".auto"))
-			add(e.Name(), err == nil, -1)
+			until, _ := os.ReadFile(filepath.Join(snapDir(v, h), "."+e.Name()+".until"))
+			add(e.Name(), err == nil, -1, string(until))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
 	return out, nil
 }
 
-func takeSnap(share string, auto bool) (string, error) {
+func takeSnap(share string, auto bool) (string, error) { return takeSnapFor(share, auto, 0) }
+
+// takeSnapFor protects the snapshot for at least this many days.
+func takeSnapFor(share string, auto bool, days int) (string, error) {
 	v, h, err := snapTarget(share)
 	if err != nil {
 		return "", err
+	}
+	until := int64(0)
+	if days = max(days, h.Lock.Snap); days > 0 {
+		now, err := volNow(v.Name)
+		if err != nil {
+			return "", err
+		}
+		until = now + int64(days)*day
+		if err := raise(v.Name, h.Name, until); err != nil {
+			return "", err
+		}
 	}
 	n := time.Now().UTC().Format(snapFormat)
 	if v.FS == "zfs" {
@@ -90,12 +109,22 @@ func takeSnap(share string, auto bool) (string, error) {
 		if auto {
 			a = append(a, "-o", "nas:auto=1")
 		}
-		_, err = run("zfs", append(a, h.dataset()+"@"+n)...)
+		if until > 0 {
+			a = append(a, "-o", fmt.Sprintf("nas:until=%d", until))
+		}
+		if _, err = run("zfs", append(a, h.dataset()+"@"+n)...); err == nil && until > 0 {
+			_, err = run("zfs", "hold", "nas", h.dataset()+"@"+n)
+		}
 		return n, err
 	}
 	d := snapDir(v, h)
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return "", err
+	}
+	if until > 0 {
+		if err := writeFile(d+"/."+n+".until", fmt.Sprint(until), 0o600); err != nil {
+			return "", err
+		}
 	}
 	if _, err = run("btrfs", "subvolume", "snapshot", "-r", h.path(), d+"/"+n); err == nil && auto {
 		err = os.WriteFile(d+"/."+n+".auto", nil, 0o600)
@@ -111,13 +140,24 @@ func deleteSnap(share, name string) error {
 	if err != nil {
 		return err
 	}
+	l, err := listSnaps(share)
+	if err != nil {
+		return err
+	}
+	for _, x := range l {
+		if x.Name == name && x.Left > 0 {
+			return fmt.Errorf("這份快照受保護，%s後才能刪除。任何人都不能提早刪除", span(x.Left))
+		}
+	}
 	if v.FS == "zfs" {
+		run("zfs", "release", "nas", h.dataset()+"@"+name)
 		_, err = run("zfs", "destroy", h.dataset()+"@"+name)
 		return err
 	}
 	d := snapDir(v, h)
 	if _, err = run("btrfs", "subvolume", "delete", d+"/"+name); err == nil {
 		os.Remove(d + "/." + name + ".auto")
+		os.Remove(d + "/." + name + ".until")
 	}
 	return err
 }
@@ -127,8 +167,14 @@ func pruneSnaps(share string, keep int) error {
 	if err != nil || keep < 1 {
 		return err
 	}
+	if len(view().Guard.Blocked) > 0 {
+		return nil // keep every version until the attack has been looked at
+	}
 	l = slices.DeleteFunc(l, func(s Snap) bool { return !s.Auto })
 	for i := keep; i < len(l); i++ {
+		if l[i].Left > 0 {
+			continue
+		}
 		if err := deleteSnap(share, l[i].Name); err != nil {
 			return err
 		}
@@ -162,6 +208,16 @@ func restoreSnap(share, name string) (*Job, error) {
 			return err
 		}
 		log("還原前的狀態已存為快照 " + safe + "\n")
+		if h.Lock.On {
+			// Locked files cannot be replaced, so the old state goes next to them.
+			dst := h.path() + "/還原-" + time.Now().Format("20060102-1504")
+			if err := os.Mkdir(dst, 0o770); err != nil {
+				return err
+			}
+			log("這個資料夾有檔案上鎖，還原到 " + dst + "\n")
+			_, err = runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "rsync", "-rltHA", "--info=stats1", src+"/", dst+"/")
+			return err
+		}
 		_, err = runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "rsync", "-aHAX", "--delete", "--info=stats1", src+"/", h.path()+"/")
 		return err
 	}), nil

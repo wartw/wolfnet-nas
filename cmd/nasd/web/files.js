@@ -1,4 +1,4 @@
-import { h, api, act, btn, bytes, when, icon, input, field, dialog, confirmBox, toast, copy, secretRow, select } from './core.js';
+import { h, api, act, btn, bytes, when, icon, input, field, dialog, confirmBox, toast, copy, secretRow, select, confirmLock, span } from './core.js';
 
 const kind = n => { const e = n.split('.').pop().toLowerCase();
   if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp'].includes(e)) return 'image';
@@ -39,6 +39,7 @@ function render(body, ctx) {
       some && btn('複製', () => { clip = { op: 'copy', paths: chosen() }; sel.clear(); draw(); toast('到目的資料夾按「貼上」'); }),
       some && data.rw && btn('移動', () => { clip = { op: 'move', paths: chosen() }; sel.clear(); draw(); toast('到目的資料夾按「移到這裡」'); }),
       some && data.rw && btn('刪除', () => removeAll(chosen()), 'bad'),
+      some && data.rw && btn('上鎖', () => lockAll(chosen())),
       some && btn('取消選取', () => { sel.clear(); draw(); }),
     ].filter(Boolean));
     const rows = found ? found.entries : data.entries;
@@ -51,19 +52,23 @@ function render(body, ctx) {
     return h('div', { class: 'file' },
       top ? h('span') : h('input', { type: 'checkbox', checked: sel.has(e.path), 'aria-label': '選取 ' + e.name, onchange: ev => { ev.target.checked ? sel.add(e.path) : sel.delete(e.path); draw(); } }),
       h('span', { class: e.dir ? 'dir' : '' }, icon(e.dir ? 'folder' : k === 'image' ? 'image' : k === 'film' ? 'film' : 'file')),
-      h('button', { class: 'name', onclick: act(() => e.dir ? go(e.path) : view(e)) }, e.name, found && h('div', { class: 'small dim' }, e.path)),
+      h('button', { class: 'name', onclick: act(() => e.dir ? go(e.path) : view(e)) }, e.name, e.lock && h('span', { class: 'lockmark', title: '已上鎖' }, icon('lock')), found && h('div', { class: 'small dim' }, e.path)),
       h('span', { class: 'meta small dim num' }, e.dir ? '' : bytes(e.size)), h('span', { class: 'meta small dim num' }, e.time ? when(e.time) : ''),
       top ? h('span') : h('button', { class: 'btn', 'aria-label': e.name + ' 的更多動作', onclick: () => more(e) }, '⋯'));
   }
   function more(e) {
     const d = (label, fn, cls) => h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: ev => { ev.target.closest('dialog').close(); act(fn)(); } }, label);
     dialog(e.name, [h('p', { class: 'dim small' }, (e.dir ? '資料夾' : bytes(e.size)) + '，' + when(e.time)), h('div', { class: 'stack' },
-      d('下載', () => download([e.path])), d('建立分享連結', () => shareLink(e)),
-      e.rw && d('重新命名', () => dialog('重新命名', field('新名稱', input('n', e.name, { required: true })), { ok: '儲存', onok: f => op('rename', [e.path], { name: f.n.value.trim() }) })),
+      e.lock && h('p', { class: 'note' }, '讀取鎖定時間…'),
+      d('下載', () => download([e.path])), e.rw && d(e.lock ? '延長上鎖' : '上鎖', () => lockAll([e.path])), d('建立分享連結', () => shareLink(e)),
+      e.rw && !e.lock && d('重新命名', () => dialog('重新命名', field('新名稱', input('n', e.name, { required: true })), { ok: '儲存', onok: f => op('rename', [e.path], { name: f.n.value.trim() }) })),
       d('複製', () => { clip = { op: 'copy', paths: [e.path] }; draw(); toast('到目的資料夾按「貼上」'); }),
-      e.rw && d('移動', () => { clip = { op: 'move', paths: [e.path] }; draw(); toast('到目的資料夾按「移到這裡」'); }),
-      e.rw && d('刪除', () => removeAll([e.path]), 'bad'))]);
+      e.rw && !e.lock && d('移動', () => { clip = { op: 'move', paths: [e.path] }; draw(); toast('到目的資料夾按「移到這裡」'); }),
+      e.rw && !e.lock && d('刪除', () => removeAll([e.path]), 'bad'))]);
+    if (e.lock) api('files/lockinfo?' + new URLSearchParams({ path: e.path })).then(r => { const n = document.querySelector('dialog[open] .note'); if (n) n.textContent = '已上鎖，' + span(r.left) + '後解除。在那之前任何人都不能修改、改名或刪除。'; }).catch(() => {});
   }
+  const lockAll = ps => dialog('上鎖 ' + ps.length + ' 個項目', [h('p', {}, '上鎖後，檔案不能修改、改名或刪除。時間到之前任何人都不能解除，包括管理員。'), field('上鎖天數', input('d', 30, { type: 'number', min: 1, max: 3650, required: true }), '已上鎖的檔案只能延長，不能縮短'), h('p', { class: 'small dim' }, '選資料夾時，裡面現有的檔案都會上鎖，資料夾也不能再加入新檔案。')], {
+    ok: '上鎖', onok: async f => { const days = +f.d.value, c = await confirmLock(days, '選取的項目'); const r = await api('files/lock', { paths: ps, days, confirm: c }); toast('已上鎖 ' + r.count + ' 個項目'); await go(cur); } });
   const removeAll = ps => confirmBox('刪除 ' + ps.length + ' 個項目？', ps[0].split('/')[2] === '#recycle' ? '這些項目已在回收桶裡，刪除後無法復原。' : '資料夾有開啟回收桶時，會先移到 #recycle；沒開啟則會直接刪除。', '刪除', () => op('delete', ps));
   function download(ps) {
     const one = ps.length === 1 && [...data.entries, ...(found?.entries || [])].find(e => e.path === ps[0]);

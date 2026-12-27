@@ -72,6 +72,7 @@ const paths = {
   log: 'M6 3.500h12v17H6zM9 8h6M9 12h6M9 16h4',
   gear: 'M12 15.200a3.200 3.200 0 1 0 0-6.400 3.200 3.200 0 0 0 0 6.400zM12 2.800v3M12 18.200v3M2.800 12h3M18.200 12h3M5.500 5.500l2.100 2.100M16.400 16.400l2.100 2.100M18.500 5.500l-2.100 2.100M7.600 16.400l-2.100 2.100',
   san: 'M3 4h18v5H3zM6 6.500h.01M12 9v3M5 15v-3h14v3M3 15h4v5H3zM10 15h4v5h-4zM17 15h4v5h-4zM12 12v3',
+  lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3M12 14.500v2',
   file: 'M6 3h8l4 4v14H6zM14 3v4h4',
   image: 'M4 5h16v14H4zM4 16l4.500-4.500L13 16l3-3 4 4M15.500 9h.01',
   film: 'M4 5h16v14H4zM10 9.200v5.600l4.800-2.800z',
@@ -111,6 +112,15 @@ export function dialog(title, content, { ok = '確定', onok, danger, wide, canc
   });
 }
 export const confirmBox = (title, text, ok, fn) => dialog(title, h('p', {}, text), { ok, onok: fn });
+// Locks cannot be undone, so long ones are asked for twice.
+export async function confirmLock(days, what) {
+  if (days <= 90) return false;
+  const until = new Date(Date.now() + days * 864e5).toLocaleDateString('zh-TW');
+  const r = await typeToConfirm('確定要鎖 ' + days + ' 天？', what + '大約要到 ' + until + ' 才會解除。在那之前任何人都不能提早解除，包括管理員和系統本身；NAS 關機的時間不算在內，會往後延。', String(days), '確定上鎖', () => true);
+  if (!r) throw new Error('已取消，沒有上鎖');
+  return true;
+}
+export const span = s => s >= 172800 ? Math.ceil(s / 86400) + ' 天' : s >= 7200 ? Math.ceil(s / 3600) + ' 小時' : Math.ceil(s / 60) + ' 分鐘';
 export const typeToConfirm = (title, text, word, ok, fn) => dialog(title, [h('p', {}, text), field('請輸入「' + word + '」', input('w', '', { required: true, autocapitalize: 'off' }))],
   { ok, onok: f => { if (f.w.value !== word) throw new Error('輸入的名稱不符'); return fn(); } });
 
