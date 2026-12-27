@@ -250,6 +250,9 @@ func deleteUser(name string) error {
 		for i := range s.Shares {
 			delete(s.Shares[i].Perms, "u:"+name)
 		}
+		for i := range s.VMs {
+			s.VMs[i].Users = slices.DeleteFunc(s.VMs[i].Users, func(u string) bool { return u == name })
+		}
 		return nil
 	})
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -30,7 +31,7 @@ import (
 	"time"
 )
 
-var version = "0.5.0"
+var version = "0.6.0"
 
 //go:embed web
 var webFS embed.FS
@@ -185,6 +186,7 @@ func routes() http.Handler {
 			out["user"] = publicUser(*u)
 			out["manage"] = s.managed(u)
 			out["files"] = s.mayUse(u, "files")
+			out["vms"] = slices.ContainsFunc(s.VMs, func(v VM) bool { return v.seenBy(u) })
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		wjson(w, out)
@@ -1008,6 +1010,138 @@ func routes() http.Handler {
 		}))
 	})
 
+	// Virtual machines. People without rights on the NAS see those that were
+	// given to them.
+	get("vms", false, func(c *call) (any, error) {
+		cpus, mem := hostCPU()
+		_, err := os.Stat("/dev/kvm")
+		r := map[string]any{"ready": vmReady(), "kvm": err == nil, "list": listVMs(c.u)}
+		if c.u.Admin {
+			vmMu.Lock()
+			busy := maps.Clone(vmBusy)
+			vmMu.Unlock()
+			sh := []string{}
+			for _, i := range view().Net.Ifs {
+				if i.Share {
+					sh = append(sh, i.Name)
+				}
+			}
+			r["cpus"], r["memMB"], r["shared"], r["ports"], r["busy"], r["iommu"] = cpus, mem, sh, ports(), busy, iommuOn()
+		}
+		return r, nil
+	})
+	post("vms/install", true, func(c *call) (any, error) { audit(c, "安裝虛擬機功能"); return installVMs() })
+	post("vms", true, func(c *call) (any, error) {
+		var q VM
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存虛擬機 "+q.Name)
+		return done(saveVM(q, c.u.Name))
+	})
+	post("vms/import", true, func(c *call) (any, error) {
+		var q struct {
+			VM
+			From string `json:"from"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "匯入虛擬機 "+q.Name)
+		return importVM(q.VM, q.From)
+	})
+	post("vms/{id}/power", false, func(c *call) (any, error) {
+		var q struct{ Action string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		s := view()
+		v := s.vm(c.PathValue("id"))
+		if v == nil || !v.seenBy(c.u) {
+			return nil, errors.New("找不到這台虛擬機")
+		}
+		audit(c, "虛擬機「"+v.Name+"」："+q.Action)
+		return done(vmPower(v.ID, q.Action))
+	})
+	post("vms/{id}/clone", true, func(c *call) (any, error) {
+		var q struct{ Name string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "複製虛擬機成 "+q.Name)
+		return cloneVM(c.PathValue("id"), q.Name)
+	})
+	post("vms/{id}/export", true, func(c *call) (any, error) {
+		var q struct{ Share string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "匯出虛擬機到 "+q.Share)
+		return exportVM(c.PathValue("id"), q.Share, c.u.Name)
+	})
+	post("vms/{id}/snapshots", true, func(c *call) (any, error) {
+		var q struct{ Desc string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "建立虛擬機快照")
+		return done(snapVM(c.PathValue("id"), q.Desc, false))
+	})
+	post("vms/{id}/snapshots/{name}/revert", true, func(c *call) (any, error) {
+		audit(c, "還原虛擬機快照")
+		return done(revertVM(c.PathValue("id"), c.PathValue("name")))
+	})
+	del("vms/{id}/snapshots/{name}", func(c *call) (any, error) {
+		audit(c, "刪除虛擬機快照")
+		return done(dropVMSnap(c.PathValue("id"), c.PathValue("name")))
+	})
+	del("vms/{id}", func(c *call) (any, error) {
+		s := view()
+		v := s.vm(c.PathValue("id"))
+		if v == nil || c.URL.Query().Get("confirm") != v.Name {
+			return nil, errors.New("請輸入虛擬機名稱確認")
+		}
+		audit(c, "刪除虛擬機 "+v.Name)
+		return done(deleteVM(v.ID))
+	})
+	m.HandleFunc("GET /api/vms/{id}/screen", guarded(false, vmScreen))
+	get("isos", true, func(*call) (any, error) { return listISOs(), nil })
+	post("isos", true, func(c *call) (any, error) {
+		var q struct{ Volume, From string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "加入映像檔 "+q.From)
+		return addISO(q.Volume, q.From)
+	})
+	del("isos/{vol}/{name}", func(c *call) (any, error) {
+		return done(deleteISO(c.PathValue("vol"), c.PathValue("name")))
+	})
+	get("pci", true, func(*call) (any, error) {
+		return map[string]any{"pci": pciList(), "usb": usbList(), "iommu": iommuOn(), "ready": vmReady()}, nil
+	})
+	post("pci/iommu", true, func(c *call) (any, error) { audit(c, "開啟裝置直通功能"); return done(enableIOMMU()) })
+	post("pci/{addr}/reserve", true, func(c *call) (any, error) {
+		var q struct{ On bool }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更裝置 "+c.PathValue("addr")+" 的直通保留")
+		return done(reserveDev(c.PathValue("addr"), q.On))
+	})
+	post("gpu/{vendor}/install", true, func(c *call) (any, error) {
+		audit(c, "安裝顯示卡驅動程式 "+c.PathValue("vendor"))
+		return installGPU(c.PathValue("vendor"))
+	})
+	post("apps/{id}/gpu", true, func(c *call) (any, error) {
+		var q struct{ On bool }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更 "+c.PathValue("id")+" 的顯示卡設定")
+		return setAppGPU(c.PathValue("id"), q.On)
+	})
+
 	// Apps and containers
 	get("apps", true, func(*call) (any, error) {
 		need := map[string][]string{}
@@ -1263,6 +1397,16 @@ func routes() http.Handler {
 	return secure(m)
 }
 
+// cspHost keeps a forged Host header out of the policy.
+func cspHost(h string) string {
+	if strings.IndexFunc(h, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(".:-[]", r))
+	}) >= 0 {
+		return ""
+	}
+	return h
+}
+
 func secure(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		x := w.Header()
@@ -1270,7 +1414,7 @@ func secure(h http.Handler) http.Handler {
 		x.Set("X-Frame-Options", "SAMEORIGIN")
 		x.Set("Referrer-Policy", "no-referrer")
 		if !strings.HasPrefix(r.URL.Path, "/api/files/") {
-			x.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
+			x.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; connect-src 'self' wss://"+cspHost(r.Host))
 		}
 		h.ServeHTTP(w, r)
 	})
@@ -1492,6 +1636,7 @@ func serve() error {
 	go gatewayLoop()
 	go firewallLoop()
 	go loginLoop()
+	go vmLoop()
 	go domainLoop()
 
 	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}

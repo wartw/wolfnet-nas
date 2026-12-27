@@ -1,6 +1,7 @@
 import { h, api, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
 import { network, time, ddns, certs, domain } from './system.js';
 import { firewall, gateway } from './gateway.js';
+import { machines, devices } from './vm.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
@@ -18,7 +19,7 @@ export function live(body, load, draw) {
   again();
   return again;
 }
-function menu(body, items) {
+export function menu(body, items) {
   const nav = h('div', { class: 'menu' }), box = h('div', { class: 'stack', style: 'gap:18px' });
   body.append(nav, box);
   items.forEach(([label, fn], i) => { const b = h('button', { onclick: () => { nav.querySelector('.on')?.classList.remove('on'); b.classList.add('on'); box.replaceChildren(); fn(box); } }, label); nav.append(b); if (!i) setTimeout(() => b.click()); });
@@ -314,7 +315,7 @@ function appCenter(body) {
   menu(body, [['應用程式', b => live(b, async () => { const [a, v, s] = await Promise.all(['apps', 'volumes', 'shares'].map(p => api(p))); return { a, v, s }; }, ({ a, v, s }, again) => [!a.docker && h('p', { class: 'note bad' }, 'Docker 沒有執行，目前不能安裝。'), head('應用程式', btn('自訂 Compose', () => dialog('自訂 Docker Compose', [field('名稱', input('n', '', { required: true, autocapitalize: 'off' })), field('儲存空間', select('v', v.map(x => [x.name, x.name]))), field('網頁連接埠（可不填）', input('port', '', { type: 'number' })), field('compose.yml', h('textarea', { name: 'c', required: true }))], { wide: true, ok: '安裝', onok: f => job(api('apps', { id: f.n.value.trim(), volume: f.v.value, port: +f.port.value || 0, compose: f.c.value })) }).then(again))),
     h('div', { class: 'cards' }, a.apps.map(x => h('div', { class: 'card', style: 'align-content:space-between' }, h('div', { class: 'stack', style: 'gap:4px' }, h('div', { class: 'row between' }, h('h3', {}, x.name), x.installed && tag(x.running ? '執行中' : '已停止', x.running ? 'ok' : 'warn')), h('div', { class: 'small' }, x.desc), x.like && h('div', { class: 'small dim' }, '對應 ' + x.like)),
       h('div', { class: 'row' }, !x.installed ? btn('安裝', () => { const need = a.shares[x.id] || []; if (!v.length) return dialog('還不能安裝', h('p', {}, '請先建立儲存空間。')); const names = { media: '媒體資料夾', downloads: '下載資料夾', sync: '同步資料夾', recordings: '錄影資料夾' }; return dialog('安裝 ' + x.name, [field('設定存放在', select('v', v.map(y => [y.name, y.name]))), field('連接埠', input('port', x.port, { type: 'number', required: true })), need.map(k => field(names[k] || k, select('s_' + k, s.filter(y => !y.locked).map(y => [y.name, y.name])))), need.length > 0 && !s.length && h('p', { class: 'note warn' }, '請先新增共享資料夾。')], { ok: '安裝', onok: f => job(api('apps', { id: x.id, volume: f.v.value, port: +f.port.value, shares: Object.fromEntries(need.map(k => [k, f['s_' + k].value])) })) }); }, 'main sm') : [
-        x.running && x.urlPort > 0 && h('a', { class: 'btn sm main', style: 'text-decoration:none', target: '_blank', rel: 'noopener', href: x.scheme + '://' + location.hostname + ':' + x.urlPort }, '開啟'), btn(x.running ? '停止' : '啟動', () => job(api('apps/' + x.id + '/' + (x.running ? 'stop' : 'start'), {})), 'sm'), btn('更新', () => job(api('apps/' + x.id + '/update', {})), 'sm'), btn('編輯部署', () => editCompose(x.id), 'sm'), btn('移除', () => confirmBox('移除 ' + x.name + '？', '程式會移除，設定和資料會留在儲存空間的 .apps 資料夾。', '移除', () => job(api('apps/' + x.id + '/remove', {}))), 'sm bad')]))))])],
+        x.running && x.urlPort > 0 && h('a', { class: 'btn sm main', style: 'text-decoration:none', target: '_blank', rel: 'noopener', href: x.scheme + '://' + location.hostname + ':' + x.urlPort }, '開啟'), btn(x.running ? '停止' : '啟動', () => job(api('apps/' + x.id + '/' + (x.running ? 'stop' : 'start'), {})), 'sm'), btn('更新', () => job(api('apps/' + x.id + '/update', {})), 'sm'), btn('編輯部署', () => editCompose(x.id), 'sm'), btn(x.gpu ? '停用顯示卡' : '使用顯示卡', () => confirmBox(x.gpu ? '停用顯示卡？' : '讓 ' + x.name + ' 使用顯示卡？', '應用程式會重新啟動。' + (x.gpu ? '' : '轉檔或 AI 辨識也要在應用程式自己的設定裡開啟硬體加速。'), x.gpu ? '停用' : '使用', () => job(api('apps/' + x.id + '/gpu', { on: !x.gpu }))), 'sm'), btn('移除', () => confirmBox('移除 ' + x.name + '？', '程式會移除，設定和資料會留在儲存空間的 .apps 資料夾。', '移除', () => job(api('apps/' + x.id + '/remove', {}))), 'sm bad')]))))])],
   ['容器', containers], ['映像檔', images]]);
 }
 async function containers(b) {
@@ -377,7 +378,7 @@ function settings(body, ctx) {
   };
   if (!ctx.me.admin) return mine(body);
   menu(body, [['我的帳號', mine], ['通知', b => live(b, () => api('notify'), n => { const send = test => api('notify', { webhook: f.wh.value.trim(), smtpHost: f.sh.value.trim(), smtpPort: +f.sp.value || 587, smtpUser: f.su.value.trim(), smtpPass: f.pw.value, from: f.fr.value.trim(), to: f.to.value.trim(), test }); const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, h('p', {}, '硬碟異常、RAID 降級、空間不足或備份失敗時通知你。'), field('Webhook 網址', input('wh', n.webhook, { type: 'url', placeholder: 'https://…' }), '可用 Discord、Slack 或自己的服務'), h('h3', {}, '電子郵件'), h('div', { class: 'grid2' }, field('SMTP 主機', input('sh', n.smtpHost)), field('連接埠', input('sp', n.smtpPort || 587, { type: 'number' })), field('帳號', input('su', n.smtpUser)), field('密碼', input('pw', '', { type: 'password', autocomplete: 'new-password' }), '不改請留空'), field('寄件人', input('fr', n.from)), field('收件人', input('to', n.to))), h('div', { class: 'row' }, h('button', { class: 'btn main', type: 'button', onclick: act(() => send(false), '已儲存') }, '儲存'), h('button', { class: 'btn', type: 'button', onclick: act(() => send(true), '已送出測試通知') }, '儲存並測試'))); return f; })],
-    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
+    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['顯示卡', devices], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
 function updatesView(b, ctx) {
@@ -413,6 +414,7 @@ export const apps = [
   { id: 'san', name: '區塊儲存', icon: 'san', color: '#7a5c12', admin: true, render: san },
   { id: 'backup', name: '備份與排程', icon: 'backup', color: '#6a4a94', admin: true, render: backup },
   { id: 'apps', name: '應用中心', icon: 'apps', color: '#9a3b63', admin: true, width: 980, render: appCenter },
+  { id: 'vms', name: '虛擬機', icon: 'vm', color: '#2f6b6f', admin: true, width: 980, render: machines },
   { id: 'monitor', name: '系統監控', icon: 'chart', color: '#1f6f8b', admin: true, area: 'monitor', render: monitor },
   { id: 'logs', name: '記錄', icon: 'log', color: '#5c6166', admin: true, area: 'monitor', render: logs },
   { id: 'settings', name: '設定', icon: 'gear', color: '#444f5a', width: 760, render: settings },

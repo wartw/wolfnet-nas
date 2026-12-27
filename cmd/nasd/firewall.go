@@ -341,7 +341,7 @@ func (f Firewall) nft(s State, geo []geoRange, blocks []Block, now time.Time) st
 	}
 	b.WriteString("\tchain in {\n\t\ttype filter hook prerouting priority -150; policy accept;\n\t\tiifname \"lo\" accept\n\t\tip saddr @blocked4 drop\n\t\tip6 saddr @blocked6 drop\n")
 	if f.On {
-		b.WriteString("\t\tct state established,related accept\n\t\tfib daddr type != local accept\n\t\tiifname { \"docker0\", \"br-*\" } accept\n")
+		b.WriteString("\t\tct state established,related accept\n\t\tfib daddr type != local accept\n\t\tiifname { \"docker0\", \"br-*\", \"virbr*\" } accept\n")
 		// Without these the NAS loses its address.
 		b.WriteString("\t\tudp dport { 68, 546 } accept\n\t\ticmpv6 type != echo-request accept\n\t\ticmp type != echo-request accept\n")
 		if f.Ping {
@@ -359,7 +359,7 @@ func (f Firewall) nft(s State, geo []geoRange, blocks []Block, now time.Time) st
 			}
 			pre := ""
 			if r.If != "" {
-				pre = fmt.Sprintf("iifname %q ", r.If)
+				pre = fmt.Sprintf("iifname %q ", s.ifNow(r.If))
 			}
 			src := []string{""}
 			if len(r.Src)+len(r.Countries) > 0 {
@@ -594,7 +594,7 @@ func firewallInfo(ip string) map[string]any {
 	ifs := []string{}
 	l, _ := net.Interfaces()
 	for _, i := range l {
-		if i.Name != "lo" && !strings.HasPrefix(i.Name, "veth") && !strings.HasPrefix(i.Name, "br-") && i.Name != "docker0" {
+		if i.Name != "lo" && !strings.HasPrefix(i.Name, "veth") && !strings.HasPrefix(i.Name, "br-") && i.Name != "docker0" && !strings.HasPrefix(i.Name, "vnet") && !strings.HasPrefix(i.Name, "virbr") && !strings.HasPrefix(i.Name, "vb-") && !strings.HasPrefix(i.Name, "macvtap") {
 			ifs = append(ifs, i.Name)
 		}
 	}

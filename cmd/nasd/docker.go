@@ -28,6 +28,7 @@ type AppInfo struct {
 	Installed bool   `json:"installed"`
 	Running   bool   `json:"running"`
 	URLPort   int    `json:"urlPort"`
+	GPU       bool   `json:"gpu"`
 }
 
 // The first lines of each template hold its description as "# key: value".
@@ -91,14 +92,14 @@ func listApps() []AppInfo {
 		a := parseApp(id, string(b))
 		for _, x := range s.Apps {
 			if x.ID == id {
-				a.Installed, a.Running, a.URLPort = true, up[id], x.Port
+				a.Installed, a.Running, a.URLPort, a.GPU = true, up[id], x.Port, x.GPU
 			}
 		}
 		out = append(out, a)
 	}
 	for _, x := range s.Apps {
 		if _, err := appFS.ReadFile("apps/" + x.ID + ".yml"); err != nil {
-			out = append(out, AppInfo{ID: x.ID, Name: x.ID, Desc: "自訂的 Docker Compose 專案", Scheme: "http", Installed: true, Running: up[x.ID], URLPort: x.Port})
+			out = append(out, AppInfo{ID: x.ID, Name: x.ID, Desc: "自訂的 Docker Compose 專案", Scheme: "http", Installed: true, Running: up[x.ID], URLPort: x.Port, GPU: x.GPU})
 		}
 	}
 	return out
@@ -107,7 +108,11 @@ func listApps() []AppInfo {
 func appDir(a App) string { return path.Join("/", a.Volume, ".apps", a.ID) }
 
 func compose(a App, log func(string), args ...string) error {
-	_, err := runOpt(cmdOpt{Timeout: time.Hour, Log: log}, "docker", append([]string{"compose", "-p", "nas-" + a.ID, "--project-directory", appDir(a), "-f", appDir(a) + "/compose.yml"}, args...)...)
+	f := []string{"compose", "-p", "nas-" + a.ID, "--project-directory", appDir(a), "-f", appDir(a) + "/compose.yml"}
+	if a.GPU {
+		f = append(f, "-f", appDir(a)+"/gpu.yml")
+	}
+	_, err := runOpt(cmdOpt{Timeout: time.Hour, Log: log}, "docker", append(f, args...)...)
 	return err
 }
 

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +35,7 @@ type NetIf struct {
 	Bond    string   `json:"bond"`    // active-backup, 802.3ad, balance-alb
 	Parent  string   `json:"parent"`  // of a VLAN
 	VLAN    int      `json:"vlan"`
+	Share   bool     `json:"share"` // virtual machines join this network
 }
 
 type NetConf struct {
@@ -107,7 +110,7 @@ func (c *NetConf) check(ports []string) error {
 			return errors.New("MTU 要在 1280 到 9216 之間")
 		}
 		if used[n.Name] {
-			n.Mode, n.Mode6 = "off", "off"
+			n.Mode, n.Mode6, n.Share = "off", "off", false
 		}
 		addr := func(a, g string, v6 bool) error {
 			p, err := netip.ParsePrefix(a)
@@ -170,7 +173,7 @@ func (c *NetConf) check(ports []string) error {
 
 // plan writes netplan's file. JSON is valid YAML, so nothing needs quoting.
 func (c NetConf) plan() string {
-	eth, bonds, vlans := map[string]any{}, map[string]any{}, map[string]any{}
+	eth, bonds, vlans, bridges := map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}
 	member := map[string]bool{}
 	for _, n := range c.Ifs {
 		for _, m := range n.Members {
@@ -220,6 +223,20 @@ func (c NetConf) plan() string {
 		} else {
 			o["dhcp4"], o["dhcp6"], o["accept-ra"], o["link-local"] = false, false, false, []string{}
 		}
+		if n.Share && !member[n.Name] {
+			// The bridge takes over the address, and the hardware address
+			// too, so that the router keeps giving the same IP.
+			b := o
+			b["interfaces"], b["parameters"] = []string{n.Name}, map[string]any{"stp": false, "forward-delay": 0}
+			if i, err := net.InterfaceByName(n.Name); err == nil && len(i.HardwareAddr) == 6 {
+				b["macaddress"] = i.HardwareAddr.String()
+			}
+			bridges[bridgeName(n.Name)] = b
+			o = map[string]any{"optional": true, "dhcp4": false, "dhcp6": false, "accept-ra": false, "link-local": []string{}}
+			if n.MTU > 0 {
+				o["mtu"] = n.MTU
+			}
+		}
 		switch n.Kind {
 		case "port":
 			eth[n.Name] = o
@@ -236,13 +253,33 @@ func (c NetConf) plan() string {
 		}
 	}
 	nw := map[string]any{"version": 2, "renderer": "networkd"}
-	for k, m := range map[string]map[string]any{"ethernets": eth, "bonds": bonds, "vlans": vlans} {
+	for k, m := range map[string]map[string]any{"ethernets": eth, "bonds": bonds, "vlans": vlans, "bridges": bridges} {
 		if len(m) > 0 {
 			nw[k] = m
 		}
 	}
 	b, _ := json.MarshalIndent(map[string]any{"network": nw}, "", " ")
 	return "# Written by nasd. Change the network in the web page.\n" + string(b) + "\n"
+}
+
+// bridgeName fits the 15 characters that Linux allows.
+func bridgeName(n string) string {
+	if len(n) > 12 {
+		h := sha1.Sum([]byte(n))
+		n = n[:5] + "-" + hex.EncodeToString(h[:3])
+	}
+	return "vb-" + n
+}
+
+// ifNow is the interface that carries the traffic of n: its bridge, when
+// virtual machines share it.
+func (s State) ifNow(n string) string {
+	for _, i := range s.Net.Ifs {
+		if i.Name == n && i.Share {
+			return bridgeName(n)
+		}
+	}
+	return n
 }
 
 func ports() []string {

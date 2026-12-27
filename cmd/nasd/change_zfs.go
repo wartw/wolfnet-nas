@@ -411,7 +411,19 @@ func sameSnapshots(a, b string) error {
 	return nil
 }
 
+// pausedVMs were running before the services stopped.
+var pausedVMs []string
+
 func pauseServices() {
+	pausedVMs = nil
+	for id, st := range domStates() {
+		if st != "off" {
+			pausedVMs = append(pausedVMs, id)
+		}
+	}
+	if err := stopVMs("", 2*time.Minute); err != nil {
+		event("error", err.Error())
+	}
 	run("systemctl", "stop", "docker.socket", "docker", "smbd", "vsftpd", "nfs-server", "nas-s3")
 	run("targetcli", "clearconfig", "confirm=True")
 	resetWorkers()
@@ -436,4 +448,10 @@ func resumeServices() {
 		event("error", "啟動區塊儲存失敗："+err.Error())
 	}
 	run("systemctl", "start", "docker.socket", "docker")
+	for _, id := range pausedVMs {
+		if err := vmPower(id, "start"); err != nil {
+			event("error", "虛擬機沒有啟動："+err.Error())
+		}
+	}
+	pausedVMs = nil
 }

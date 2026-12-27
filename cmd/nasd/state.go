@@ -170,6 +170,7 @@ type App struct {
 	Volume  string `json:"volume"`
 	Port    int    `json:"port"`
 	Compose string `json:"compose"`
+	GPU     bool   `json:"gpu"`
 }
 
 type State struct {
@@ -199,6 +200,7 @@ type State struct {
 	Firewall  Firewall          `json:"firewall"`
 	AutoBlock AutoBlock         `json:"autoBlock"`
 	Blocks    []Block           `json:"blocks"`
+	VMs       []VM              `json:"vms"`
 }
 
 var (

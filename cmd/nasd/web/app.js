@@ -52,7 +52,7 @@ let z = 1, area, tabs;
 
 function desk() {
   tabs = h('div', { class: 'tabs' });
-  const list = [...(me.files ? [files] : []), ...apps].filter(a => me.admin || !a.admin || me.manage.includes(a.area));
+  const list = [...(me.files ? [files] : []), ...apps].filter(a => me.admin || !a.admin || me.manage.includes(a.area) || a.id === 'vms' && me.vms);
   area = h('div', { class: 'area' }, h('div', { class: 'home' }, list.map(a =>
     h('button', { class: 'launch', onclick: () => open(a) }, h('span', { class: 'tile', style: 'background:' + a.color }, icon(a.icon)), a.name))));
   root.replaceChildren(h('div', { class: 'desk' },

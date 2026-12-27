@@ -199,11 +199,17 @@ func interfaces() []map[string]any {
 	out := []map[string]any{}
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		if i.Flags&net.FlagLoopback != 0 || strings.HasPrefix(i.Name, "veth") || strings.HasPrefix(i.Name, "br-") || i.Name == "docker0" {
+		if i.Flags&net.FlagLoopback != 0 || strings.HasPrefix(i.Name, "veth") || strings.HasPrefix(i.Name, "br-") || strings.HasPrefix(i.Name, "vnet") || strings.HasPrefix(i.Name, "macvtap") || strings.HasPrefix(i.Name, "vb-") || strings.HasPrefix(i.Name, "virbr") || i.Name == "docker0" {
 			continue
 		}
 		ips := []string{}
 		as, _ := i.Addrs()
+		// A port that machines share keeps its address on the bridge.
+		if m := linkBase("/sys/class/net/" + i.Name + "/master"); strings.HasPrefix(m, "vb-") {
+			if b, err := net.InterfaceByName(m); err == nil {
+				as, _ = b.Addrs()
+			}
+		}
 		for _, a := range as {
 			ips = append(ips, a.String())
 		}

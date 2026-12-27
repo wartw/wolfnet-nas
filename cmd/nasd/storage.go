@@ -924,6 +924,11 @@ func deleteVolume(name string) (*Job, error) {
 			return nil, fmt.Errorf("請先移除應用程式 %s", a.ID)
 		}
 	}
+	for _, v := range s.VMs {
+		if v.Volume == name {
+			return nil, fmt.Errorf("請先刪除虛擬機「%s」", v.Name)
+		}
+	}
 	if err := liveVolume(name); err != nil {
 		return nil, err
 	}
