@@ -482,7 +482,7 @@ var tools = []tool{
 		return nil
 	}},
 	{"rclone", "rclone/rclone", "SHA256SUMS", func(v string) string { return "rclone-v" + v + "-linux-amd64.deb" }, toolVersion, func() error { return nil }},
-	{"lego", "go-acme/lego", "checksums.txt", func(v string) string { return "lego_v" + v + "_linux_amd64.tar.gz" }, toolVersion, func() error { return nil }},
+	{"lego", "go-acme/lego", "lego_VER_checksums.txt", func(v string) string { return "lego_v" + v + "_linux_amd64.tar.gz" }, toolVersion, func() error { return nil }},
 }
 
 var reVer = regexp.MustCompile(`v?(\d+\.\d+\.\d+)`)
@@ -566,12 +566,12 @@ func (t tool) install(bin, v string) error {
 	defer os.RemoveAll(d)
 	base := releaseBase + t.Repo + "/releases/download/v" + v + "/"
 	deb := t.Deb(v)
-	for _, f := range []string{deb, t.Sums} {
+	for _, f := range []string{deb, strings.ReplaceAll(t.Sums, "VER", v)} {
 		if _, err := runOpt(cmdOpt{Timeout: 30 * time.Minute}, "curl", "-fsSL", "--proto", releaseProto, "--retry", "2", "-o", d+"/"+f, base+f); err != nil {
 			return fmt.Errorf("%w（%v）", errFetch, err)
 		}
 	}
-	sums, err := os.ReadFile(d + "/" + t.Sums)
+	sums, err := os.ReadFile(d + "/" + strings.ReplaceAll(t.Sums, "VER", v))
 	if err != nil {
 		return err
 	}
