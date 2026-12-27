@@ -435,11 +435,20 @@ type TimeConf struct {
 var reServer = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?$`)
 
 func timeInfo() map[string]any {
-	get := func(k string) string {
-		out, _ := run("timedatectl", "show", "-P", k)
-		return strings.TrimSpace(out)
+	// The time service restarts itself now and then and does not answer meanwhile.
+	m := map[string]string{}
+	for range 4 {
+		out, err := run("timedatectl", "show")
+		if err == nil {
+			for _, l := range strings.Split(out, "\n") {
+				k, v, _ := strings.Cut(l, "=")
+				m[k] = strings.TrimSpace(v)
+			}
+			break
+		}
+		time.Sleep(time.Second)
 	}
-	return map[string]any{"zone": get("Timezone"), "ntp": get("NTP") == "yes", "synced": get("NTPSynchronized") == "yes",
+	return map[string]any{"zone": m["Timezone"], "ntp": m["NTP"] == "yes", "synced": m["NTPSynchronized"] == "yes",
 		"servers": append([]string{}, view().NTP...), "now": time.Now().Format("2006-01-02T15:04:05")}
 }
 
