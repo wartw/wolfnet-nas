@@ -447,7 +447,7 @@ func domainLoop() {
 		if err := syncDomain(); err != nil {
 			alert("domain", "x", "warn", "網域帳號同步失敗："+err.Error())
 		} else {
-			alerted["domain"] = ""
+			wasAlerted("domain")
 		}
 	}
 }
