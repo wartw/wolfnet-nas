@@ -1,0 +1,429 @@
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"nasos/internal/link"
+)
+
+const (
+	confDir  = "/etc/nas-agent"
+	stateDir = "/var/lib/nas-agent"
+	binary   = "/usr/local/sbin/nas-agent"
+	unitFile = "/etc/systemd/system/nas-agent.service"
+	hookExt  = ""
+)
+
+const unit = `[Unit]
+Description=Backup to the NAS
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=` + binary + ` run
+Restart=always
+RestartSec=20
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
+`
+
+func low(*exec.Cmd)                 {}
+func interrupt(p *os.Process) error { return p.Signal(syscall.SIGINT) }
+func restart() error                { return nil } // systemd starts it again
+func hostname() string              { h, _ := os.Hostname(); return h }
+func privateDir(d string) error {
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(d, 0o700)
+}
+
+// hookCmd runs a hook only if nobody but root could have written it.
+func hookCmd(ctx context.Context, f string) *exec.Cmd {
+	if fi, err := os.Stat(f); err != nil || fi.Sys().(*syscall.Stat_t).Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+		return exec.CommandContext(ctx, "sh", "-c", "echo 'only root may own and change "+f+"'; exit 1")
+	}
+	return exec.CommandContext(ctx, f)
+}
+
+func installService() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if self != binary {
+		b, err := os.ReadFile(self)
+		if err != nil {
+			return err
+		}
+		if err := put(binary, b, 0o755); err != nil {
+			return err
+		}
+		os.Chmod(binary, 0o755) // whatever the umask
+	}
+	if err := put(unitFile, []byte(unit), 0o644); err != nil {
+		return err
+	}
+	for _, a := range [][]string{{"daemon-reload"}, {"enable", "-q", "nas-agent"}, {"restart", "nas-agent"}} {
+		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
+			return errors.New(tail(string(out), err))
+		}
+	}
+	return nil
+}
+
+func uninstall() error {
+	exec.Command("systemctl", "disable", "--now", "nas-agent").Run()
+	for _, f := range []string{unitFile, stateDir, codeFile(), binary, strings.TrimSuffix(binary, "") + "-old"} {
+		if err := os.RemoveAll(f); err != nil {
+			return err
+		}
+	}
+	exec.Command("systemctl", "daemon-reload").Run()
+	fmt.Println("Removed. The backups on the NAS are still there.")
+	return nil
+}
+
+func out(name string, a ...string) (string, error) {
+	c := exec.Command(name, a...)
+	c.Env = append(os.Environ(), "LC_ALL=C", "LVM_SUPPRESS_FD_WARNINGS=1")
+	b, err := c.Output()
+	return string(b), err
+}
+
+func describe() link.Report {
+	r := link.Report{Version: version, OS: goos, Arch: goarch, Name: hostname(), Boot: bootMode()}
+	if b, err := os.ReadFile("/etc/os-release"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(l, "PRETTY_NAME="); ok {
+				r.System = strings.Trim(v, `"`)
+			}
+		}
+	}
+	bs, notes, err := blocks()
+	if err != nil {
+		return r
+	}
+	r.Notes = notes
+	for _, b := range bs {
+		if b.Type == "disk" && !strings.HasPrefix(b.Name, "zram") {
+			r.Disks = append(r.Disks, link.Disk{Name: b.Name, Model: strings.TrimSpace(b.Model), Size: int64(b.Size)})
+		}
+	}
+	return r
+}
+
+func bootMode() string {
+	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
+		return "uefi"
+	}
+	return "bios"
+}
+
+// num reads numbers that old versions of lsblk write as text.
+type num int64
+
+func (n *num) UnmarshalJSON(b []byte) error {
+	v, _ := strconv.ParseInt(strings.Trim(string(b), `"`), 10, 64)
+	*n = num(v)
+	return nil
+}
+
+type block struct {
+	Name     string  `json:"name"`
+	Path     string  `json:"path"`
+	Type     string  `json:"type"`
+	Size     num     `json:"size"`
+	FSType   string  `json:"fstype"`
+	Label    string  `json:"label"`
+	UUID     string  `json:"uuid"`
+	Model    string  `json:"model"`
+	Sector   num     `json:"log-sec"`
+	MajMin   string  `json:"maj:min"`
+	Children []block `json:"children"`
+}
+
+// blocks lists every device once, and what a restore could not build again.
+func blocks() (flat []block, notes []string, err error) {
+	o, err := out("lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,SIZE,FSTYPE,LABEL,UUID,MODEL,LOG-SEC,MAJ:MIN")
+	if err != nil {
+		return nil, nil, err
+	}
+	var t struct {
+		Blockdevices []block `json:"blockdevices"`
+	}
+	if err := json.Unmarshal([]byte(o), &t); err != nil {
+		return nil, nil, err
+	}
+	seen := map[string]bool{}
+	note := func(s string) {
+		if !slices.Contains(notes, s) {
+			notes = append(notes, s)
+		}
+	}
+	var walk func([]block)
+	walk = func(l []block) {
+		for _, b := range l {
+			if b.Type == "loop" || b.Type == "rom" || seen[b.MajMin] {
+				continue
+			}
+			seen[b.MajMin] = true
+			switch {
+			case b.Type == "crypt" || b.FSType == "crypto_LUKS":
+				note("encryption")
+			case strings.HasPrefix(b.Type, "raid") || b.FSType == "linux_raid_member":
+				note("raid")
+			case b.FSType == "zfs_member":
+				note("zfs")
+			case b.Type == "mpath":
+				note("multipath")
+			}
+			c := b.Children
+			b.Children = nil
+			flat = append(flat, b)
+			walk(c)
+		}
+	}
+	walk(t.Blockdevices)
+	return flat, notes, nil
+}
+
+type mount struct{ dev, root, at, typ, opts string }
+
+var plainFS = []string{"ext2", "ext3", "ext4", "xfs", "btrfs", "vfat", "f2fs", "zfs"}
+
+// mounts lists the file systems on disks, each once.
+func mounts() ([]mount, error) {
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return parseMounts(bufio.NewScanner(f))
+}
+
+func parseMounts(s *bufio.Scanner) (r []mount, err error) {
+	esc := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	seen := map[string]int{}
+	for s.Scan() {
+		a, b, ok := strings.Cut(s.Text(), " - ")
+		x, y := strings.Fields(a), strings.Fields(b)
+		if !ok || len(x) < 6 || len(y) < 3 || !slices.Contains(plainFS, y[0]) {
+			continue
+		}
+		m := mount{x[2], esc.Replace(x[3]), esc.Replace(x[4]), y[0], y[2]}
+		if m.typ != "btrfs" && m.root != "/" || strings.HasPrefix(m.at, "/run/") || strings.HasPrefix(m.at, "/media/") || strings.HasPrefix(m.at, "/snap/") || strings.HasPrefix(m.at, "/var/lib/docker/") {
+			continue // part of another one, or not here to stay
+		}
+		k := m.dev + " " + m.root
+		if i, ok := seen[k]; ok {
+			if len(m.at) < len(r[i].at) {
+				r[i] = m
+			}
+			continue
+		}
+		seen[k] = len(r)
+		r = append(r, m)
+	}
+	return r, s.Err()
+}
+
+func (j *job) work() error {
+	var a []string
+	if j.plan.What == "paths" {
+		for _, e := range j.plan.Exclude {
+			a = append(a, "--exclude="+e)
+		}
+		a = append(a, "--tag", "files", "--exclude-caches", "--")
+		n := 0
+		for _, p := range j.plan.Paths {
+			if _, err := os.Lstat(p); err != nil {
+				j.warn = append(j.warn, p+": not found")
+				continue
+			}
+			a, n = append(a, p), n+1
+		}
+		if n == 0 {
+			return errors.New("none of the folders exists")
+		}
+		return j.save(nil, 0, 1, a...)
+	}
+	l, err := layout()
+	if err != nil {
+		return fmt.Errorf("the disks could not be read: %w", err)
+	}
+	b, _ := json.MarshalIndent(l, "", " ")
+	if err := put(link.LayoutFile, b, 0o600); err != nil {
+		return err
+	}
+	ms, err := mounts()
+	if err != nil {
+		return err
+	}
+	a = []string{"--tag", "whole", "--one-file-system", "--exclude=" + stateDir + "/cache", "--exclude=/lost+found", "--exclude=/tmp/*", "--exclude=/var/tmp/*", "--exclude=/swapfile", "--exclude=/swap.img", "--exclude=/var/cache/apt/archives/*.deb"}
+	for _, e := range j.plan.Exclude {
+		a = append(a, "--exclude="+e)
+	}
+	a = append(a, "--")
+	for _, m := range ms {
+		a = append(a, m.at)
+	}
+	return j.save(nil, 0, 1, a...)
+}
+
+var reEnd = regexp.MustCompile(`(\d+)$`)
+
+func layout() (l link.Layout, err error) {
+	l.Boot, l.Arch = bootMode(), goarch
+	bs, _, err := blocks()
+	if err != nil {
+		return l, err
+	}
+	ms, err := mounts()
+	if err != nil {
+		return l, err
+	}
+	for _, b := range bs {
+		if b.Type == "disk" && !strings.HasPrefix(b.Name, "zram") {
+			d, err := table(b)
+			if err != nil {
+				return l, err
+			}
+			l.Disks = append(l.Disks, d)
+		}
+		if b.FSType == "swap" {
+			l.FS = append(l.FS, link.LayoutFS{Dev: b.Path, Type: "swap", UUID: b.UUID, Label: b.Label, Size: int64(b.Size)})
+		}
+		for _, m := range ms {
+			if m.dev != b.MajMin && !(m.typ == "btrfs" && b.FSType == "btrfs" && btrfsOn(m.at, b.Path)) {
+				continue
+			}
+			f := link.LayoutFS{Dev: b.Path, Type: m.typ, UUID: b.UUID, Label: b.Label, Mount: m.at, Size: int64(b.Size)}
+			if m.typ == "btrfs" {
+				f.Sub = strings.TrimPrefix(m.root, "/")
+			}
+			var s syscall.Statfs_t
+			if syscall.Statfs(m.at, &s) == nil {
+				f.Used = int64(s.Blocks-s.Bfree) * int64(s.Bsize)
+			}
+			l.FS = append(l.FS, f)
+		}
+	}
+	slices.SortStableFunc(l.FS, func(a, b link.LayoutFS) int { return cmp.Compare(len(a.Mount), len(b.Mount)) })
+	l.Groups, err = groups(bs)
+	return l, err
+}
+
+// btrfsOn: the kernel gives btrfs mounts a device number of their own.
+func btrfsOn(at, dev string) bool {
+	o, err := out("findmnt", "-n", "-o", "SOURCE", "--mountpoint", at)
+	s, _, _ := strings.Cut(strings.TrimSpace(o), "[")
+	return err == nil && s == dev
+}
+
+func table(b block) (d link.LayoutDisk, err error) {
+	d = link.LayoutDisk{Name: b.Path, Size: int64(b.Size), Sector: int64(b.Sector)}
+	o, err := out("sfdisk", "--json", b.Path)
+	if err != nil {
+		return d, nil // an empty disk, or a file system without partitions
+	}
+	var t struct {
+		P struct {
+			Label  string `json:"label"`
+			ID     string `json:"id"`
+			Sector num    `json:"sectorsize"`
+			Parts  []struct {
+				Node  string `json:"node"`
+				Start num    `json:"start"`
+				Size  num    `json:"size"`
+				Type  string `json:"type"`
+				UUID  string `json:"uuid"`
+				Name  string `json:"name"`
+				Attrs string `json:"attrs"`
+				Boot  bool   `json:"bootable"`
+			} `json:"partitions"`
+		} `json:"partitiontable"`
+	}
+	if err := json.Unmarshal([]byte(o), &t); err != nil {
+		return d, err
+	}
+	d.Table, d.ID = t.P.Label, t.P.ID
+	if t.P.Sector > 0 {
+		d.Sector = int64(t.P.Sector)
+	}
+	for _, p := range t.P.Parts {
+		n, _ := strconv.Atoi(reEnd.FindString(p.Node))
+		d.Parts = append(d.Parts, link.LayoutPart{Num: n, Path: p.Node, Start: int64(p.Start), Size: int64(p.Size), Type: p.Type, UUID: p.UUID, Name: p.Name, Attrs: p.Attrs, Active: p.Boot})
+	}
+	return d, nil
+}
+
+func groups(bs []block) (r []link.LayoutVG, err error) {
+	if !slices.ContainsFunc(bs, func(b block) bool { return b.FSType == "LVM2_member" }) {
+		return nil, nil
+	}
+	rows := func(a ...string) ([][]string, error) {
+		o, err := out(a[0], append(a[1:], "--noheadings", "--units", "b", "--nosuffix", "--separator", "\t")...)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", a[0], err)
+		}
+		var x [][]string
+		for _, l := range strings.Split(o, "\n") {
+			if f := strings.Split(strings.TrimSpace(l), "\t"); len(f) > 1 {
+				x = append(x, f)
+			}
+		}
+		return x, nil
+	}
+	vs, err := rows("vgs", "-o", "vg_name,vg_extent_size")
+	if err != nil {
+		return nil, err
+	}
+	ps, err := rows("pvs", "-o", "vg_name,pv_name")
+	if err != nil {
+		return nil, err
+	}
+	ls, err := rows("lvs", "-o", "vg_name,lv_name,lv_size,lv_dm_path,segtype")
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range vs {
+		e, _ := strconv.ParseInt(v[1], 10, 64)
+		g := link.LayoutVG{Name: v[0], Extent: e}
+		for _, p := range ps {
+			if p[0] == v[0] {
+				g.PVs = append(g.PVs, p[1])
+			}
+		}
+		for _, x := range ls {
+			if x[0] == v[0] && len(x) > 4 && (x[4] == "linear" || x[4] == "striped" || strings.HasPrefix(x[4], "raid") || x[4] == "thin") {
+				n, _ := strconv.ParseInt(x[2], 10, 64)
+				g.LVs = append(g.LVs, link.LayoutLV{Name: x[1], Path: x[3], Size: n})
+			}
+		}
+		r = append(r, g)
+	}
+	return r, nil
+}
+
+func service() error { return loop() }

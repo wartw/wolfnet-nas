@@ -45,6 +45,8 @@ for b in nasd versitygw rclone lego; do
   install -m 755 "bin/$b" "/opt/nas/bin/.$b.new"
   mv -f "/opt/nas/bin/.$b.new" "/opt/nas/bin/$b"
 done
+# 發給其他電腦的備份代理程式
+if [ -d agent ]; then rm -rf /opt/nas/agent.new; cp -r agent /opt/nas/agent.new; chmod -R u=rwX,go=rX /opt/nas/agent.new; rm -rf /opt/nas/agent; mv /opt/nas/agent.new /opt/nas/agent; fi
 if [ ! -d /var/lib/nasd ]; then
   install -d -m 700 /var/lib/nasd /var/lib/nasd/original
   for f in /etc/samba/smb.conf /etc/vsftpd.conf; do

@@ -6,6 +6,7 @@ VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/nasd/main.go)
 VGW=v1.12.0
 RCLONE=v1.76.1
 LEGO=v5.10.3
+RESTIC=v0.20.0
 export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
 OUT=dist/nas-$VER-amd64
 rm -rf "$OUT"; mkdir -p "$OUT/bin" dist/cache
@@ -14,6 +15,16 @@ go build -trimpath -ldflags="-s -w" -o "$OUT/bin/nasd" ./cmd/nasd
 [ -x dist/cache/versitygw-$VGW-r2 ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X main.Version=$VGW" github.com/versity/versitygw/cmd/versitygw@$VGW; mv dist/cache/versitygw dist/cache/versitygw-$VGW-r2; }
 [ -x dist/cache/rclone-$RCLONE ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=$RCLONE" github.com/rclone/rclone@$RCLONE; mv dist/cache/rclone dist/cache/rclone-$RCLONE; }
 [ -x dist/cache/lego-$LEGO ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X main.version=$LEGO" github.com/go-acme/lego/v5@$LEGO; mv dist/cache/lego dist/cache/lego-$LEGO; }
+# 備份代理程式和它用的 restic，由 NAS 發給要備份的電腦
+mkdir -p "$OUT/agent"
+for p in linux/amd64 linux/arm64 windows/amd64; do
+  os=${p%/*} arch=${p#*/}; e=; [ $os = windows ] && e=.exe
+  GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=$VER" -o "$OUT/agent/nas-agent-$os-$arch$e" ./cmd/nas-agent
+  r=dist/cache/restic-$RESTIC-$os-$arch$e
+  # go install 不能替其他系統指定 GOBIN，所以先取得原始碼再編譯
+  [ -x $r ] || { d=$(go mod download -json github.com/restic/restic@$RESTIC | sed -n 's/^\t"Dir": "\(.*\)",$/\1/p'); (cd "$d" && GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$OLDPWD/$r" ./cmd/restic); }
+  cp $r "$OUT/agent/restic-$os-$arch$e"
+done
 cp dist/cache/lego-$LEGO "$OUT/bin/lego"
 cp dist/cache/versitygw-$VGW-r2 "$OUT/bin/versitygw"; cp dist/cache/rclone-$RCLONE "$OUT/bin/rclone"
 cp install/install.sh install/nasd.service install/nas-target.service install/packages "$OUT/"; chmod +x "$OUT/install.sh"
@@ -22,7 +33,7 @@ cp README.md LICENSE "$OUT/"
 notices() {
   local mods; mods=$(go env GOMODCACHE)
   printf 'Go standard library\n\n'; cat "$(go env GOROOT)/LICENSE"
-  for b in "$OUT"/bin/*; do go version -m "$b"; done | awk '$1=="mod"||$1=="dep"{n=$2;v=$3} $1=="=>"{n=$2;v=$3} n&&v!="(devel)"{print n"@"v}' | sort -u | while read -r m; do
+  for b in "$OUT"/bin/* "$OUT"/agent/*; do go version -m "$b"; done | awk '$1=="mod"||$1=="dep"{n=$2;v=$3} $1=="=>"{n=$2;v=$3} n&&v!="(devel)"{print n"@"v}' | sort -u | while read -r m; do
     d=$mods/$(sed 's/[A-Z]/!\L&/g' <<< "$m")
     [ -d "$d" ] || continue # 本專案自己
     find "$d" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' \) 2>/dev/null | sort | while read -r f; do printf '\n\n======== %s (%s)\n\n' "$m" "$(basename "$f")"; cat "$f"; done

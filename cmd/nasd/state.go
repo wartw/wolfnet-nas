@@ -205,6 +205,7 @@ type State struct {
 	AutoBlock AutoBlock         `json:"autoBlock"`
 	Blocks    []Block           `json:"blocks"`
 	VMs       []VM              `json:"vms"`
+	PCs       []PC              `json:"pcs"`
 	Care      CareConf          `json:"care"`
 	Sys       SysConf           `json:"sys"`
 	Health    HealthConf        `json:"health"`

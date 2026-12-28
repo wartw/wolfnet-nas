@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.6.0"
+var version = "0.7.0"
 
 //go:embed web
 var webFS embed.FS
@@ -657,6 +657,84 @@ func routes() http.Handler {
 	post("guard/release/{name}", true, func(c *call) (any, error) {
 		audit(c, "解除封鎖 "+c.PathValue("name"))
 		return done(guardRelease(c.PathValue("name")))
+	})
+
+	// Backup of other computers
+	get("pcs", true, func(*call) (any, error) {
+		type info struct {
+			PC
+			Live pcLive `json:"live"`
+			Busy bool   `json:"busy"`
+		}
+		out := []info{}
+		for _, h := range view().PCs {
+			i := info{PC: h}
+			i.Token, i.Password = "", ""
+			h.live(func(l *pcLive) bool { i.Live, i.Busy = *l, l.busy; return false })
+			out = append(out, i)
+		}
+		return out, nil
+	})
+	post("pcs", true, func(c *call) (any, error) {
+		var h PC
+		if err := c.body(&h); err != nil {
+			return nil, err
+		}
+		audit(c, "儲存電腦「"+h.Name+"」的備份設定")
+		code, err := savePC(h, c.Host)
+		return map[string]string{"code": code}, err
+	})
+	post("pcs/{id}/code", true, func(c *call) (any, error) {
+		audit(c, "重新產生備份電腦的代碼")
+		code, err := newCode(c.PathValue("id"), c.Host)
+		return map[string]string{"code": code}, err
+	})
+	post("pcs/{id}/run", true, func(c *call) (any, error) { return done(runPC(c.PathValue("id"))) })
+	post("pcs/{id}/stop", true, func(c *call) (any, error) { return done(stopPC(c.PathValue("id"))) })
+	del("pcs/{id}", func(c *call) (any, error) {
+		s := view()
+		h := s.pc(c.PathValue("id"))
+		if h == nil || c.FormValue("confirm") != h.Name {
+			return nil, errors.New("請輸入電腦名稱確認刪除")
+		}
+		audit(c, "刪除電腦「"+h.Name+"」和它的全部備份")
+		return deletePC(h.ID)
+	})
+	get("pcs/{id}/versions", true, func(c *call) (any, error) {
+		s := view()
+		h := s.pc(c.PathValue("id"))
+		if h == nil {
+			return nil, errors.New("找不到這台電腦")
+		}
+		return h.versions()
+	})
+	get("pcs/{id}/versions/{ver}/files", true, func(c *call) (any, error) {
+		h, err := pcVersion(c.PathValue("id"), c.PathValue("ver"))
+		if err != nil {
+			return nil, err
+		}
+		return h.list(c.PathValue("ver"), c.FormValue("path"))
+	})
+	m.HandleFunc("GET /api/pcs/{id}/versions/{ver}/get", guarded(true, func(w http.ResponseWriter, r *http.Request, u *User) {
+		h, err := pcVersion(r.PathValue("id"), r.PathValue("ver"))
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		audit(&call{r, w, u}, "下載電腦「"+h.Name+"」的備份："+r.FormValue("path"))
+		h.download(w, r, r.PathValue("ver"), r.FormValue("path"), r.FormValue("dir") == "1")
+	}))
+	post("pcs/{id}/versions/{ver}/restore", true, func(c *call) (any, error) {
+		var q struct{ Path, Share string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		h, err := pcVersion(c.PathValue("id"), c.PathValue("ver"))
+		if err != nil {
+			return nil, err
+		}
+		audit(c, "還原電腦「"+h.Name+"」的備份："+q.Path)
+		return h.restoreTo(c.PathValue("ver"), q.Path, q.Share)
 	})
 
 	// Shares and snapshots
@@ -1911,6 +1989,7 @@ func serve() error {
 	go gatewayLoop()
 	go firewallLoop()
 	go loginLoop()
+	go pcLoop()
 	go vmLoop()
 	go domainLoop()
 	go careLoop()

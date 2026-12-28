@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"nasos/internal/link"
 )
 
 // The firewall is one nftables table. It looks at packets before Docker
@@ -83,6 +85,9 @@ func fwServices(s State) []fwService {
 		{"find", "在網路上找到 NAS", []string{"udp:5353", "udp:3702", "tcp:5357"}},
 		{"iscsi", "iSCSI", []string{"tcp:3260"}},
 		{"ups", "分享 UPS 狀態", []string{"tcp:3493"}},
+	}
+	if len(s.PCs) > 0 {
+		l = append(l, fwService{"pcs", "備份其他電腦", []string{"tcp:" + link.Port}})
 	}
 	if s.S3.Enabled {
 		l = append(l, fwService{"s3", "S3", []string{fmt.Sprintf("tcp:%d", s.S3.Port)}})

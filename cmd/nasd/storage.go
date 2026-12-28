@@ -1014,6 +1014,11 @@ func deleteVolume(name string) (*Job, error) {
 			return nil, fmt.Errorf("請先刪除虛擬機「%s」", v.Name)
 		}
 	}
+	for _, h := range s.PCs {
+		if h.Volume == name {
+			return nil, fmt.Errorf("請先刪除電腦「%s」的備份", h.Name)
+		}
+	}
 	if err := liveVolume(name); err != nil {
 		return nil, err
 	}

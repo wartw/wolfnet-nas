@@ -372,6 +372,14 @@ func scheduler() {
 					runTask(t.ID)
 				}
 			}
+			for _, h := range view().PCs {
+				if h.Enabled && due(h.Schedule, m) {
+					runPC(h.ID)
+				}
+			}
+			if m.Minute() == 0 {
+				pcCare(m)
+			}
 		}
 		last = now
 	}
