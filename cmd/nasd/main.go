@@ -524,7 +524,12 @@ func routes() http.Handler {
 			return nil, err
 		}
 		audit(c, "上傳 NAS 主程式更新檔")
-		return done(putUpdate(http.MaxBytesReader(c.w, c.Body, updMax)))
+		body := http.MaxBytesReader(c.w, c.Body, updMax)
+		err := putUpdate(body)
+		if err != nil {
+			io.Copy(io.Discard, body) // a browser shows the answer only after it has sent everything
+		}
+		return done(err)
 	})
 	get("updates/usb", true, func(*call) (any, error) { return usbUpdates() })
 	post("updates/usb", true, func(c *call) (any, error) {
