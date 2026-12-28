@@ -365,7 +365,7 @@ function updatesView(b, ctx) {
       h('p', { class: 'small' }, '每小時檢查一次，應用程式每 4 小時一次。' + (when(s.checked) ? '上次檢查：' + when(s.checked) + '。' : '') + 'Ubuntu 的安全修補一律自動安裝，不能關閉。元件或應用程式的新版無法執行時，會自動改回舊版。'),
       s.error && s.error.split('\n').map(e => h('p', { class: 'note bad break' }, e)), s.waiting?.length > 0 && h('p', { class: 'note warn break' }, '有新版但沒有自動安裝：' + s.waiting.join('、')),
       s.open?.length > 0 && h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、'))))),
-      h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。NAS 主程式要手動更新。'),
+      h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。NAS 主程式要手動更新。', h('a', { href: 'https://github.com/wartw/wolfnet-nas', target: '_blank', rel: 'noopener' }, '原始碼（AGPL-3.0）')),
       h('h2', {}, '更新記錄'), s.history?.length ? table(['時間', '項目', '版本'], [...s.history].reverse().slice(0, 100).map(i => tr(h('span', { class: 'small num' }, when(i.time)), [h('b', { class: 'break' }, i.name), i.cve?.length > 0 && h('div', { class: 'small break' }, '修補 ' + i.cve.join('、')), i.error && h('div', { class: 'small break' }, tag('失敗，維持舊版', 'bad'), ' ' + i.error)], h('span', { class: 'small break' }, i.from + ' → ' + i.to)))) : empty('還沒有更新記錄。')];
   }));
 }

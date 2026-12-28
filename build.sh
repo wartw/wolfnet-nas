@@ -14,7 +14,17 @@ go build -trimpath -ldflags="-s -w" -o "$OUT/bin/nasd" ./cmd/nasd
 [ -x dist/cache/rclone-$RCLONE ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=$RCLONE" github.com/rclone/rclone@$RCLONE; mv dist/cache/rclone dist/cache/rclone-$RCLONE; }
 cp dist/cache/versitygw-$VGW-r2 "$OUT/bin/versitygw"; cp dist/cache/rclone-$RCLONE "$OUT/bin/rclone"
 cp install/install.sh install/nasd.service install/nas-target.service install/packages "$OUT/"; chmod +x "$OUT/install.sh"
-if [ -f README.md ]; then cp README.md "$OUT/"; fi
+cp README.md LICENSE "$OUT/"
+# 各元件要求附上的授權全文
+notices() {
+  local mods; mods=$(go env GOMODCACHE)
+  printf 'Go standard library\n\n'; cat "$(go env GOROOT)/LICENSE"
+  for b in "$OUT"/bin/*; do go version -m "$b"; done | awk '$1=="mod"||$1=="dep"{n=$2;v=$3} $1=="=>"{n=$2;v=$3} n&&v!="(devel)"{print n"@"v}' | sort -u | while read -r m; do
+    d=$mods/$(sed 's/[A-Z]/!\L&/g' <<< "$m")
+    find "$d" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' \) 2>/dev/null | sort | while read -r f; do printf '\n\n======== %s (%s)\n\n' "$m" "$(basename "$f")"; cat "$f"; done
+  done
+}
+notices | gzip -9n > "$OUT/THIRD-PARTY.txt.gz"
 tar -C dist --owner=0 --group=0 -czf "$OUT.tar.gz" "nas-$VER-amd64"
 
 # Ubuntu 套件：同樣的檔案，由 postinst 呼叫 install.sh --configure

@@ -157,3 +157,17 @@ sudo apt install ./wolfnet-nas_0.3.0_amd64.deb
 主程式是 Go（`cmd/nasd`），網頁是不需要建置工具的 JavaScript（`cmd/nasd/web`）。執行 `./build.sh` 會產生安裝檔，`go test ./...` 跑單元測試。`test/` 裡是針對虛擬機的整合測試，**會清空硬碟，不要對正式的 NAS 執行**。
 
 用到的主要元件：OpenZFS、mdadm、LVM、Samba、vsftpd、versitygw、rclone、restic、LIO、NUT、Docker。
+
+## 授權
+
+本專案採用 [GNU AGPL-3.0](LICENSE)。你可以自由使用、修改和散布；散布修改版，或把修改版當成網路服務給別人用時，要用同樣的授權公開原始碼。
+
+隨安裝檔附上的第三方元件都和 AGPL-3.0 相容：
+
+| 元件 | 用途 | 授權 |
+|---|---|---|
+| Go 標準函式庫、golang.org/x/crypto、net、sys | 主程式 | BSD-3-Clause |
+| versitygw | S3 伺服器 | Apache-2.0 |
+| rclone | 連接雲端 | MIT |
+
+它們和所用函式庫的授權全文在安裝檔的 `THIRD-PARTY.txt.gz`。Samba、OpenZFS、Docker 等由 Ubuntu 的套件庫安裝，是獨立的程式，各自有自己的授權。應用中心的應用在你選擇安裝時才從原作者的來源下載，也各有自己的授權。
