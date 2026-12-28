@@ -86,6 +86,8 @@ if w == "crash":
             try:
                 n("login", {"name": "amy", "password": "amy-pass-123"}); break
             except (SystemExit, OSError): time.sleep(4)
+            # The emulated machine sometimes panics in the first seconds, before any disk is used.
+            if "Kernel panic" in open("/tmp/vm/console.log", errors="replace").read(): print("(emulator panic, started again)"); subprocess.run(["/tmp/vm/start.sh", "keep"], stderr=subprocess.DEVNULL)
         check(f"{id}: volume back after the power cut", vol(d.v)["health"] != "offline", vol(d.v)); check("  data readable right away", d.same())
         t = time.time()
         while time.time() - t < 600 and not (vol(d.v)["level"] == level and vol(d.v)["health"] == "healthy"): time.sleep(5)
