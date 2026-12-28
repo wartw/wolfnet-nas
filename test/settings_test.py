@@ -11,23 +11,23 @@ if not n("volumes"): n.job(n("volumes", {"kind": "zfs", "level": "mirror", "disk
 V = n("volumes")[0]["name"]
 def user(name, **k): return {"create": False, "name": name, "password": "", "desc": "", "email": "", "admin": False, "disabled": False, "groups": [], **k}
 if w == "users":
-    n("groups", {"create": True, "name": "staff", "desc": "x", "members": ["bob", "eve"], "access": {"webdav": "deny"}, "manage": []})
-    check("members written from the group", sorted(u["name"] for u in n("users") if "staff" in u["groups"]) == ["bob", "eve"])
-    n("shares", {"create": True, "name": "docs", "volume": V, "perms": {"g:staff": "rw", "u:dan": "ro"}, "nfs": [], "lock": {}})
+    n("groups", {"create": True, "name": "team", "desc": "x", "members": ["bob", "eve"], "access": {"webdav": "deny"}, "manage": []})
+    check("members written from the group", sorted(u["name"] for u in n("users") if "team" in u["groups"]) == ["bob", "eve"])
+    n("shares", {"create": True, "name": "docs", "volume": V, "perms": {"g:team": "rw", "u:dan": "ro"}, "nfs": [], "lock": {}})
     n("services", {**n("services"), "webdav": True, "sftp": True, "ftp": True})
     b = as_("bob"); check("member writes", b.raw("PUT", "/api/files/put?path=/docs/a", b"hello")[0] == 200); check("SMB member", "a" in smb("bob", "bob-pass-123", "docs"), smb("bob", "bob-pass-123", "docs"))
     A = {"Authorization": "Basic " + __import__("base64").b64encode(b"bob:bob-pass-123").decode()}; D = {"Authorization": "Basic " + __import__("base64").b64encode(b"dan:dan-pass-123").decode()}
     check("WebDAV refused by the group", NAS().raw("PROPFIND", "/dav/", headers={**A, "Depth": "1"})[0] == 403); check("WebDAV open for others", NAS().raw("PROPFIND", "/dav/", headers={**D, "Depth": "1"})[0] == 207)
-    n("users", user("bob", groups=["staff"], access={"webdav": "allow", "smb": "deny"})); check("own rule wins", NAS().raw("PROPFIND", "/dav/", headers={**A, "Depth": "1"})[0] == 207)
-    r = smb("bob", "bob-pass-123", "docs"); check("SMB refused", "DENIED" in r, r); n("users", user("bob", groups=["staff"]))
+    n("users", user("bob", groups=["team"], access={"webdav": "allow", "smb": "deny"})); check("own rule wins", NAS().raw("PROPFIND", "/dav/", headers={**A, "Depth": "1"})[0] == 207)
+    r = smb("bob", "bob-pass-123", "docs"); check("SMB refused", "DENIED" in r, r); n("users", user("bob", groups=["team"]))
     n("everyone", {"access": {"files": "deny"}}); check("file manager refused for all", as_("dan").raw("GET", "/api/files/list?path=/")[0] == 403); check("not for admins", n.raw("GET", "/api/files/list?path=/")[0] == 200); n("everyone", {"access": {}})
     # rename
     u0 = vm("id -u bob"); c, j = b("me/name", {"name": "robert", "password": "wrong-pass"}, ok=False); check("rename needs the password", c != 200)
     c, j = b("me/name", {"name": "eve", "password": "bob-pass-123"}, ok=False); check("name in use", c != 200, j); c, j = b("me/name", {"name": "robert", "password": "bob-pass-123"}, ok=False); check("renames themself", c == 200, j)
     check("old session ends", b("links", ok=False)[0] == 401); check("old name gone", as_("bob") is None); b = as_("robert", "bob-pass-123"); check("new name, old password", b)
-    check("same number", vm("id -u robert") == u0); check("still in the group", "staff" in vm("id -nG robert")); r = smb("robert", "bob-pass-123", "docs", "get a -"); check("SMB with the new name", "hello" in r, r); check("SMB old name refused", "LOGON_FAILURE" in smb("bob", "bob-pass-123", "docs"))
+    check("same number", vm("id -u robert") == u0); check("still in the group", "team" in vm("id -nG robert")); r = smb("robert", "bob-pass-123", "docs", "get a -"); check("SMB with the new name", "hello" in r, r); check("SMB old name refused", "LOGON_FAILURE" in smb("bob", "bob-pass-123", "docs"))
     check("file still theirs", b.raw("GET", "/api/files/get?path=/docs/a")[1] == b"hello"); check("SFTP password works", "docs" in vm("apt-get install -y -q sshpass >/dev/null 2>&1; echo ls | sshpass -p bob-pass-123 sftp -oStrictHostKeyChecking=no robert@127.0.0.1"))
-    n("users/robert/rename", {"name": "bob"}); check("admin renames back", as_("bob")); n("groups/staff/rename", {"name": "crew"}); check("group renamed", n("shares")[0]["perms"].get("g:crew") == "rw" and as_("bob").raw("GET", "/api/files/get?path=/docs/a")[0] == 200, n("shares")[0]["perms"])
+    n("users/robert/rename", {"name": "bob"}); check("admin renames back", as_("bob")); n("groups/team/rename", {"name": "crew"}); check("group renamed", n("shares")[0]["perms"].get("g:crew") == "rw" and as_("bob").raw("GET", "/api/files/get?path=/docs/a")[0] == 200, n("shares")[0]["perms"])
     # delegated administration
     n("groups", {"create": True, "name": "helpdesk", "members": ["dan"], "manage": ["users", "monitor"], "access": {}}); d = as_("dan")
     check("told to the page", d("hello")["manage"] == ["users", "monitor"], d("hello")); check("creates a user", d("users", user("newbie", create=True, password="newbie-pass-1"), ok=False)[0] == 200)
@@ -36,7 +36,7 @@ if w == "users":
     c, j = d("users/amy/rename", {"name": "x"}, ok=False); check("helpdesk cannot rename an admin", c != 200, j); check("helpdesk cannot delete an admin", d("users/amy", method="DELETE", ok=False)[0] != 200); check("sees the monitor", "cpu" in d("overview")); check("others do not", "cpu" not in as_("eve")("overview"))
     check("admin password unchanged", as_("amy")); n("users/newbie", method="DELETE")
 if w == "time":
-    n("time", {"zone": "Asia/Taipei", "ntp": True, "servers": ["time.google.com"]}); t = n("time"); check("zone", t["zone"] == "Asia/Taipei" and "+0800" in vm("date"), t); check("schedules follow", abs((time.time() + 8 * 3600) - __import__("calendar").timegm(time.strptime(t["now"], "%Y-%m-%dT%H:%M:%S"))) < 90, t); check("server written", "time.google.com" in vm("cat /etc/systemd/timesyncd.conf.d/nas.conf"))
+    n("time", {"zone": "Asia/Taipei", "ntp": True, "servers": ["time.google.com"]}); t = n("time"); check("zone", t["zone"] == "Asia/Taipei" and vm("date +%z") == "+0800", t); check("schedules follow", abs((time.time() + 8 * 3600) - __import__("calendar").timegm(time.strptime(t["now"], "%Y-%m-%dT%H:%M:%S"))) < 90, t); check("server written", "time.google.com" in vm("cat /etc/systemd/timesyncd.conf.d/nas.conf"))
     check("bad zone refused", n("time", {"zone": "../x", "ntp": True, "servers": []}, ok=False)[0] != 200); c, j = n("time", {"zone": "Asia/Taipei", "ntp": False, "servers": [], "set": "2027-02-03T04:05"}, ok=False); check("set by hand", c == 200 and "2027-02-03 04:0" in vm("date '+%F %T'"), (j, vm("date"))); n("time", {"zone": "Asia/Taipei", "ntp": True, "servers": []}); vm(f"date -s @{int(time.time())}")
 if w == "net":
     a = n("network"); print(json.dumps(a, ensure_ascii=False)); p = a["ports"][0]; c0 = a["conf"]; before = vm("ls /etc/netplan; ip -4 -o addr show " + p)

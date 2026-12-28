@@ -567,18 +567,36 @@ func shrinkMD(log func(string), v Volume, a mdArray, n int) error {
 	return grow(log, "/dev/"+a.Dev, fmt.Sprintf("--raid-devices=%d", n), "--backup-file="+backupFile(v))
 }
 
-// wakeMD runs at start, before anything uses the volumes: an array that was
-// giving up a disk when the power failed may need its backup file to start.
+func blocksOf(f string) int64 {
+	fi, err := os.Stat(f)
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+const mdDirty = "/sys/module/md_mod/parameters/start_dirty_degraded"
+
+// wakeMD runs at start, before anything uses the volumes. When the power fails
+// in the middle of a change, an array may need its backup file to start. And
+// one that is just getting its second parity disk counts as degraded and was
+// written to, which the kernel refuses to start by itself. All disks with data
+// are there, so that is safe: the kernel then checks the parity again.
 func wakeMD() {
 	for _, v := range view().Volumes {
-		f := backupFile(v)
-		if _, err := os.Stat(f); v.Kind != "md" || v.Goal == nil || err != nil {
+		if v.Kind != "md" || v.Goal == nil {
 			continue
 		}
 		for _, a := range mdArrays(v) {
 			dev := "/dev/" + a.Dev
 			if a.Failed {
-				args := []string{"--assemble", "/dev/md/" + a.Name, "--backup-file=" + f}
+				args := []string{"--assemble", "/dev/md/" + a.Name}
+				if f := backupFile(v); blocksOf(f) > 0 {
+					args = append(args, "--backup-file="+f)
+				}
+				if n, _ := strconv.Atoi(sysStr("/sys/block/" + a.Dev + "/md/raid_disks")); n > 0 && len(a.Members) >= n {
+					os.WriteFile(mdDirty, []byte("1"), 0o644)
+				}
 				for _, m := range a.Members {
 					args = append(args, "/dev/"+m.Part)
 				}
@@ -586,6 +604,7 @@ func wakeMD() {
 				if _, err := run("mdadm", args...); err != nil {
 					event("error", "無法啟動 "+v.Name+" 的磁碟陣列："+err.Error())
 				}
+				os.WriteFile(mdDirty, []byte("0"), 0o644)
 				run("udevadm", "settle")
 				run("vgchange", "-ay", v.vg())
 			}

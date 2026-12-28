@@ -1,0 +1,271 @@
+package main
+
+import (
+	"bufio"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+/*
+Updates of the NAS software itself
+
+An update is one file: a line of magic, a line of JSON with the version, the
+checksum and a signature, then the usual tar.gz. nasd only installs files that
+were signed with the key whose public half is below. So a file from the web or
+from an administrator cannot bring in anything else.
+*/
+
+const (
+	updMagic = "NASUPDATE1\n"
+	updKey   = "7HRMfGq65YFOU6W63JsbW1qMLYMhaIWuwhsM9FYW3MM="
+	updDir   = "/opt/nas/update"
+	updMax   = 2 << 30
+)
+
+type updHead struct {
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+	Sig     string `json:"sig"`
+}
+
+var reSemver = regexp.MustCompile(`^\d{1,4}\.\d{1,4}\.\d{1,4}$`)
+
+func (h updHead) signed() []byte { return []byte(updMagic + h.Version + "\n" + h.SHA256 + "\n") }
+
+// readHead reads and checks the two lines in front of the archive.
+func readHead(r *bufio.Reader, key ed25519.PublicKey) (h updHead, err error) {
+	bad := errors.New("這不是 NAS 更新檔。請選副檔名為 .nas 的檔案")
+	if m, err := r.ReadString('\n'); err != nil || m != updMagic {
+		return h, bad
+	}
+	l, err := r.ReadSlice('\n')
+	if err != nil || json.Unmarshal(l, &h) != nil {
+		return h, bad
+	}
+	sig, err := base64.StdEncoding.DecodeString(h.Sig)
+	if err != nil || !reSemver.MatchString(h.Version) || len(h.SHA256) != 64 || !ed25519.Verify(key, h.signed(), sig) {
+		return h, errors.New("更新檔的簽章不正確，沒有安裝")
+	}
+	return h, nil
+}
+
+func pubKey() ed25519.PublicKey {
+	k, _ := base64.StdEncoding.DecodeString(updKey)
+	return k
+}
+
+// takeUpdate stores the archive of a signed update that is not older.
+func takeUpdate(r io.Reader, to string) (updHead, error) {
+	br := bufio.NewReaderSize(r, 64<<10)
+	h, err := readHead(br, pubKey())
+	if err != nil {
+		return h, err
+	}
+	if h.Version != version && !newer(h.Version, version) {
+		return h, fmt.Errorf("這是舊版 %s，目前是 %s。不能裝回舊版", h.Version, version)
+	}
+	f, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return h, err
+	}
+	s := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, s), io.LimitReader(br, updMax))
+	if err = errors.Join(err, f.Close()); err != nil || n == updMax {
+		os.Remove(to)
+		return h, errors.New("更新檔沒有傳完，請再試一次")
+	}
+	if hex.EncodeToString(s.Sum(nil)) != h.SHA256 {
+		os.Remove(to)
+		return h, errors.New("更新檔已損壞，請重新下載")
+	}
+	return h, nil
+}
+
+var selfBusy atomic.Bool
+
+func cleanUpdate() error {
+	if !selfBusy.CompareAndSwap(false, true) {
+		return errors.New("正在更新 NAS 主程式")
+	}
+	os.RemoveAll(updDir)
+	return os.MkdirAll(updDir, 0o700)
+}
+
+// installUpdate hands the work to a unit of its own, because nasd stops on the way.
+func installUpdate(h updHead) error {
+	if _, err := run("tar", "-xzf", updDir+"/pkg", "-C", updDir, "--no-same-owner"); err != nil {
+		return errors.New("更新檔已損壞，請重新下載")
+	}
+	os.Remove(updDir + "/pkg")
+	d := updDir + "/nas-" + h.Version + "-amd64"
+	if _, err := os.Stat(d + "/install.sh"); err != nil {
+		return errors.New("更新檔的內容不完整")
+	}
+	os.Remove(updResult())
+	go func() {
+		// The restart must not cut off a job.
+		for jobsRunning() || len(updates.busy) > 0 {
+			time.Sleep(2 * time.Second)
+		}
+		event("info", "開始更新 NAS 主程式："+version+" → "+h.Version)
+		if _, err := run("systemd-run", "--unit=nas-selfupdate", "--collect", "--quiet", "/opt/nas/bin/nasd", "apply-update", d, version, h.Version); err != nil {
+			event("error", "NAS 主程式沒有更新："+err.Error())
+			selfBusy.Store(false)
+		}
+	}()
+	return nil
+}
+
+func updResult() string { return filepath.Join(stateDir, "selfupdate.json") }
+
+// applyUpdate runs as its own process, from the old program. When the new one
+// does not answer, the old one and its settings come back.
+func applyUpdate(dir, from, to string) error {
+	keep := []string{"nasd", "versitygw", "rclone", "lego"}
+	const bin = "/opt/nas/bin/"
+	old := updDir + "/old"
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		return err
+	}
+	for _, b := range keep {
+		if _, err := run("cp", "-a", bin+b, old+"/"+b); err != nil {
+			return err
+		}
+	}
+	state := filepath.Join(stateDir, "state.json")
+	if _, err := run("cp", "-a", state, old+"/state.json"); err != nil {
+		return err
+	}
+	units := []string{"nasd.service", "nas-target.service"}
+	for _, u := range units {
+		run("cp", "-a", "/etc/systemd/system/"+u, old+"/"+u)
+	}
+	out, err := runOpt(cmdOpt{Timeout: 2 * time.Hour}, "/bin/bash", dir+"/install.sh")
+	if err == nil {
+		err = answers(to)
+	}
+	r := UpdateItem{Name: "NAS 主程式", From: from, To: to, Time: time.Now()}
+	if err != nil {
+		r.Err = firstOf(lastLineOf(out), err.Error())
+		run("systemctl", "stop", "nasd")
+		for _, b := range keep {
+			run("cp", "-a", old+"/"+b, bin+"."+b)
+			os.Rename(bin+"."+b, bin+b)
+		}
+		run("cp", "-a", old+"/state.json", state)
+		for _, u := range units {
+			run("cp", "-a", old+"/"+u, "/etc/systemd/system/"+u)
+		}
+		run("systemctl", "daemon-reload")
+	}
+	b, _ := json.Marshal(r)
+	os.WriteFile(updResult(), b, 0o600)
+	if err != nil {
+		run("systemctl", "reset-failed", "nasd")
+		run("systemctl", "start", "nasd")
+	}
+	os.RemoveAll(updDir)
+	return err
+}
+
+// answers waits until the page of the new version works.
+func answers(want string) error {
+	if v := toolVersion("/opt/nas/bin/nasd"); v != want {
+		return fmt.Errorf("裝好的版本是 %s，不是 %s", v, want)
+	}
+	for end := time.Now().Add(2 * time.Minute); time.Now().Before(end); time.Sleep(2 * time.Second) {
+		if _, err := run("curl", "-fsko", "/dev/null", "-m", "5", "https://127.0.0.1:5001/api/hello"); err == nil {
+			// It must also stay up.
+			time.Sleep(15 * time.Second)
+			if _, err := run("systemctl", "is-active", "--quiet", "nasd"); err == nil {
+				return nil
+			}
+		}
+	}
+	return errors.New("新版沒有啟動，已改回舊版")
+}
+
+// followUpdate reports the result after the restart.
+func followUpdate() {
+	b, err := os.ReadFile(updResult())
+	if err != nil {
+		return
+	}
+	var i UpdateItem
+	if json.Unmarshal(b, &i) == nil && i.To != "" {
+		record(i)
+		if i.Err != "" {
+			event("error", "NAS 主程式更新失敗，已改回 "+i.From+"："+i.Err)
+			update(func(s *State) error {
+				if s.Updates.Bad == nil {
+					s.Updates.Bad = map[string]string{}
+				}
+				s.Updates.Bad["nasd"] = i.To
+				return nil
+			})
+		} else {
+			event("info", "NAS 主程式已更新到 "+i.To)
+		}
+	}
+	os.Remove(updResult())
+}
+
+// checkSelf looks at the address that the administrator chose. It returns a
+// version that waits because automatic updates are off.
+func checkSelf(c UpdateConf, log func(string), force bool) (string, error) {
+	if c.Source == "" {
+		return "", nil
+	}
+	hc := &http.Client{Timeout: 30 * time.Minute}
+	resp, err := hc.Get(c.Source)
+	if err != nil {
+		return "", errors.New("連不上 NAS 主程式的更新來源")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("NAS 主程式的更新來源回應 %s", resp.Status)
+	}
+	br := bufio.NewReaderSize(resp.Body, 64<<10)
+	h, err := readHead(br, pubKey())
+	if err != nil {
+		return "", fmt.Errorf("NAS 主程式的更新來源：%w", err)
+	}
+	if !newer(h.Version, version) || !force && c.Bad["nasd"] == h.Version {
+		return "", nil
+	}
+	if c.NoSelf && !force {
+		return "NAS 主程式 " + h.Version, nil
+	}
+	log("NAS 主程式 " + version + " → " + h.Version + "\n")
+	if err := cleanUpdate(); err != nil {
+		return "", err
+	}
+	l, _ := json.Marshal(h)
+	return "", putUpdate(io.MultiReader(strings.NewReader(updMagic+string(l)+"\n"), br))
+}
+
+// putUpdate stores and starts an update; cleanUpdate came before.
+func putUpdate(r io.Reader) error {
+	h, err := takeUpdate(r, updDir+"/pkg")
+	if err == nil {
+		err = installUpdate(h)
+	}
+	if err != nil {
+		os.RemoveAll(updDir)
+		selfBusy.Store(false)
+	}
+	return err
+}

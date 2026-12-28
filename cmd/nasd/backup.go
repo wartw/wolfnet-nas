@@ -317,7 +317,8 @@ func checkTask(s State, t *Task) error {
 	return errors.New("不支援的排程類型")
 }
 
-func saveTask(t Task) error {
+func saveTask(t Task, by string) error {
+	t.Owner = by
 	return update(func(s *State) error {
 		if err := checkTask(*s, &t); err != nil {
 			return err
@@ -473,10 +474,19 @@ func doTask(t Task, log func(string)) error {
 		}
 		return nil
 	case "script":
-		if anyLive() {
+		if hardened() {
 			// While files are locked, a script keeps root for ordinary work but
-			// cannot lift locks, reach the disks or start other services.
-			_, err := runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "systemd-run", append(scriptBox(s), "/bin/bash", "-c", t.Script)...)
+			// cannot lift locks, reach the disks or start other services. With
+			// root locked it runs as the one who saved it.
+			box := scriptBox(s)
+			if rootLocked() {
+				u := s.user(t.Owner)
+				if u == nil || u.off() || !u.Admin {
+					return errors.New("root 已鎖定，指令要用管理員的身分執行。請由管理員重新儲存這個排程")
+				}
+				box = append(box, "--property=User="+u.Name, "--property=CapabilityBoundingSet=", "--property=WorkingDirectory=/")
+			}
+			_, err := runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "systemd-run", append(box, "/bin/bash", "-c", t.Script)...)
 			return err
 		}
 		_, err := runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "/bin/bash", "-c", t.Script)
