@@ -67,6 +67,8 @@ func main() {
 		err = fallback()
 	} else if len(os.Args) > 1 && os.Args[1] == "rescue" {
 		err = rescueMain(len(os.Args) > 2 && os.Args[2] == "--usb")
+	} else if len(os.Args) > 1 && os.Args[1] == "pc-restore" { // inside the system of the stick
+		err = pcRestoreMain(os.Args[2:])
 	} else if len(os.Args) > 1 && os.Args[1] == "rescue-do" {
 		err = rescueDo(os.Args[2:])
 	} else if len(os.Args) > 3 && os.Args[1] == "rescue-initrd" { // kernel version, file; for the ISO

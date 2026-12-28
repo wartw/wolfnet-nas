@@ -33,7 +33,7 @@ function card(c, v, again) {
     busy ? h('div', { class: 'small break' }, tag('備份中', 'warn'), ' ' + (r ? (r.message ? r.message + ' ' : '') + (r.part > 0 ? Math.round(r.part * 100) + '% ' : '') + (r.bytes ? bytes(r.bytes) : '') : '等待電腦回應'))
       : res ? h('div', { class: 'small break' }, tag(...res), ' ' + when(l.lastAt), l.last.message && h('div', {}, l.last.message.slice(0, 400))) : h('div', { class: 'small dim' }, '還沒備份過'),
     !never(l.goodAt) && l.last?.state !== 'done' && h('div', { class: 'small dim' }, '上次成功：' + when(l.goodAt)),
-    l.report?.notes?.length > 0 && h('div', { class: 'small dim break' }, l.report.notes.join('；')),
+    l.report?.notes?.length > 0 && h('div', { class: 'small dim break' }, '還原整台電腦時不會重建：' + l.report.notes.map(x => ({ encryption: '加密', raid: 'RAID', zfs: 'ZFS', multipath: '多路徑' }[x] || x)).join('、') + '。裡面的檔案仍有備份。'),
     h('div', { class: 'row' }, busy ? btn('停止', async () => { await api('pcs/' + c.id + '/stop', {}); again(); }, 'sm') : btn('立即備份', async () => { await api('pcs/' + c.id + '/run', {}); again(); }, 'sm main'),
       btn('還原', () => versions(c), 'sm'), btn('編輯', () => (c.site ? editSite(c, v) : edit(c, v)).then(again), 'sm'), btn('更多', () => more(c, again), 'sm')));
 }
@@ -42,9 +42,13 @@ function more(c, again) {
   const close = e => e.currentTarget.closest('dialog').close();
   return dialog(c.name, h('div', { class: 'row' },
     c.site ? btn('連接主機', e => { close(e); return connect(c.id).then(again); }) : btn('重新產生安裝指令', e => { close(e); return confirmBox('重新產生？', '舊的代碼會失效。已經安裝的代理程式要用新的指令再安裝一次。', '產生', async () => { const r = await api('pcs/' + c.id + '/code', {}); install(r); }); }),
+    !c.site && btn('還原整台電腦', e => { close(e); return whole(c); }),
     btn('用網址啟動備份', e => { close(e); return hook(c, again); }),
     btn('刪除', e => { close(e); return typeToConfirm('刪除 ' + c.name + '？', '這台電腦的全部備份都會刪除，無法復原。', c.name, '刪除', () => job(del('pcs/' + c.id + '?confirm=' + encodeURIComponent(c.name)))).then(again); }, 'bad')), { cancel: '關閉' });
 }
+
+const whole = c => dialog('還原整台「' + c.name + '」', [h('p', {}, '用 NAS 的安裝隨身碟，把備份還原到原本或新的主機。'), h('ol', { class: 'small' }, ['從下載頁取得 ISO，寫進 USB 隨身碟。', '用隨身碟啟動要還原的主機，在瀏覽器打開螢幕上的網址。', '按「還原備份的電腦」，貼上代碼。'].map(x => h('li', {}, x))), h('p', { class: 'small dim' }, '代碼一天內有效，只能讀取這台電腦的備份。產生新的，舊的就會失效。')],
+  { ok: '產生代碼', onok: async () => { const r = await api('pcs/' + c.id + '/back', {}); dialog('代碼只會顯示這一次', secretRow('還原代碼', r.code), { cancel: '關閉', wide: true }); } });
 
 function hook(c, again) {
   return dialog('用網址啟動備份', [h('p', {}, '其他程式或自動化工具可以用這個網址，要求 NAS 立即備份「' + c.name + '」。網址不能讀取或刪除備份。'), h('p', { class: 'small' }, c.hook ? '目前有一個可用的網址。產生新的，舊的就會失效。' : '目前沒有網址。'),

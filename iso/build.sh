@@ -46,6 +46,9 @@ L=$(inroot lsinitramfs /root/initrd)
 for t in unsquashfs sfdisk wipefs mdadm zpool zfs mke2fs mkfs.vfat blkid chroot udevadm nasd; do
   grep -q "nas/bin/$t\$" <<< "$L" || { echo "安裝程式裡少了 $t"; exit 1; }
 done
+for t in sgdisk efibootmgr vgcreate mkfs.xfs mkfs.btrfs mkfs.vfat mkswap sfdisk blkdiscard /opt/nas/agent/restic-linux-amd64; do # 還原其他電腦用
+  inroot sh -c "command -v $t" > /dev/null || { echo "系統裡少了 $t"; exit 1; }
+done
 mv "$R/root/initrd" "$I/nas/initrd"; cp "$R/boot/vmlinuz-$KREL" "$I/nas/vmlinuz"
 
 echo "== 壓縮"

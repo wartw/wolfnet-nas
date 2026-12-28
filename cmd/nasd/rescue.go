@@ -49,6 +49,9 @@ type rescue struct {
 	addr string // of the new system, if fixed
 	cert string // folder with the certificate of the page
 
+	pc   *pcRestore // a computer is being restored, not a NAS installed
+	look *pcOffer
+
 	mu   sync.Mutex // one task at a time
 	lmu  sync.Mutex
 	log  bytes.Buffer

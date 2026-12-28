@@ -594,7 +594,8 @@ func (r *rescue) doInstall(q installReq, out func(string)) error {
 var installPage = template.Must(template.New("").Parse(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>安裝 NAS</title>
 <style>` + rescueCSS + `</style><h1>安裝 NAS</h1>
 {{if .Msg}}<div class="c w" role="alert">{{.Msg}}</div>{{end}}
-{{if .Busy}}<div class="c w">安裝中，約需 10 到 20 分鐘。請不要關機，這個頁面會自動更新。</div><script>setTimeout(()=>location.replace("/"),3000)</script>
+{{if .Busy}}<div class="c w">{{if .PC}}還原中，時間依資料量而定。{{else}}安裝中，約需 10 到 20 分鐘。{{end}}請不要關機，這個頁面會自動更新。</div><script>setTimeout(()=>location.replace("/"),3000)</script>
+{{else if and .Done .PC}}<div class="c"><b>還原完成</b><p>先拔掉隨身碟，再按重新開機。</p><form method="post" action="/reboot"><button>重新開機</button></form></div>
 {{else if .Done}}<div class="c"><b>安裝完成</b><p>先拔掉安裝用的 USB 隨身碟，再按重新開機。約 3 分鐘後，在瀏覽器開啟 {{if .Addr}}https://{{.Addr}}:5001{{else}}同一個網址{{end}}，建立管理員帳號。</p><form method="post" action="/reboot"><button>重新開機</button></form></div>{{end}}
 {{if .Log}}<div class="c"><pre>{{.Log}}</pre></div>{{end}}
 {{if not (or .Busy .Done)}}<form method="post" action="/install">
@@ -604,7 +605,7 @@ var installPage = template.Must(template.New("").Parse(`<!doctype html><html lan
 <div class="c"><b>2. 網路</b><label class="k"><input type="radio" name="n" value="auto" checked><span>自動取得 IP</span></label><label class="k"><input type="radio" name="n" value="fixed"><span>自己設定</span></label>
 <div class="f"><label>IP 與子網路長度<input name="ip" placeholder="192.168.1.10/24"></label><label>閘道<input name="gw" placeholder="192.168.1.1"></label><label>DNS 伺服器，用空格分開<input name="dns" placeholder="192.168.1.1 1.1.1.1"></label></div></div>
 <div class="c"><b>3. 開始安裝</b><label class="k"><input type="checkbox" name="ok" value="1" required><span>我知道選擇的硬碟會全部清空，無法復原</span></label><button>清空並安裝</button></div></form>
-<form method="post" action="/rescue"><button class="s">改用救援模式</button></form>{{end}}</html>`))
+<div class="c"><b>其他用途</b><p>這支隨身碟也可以修復 NAS，或把備份在 NAS 的電腦還原到這台主機。</p><form method="post" action="/rescue"><button class="s">救援模式</button></form> <form method="get" action="/pc"><button class="s">還原備份的電腦</button></form></div>{{end}}</html>`))
 
 func (r *rescue) installHandler(w http.ResponseWriter, q *http.Request) {
 	msg := ""
@@ -615,6 +616,10 @@ func (r *rescue) installHandler(w http.ResponseWriter, q *http.Request) {
 	// Another site must not be able to start this through the browser.
 	if s := q.Header.Get("Sec-Fetch-Site"); post && s != "" && s != "same-origin" && s != "none" {
 		http.Error(w, "forbidden", 403)
+		return
+	}
+	if strings.HasPrefix(q.URL.Path, "/pc") && !busy && !r.done {
+		r.pcPage(w, q)
 		return
 	}
 	switch {
@@ -662,7 +667,7 @@ func (r *rescue) installHandler(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	r.lmu.Lock()
-	d := map[string]any{"Msg": msg, "Busy": r.busy != "", "Done": r.done, "Log": reCSI.ReplaceAllString(tail(r.log.String(), 8000), ""), "Reason": whyZH, "Addr": r.addr}
+	d := map[string]any{"Msg": msg, "Busy": r.busy != "", "Done": r.done, "Log": reCSI.ReplaceAllString(tail(r.log.String(), 8000), ""), "Reason": whyZH, "Addr": r.addr, "PC": r.pc != nil}
 	r.lmu.Unlock()
 	if d["Busy"] == false && !r.done {
 		if devs, err := lsblk(); err == nil {
