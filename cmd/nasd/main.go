@@ -670,6 +670,9 @@ func routes() http.Handler {
 		for _, h := range view().PCs {
 			i := info{PC: h}
 			i.Token, i.Password = "", ""
+			if i.Hook != "" {
+				i.Hook = "on"
+			}
 			if h.Site != nil {
 				x := *h.Site
 				x.Key = ""
@@ -686,13 +689,21 @@ func routes() http.Handler {
 			return nil, err
 		}
 		audit(c, "儲存電腦「"+h.Name+"」的備份設定")
-		code, err := savePC(h, c.Host)
-		return map[string]string{"code": code}, err
+		id, code, err := savePC(h, c.Host)
+		return pcAnswer(id, code), err
 	})
 	post("pcs/{id}/code", true, func(c *call) (any, error) {
 		audit(c, "重新產生備份電腦的代碼")
 		code, err := newCode(c.PathValue("id"), c.Host)
-		return map[string]string{"code": code}, err
+		return pcAnswer(c.PathValue("id"), code), err
+	})
+	post("pcs/{id}/hook", true, func(c *call) (any, error) {
+		var q struct{ Off bool }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更啟動備份的網址")
+		return newHook(c.PathValue("id"), c.Host, q.Off)
 	})
 	post("pcs/{id}/look", true, func(c *call) (any, error) {
 		var q struct{ Accept string }

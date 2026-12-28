@@ -2,6 +2,7 @@ import { h, api, upload, del, act, btn, bytes, when, field, input, check, select
 import { network, time, ddns, certs, domain, machine, care, recovery } from './system.js';
 import { firewall, gateway } from './gateway.js';
 import { machines, devices } from './vm.js';
+import { computers } from './pcs.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
@@ -294,9 +295,9 @@ const meter2 = p => h('div', { class: 'meter' + (p < 20 ? ' bad' : p < 50 ? ' wa
 // ---- backup ----
 const taskTypes = { snapshot: '資料夾快照', backup: '版本備份', sync: '雲端同步', scrub: '檢查儲存空間', smart: '硬碟自我檢測', script: '執行指令' };
 const dows = ['日', '一', '二', '三', '四', '五', '六'];
-const plan = s => { const t = String(s.hour).padStart(2, '0') + ':' + String(s.min).padStart(2, '0'); return { manual: '手動', hourly: '每小時 ' + s.min + ' 分', daily: '每天 ' + t, weekly: '每週' + dows[s.dow] + ' ' + t, monthly: '每月 ' + s.dom + ' 日 ' + t }[s.every]; };
+export const plan = s => { const t = String(s.hour).padStart(2, '0') + ':' + String(s.min).padStart(2, '0'); return { manual: '手動', hourly: '每小時 ' + s.min + ' 分', daily: '每天 ' + t, weekly: '每週' + dows[s.dow] + ' ' + t, monthly: '每月 ' + s.dom + ' 日 ' + t }[s.every]; };
 function backup(body) {
-  menu(body, [['工作', b => live(b, async () => { const [t, r, s, v] = await Promise.all(['tasks', 'remotes', 'shares', 'volumes'].map(p => api(p))); return { t, r, s, v }; }, (d, again) => [
+  menu(body, [['其他電腦', computers], ['工作', b => live(b, async () => { const [t, r, s, v] = await Promise.all(['tasks', 'remotes', 'shares', 'volumes'].map(p => api(p))); return { t, r, s, v }; }, (d, again) => [
     head('備份與排程', btn('新增', () => dialog('要新增哪一種工作？', h('div', { class: 'stack' }, [['snapshot', '同一台 NAS 上保留舊版本，誤刪時幾秒就能還原'], ['backup', '加密並去除重複後存到雲端或另一台機器，保留多個版本'], ['sync', '資料夾和雲端保持一致，在雲端看到的就是原檔'], ['scrub', '讀過所有資料，找出並修復損壞'], ['smart', '讓每顆硬碟做一次短檢測'], ['script', '執行自訂指令。鎖定 root 後，會用建立者的身分執行']].map(([k, t]) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); editTask({ type: k, name: taskTypes[k], enabled: true, schedule: { every: 'daily', hour: 3, min: 0, dow: 0, dom: 1 }, shares: [], keep: 14, dir: 'up', mode: 'copy' }, d).then(again); } }, h('b', {}, taskTypes[k]), h('div', { class: 'small dim' }, t))))), 'main')),
     d.t.length ? h('div', { class: 'cards' }, d.t.map(t => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, t.name), !t.enabled && tag('已停用')), h('div', { class: 'small' }, taskTypes[t.type] + '，' + plan(t.schedule)), h('div', { class: 'small dim break' }, [t.shares?.join('、'), t.remote && (d.r.remotes.find(r => r.id === t.remote)?.name + ' ' + t.path), t.volume].filter(Boolean).join('；')),
       when(t.lastRun) ? h('div', { class: 'small break' }, tag(t.lastOK ? '成功' : '失敗', t.lastOK ? 'ok' : 'bad'), ' ' + when(t.lastRun), !t.lastOK && h('div', {}, t.lastMsg.slice(0, 300))) : h('div', { class: 'small dim' }, '還沒執行過'),
@@ -305,20 +306,26 @@ function backup(body) {
     d.remotes.length ? table(['名稱', '類型', ''], d.remotes.map(r => tr(r.name, d.types.find(t => t.id === r.type).name + (r.params.provider ? '：' + r.params.provider : ''), { act: [btn('測試', async () => { await api('remotes/' + r.id + '/ls?path='); toast('連線正常'); }, 'sm'), ' ', btn('編輯', () => editRemote(r, d).then(again), 'sm'), ' ', btn('刪除', () => confirmBox('刪除「' + r.name + '」？', '遠端的資料不受影響。', '刪除', () => del('remotes/' + r.id)).then(again), 'sm bad')] }))) : empty('還沒有連線。支援 ' + d.providers.length + ' 種 S3 服務，以及 WebDAV、SFTP、SMB、Google 雲端硬碟等。')])]]);
 }
 const editRemote = (r, d) => { const t = d.types.find(x => x.id === r.type); return dialog(t.name, [field('名稱', input('name_', r.name, { required: true })), t.fields.map(f => field(f.label, f.key === 'provider' ? select('provider', d.providers.map(p => [p.id, p.name]), r.params.provider || 'AWS') : input('k_' + f.key, r.params[f.key] || '', { type: f.secret ? 'password' : 'text', autocomplete: f.secret ? 'new-password' : 'off', required: f.need && !(f.secret && r.id), autocapitalize: 'off' }), f.secret && r.id ? '不改請留空' : f.hint))], { ok: '儲存', onok: f => api('remotes', { id: r.id || '', type: r.type, name: f.name_.value, params: Object.fromEntries(t.fields.map(x => [x.key, x.key === 'provider' ? f.provider.value : f['k_' + x.key].value])) }) }); };
-function editTask(t, d) {
-  const isShare = ['snapshot', 'backup', 'sync'].includes(t.type), rem = ['backup', 'sync'].includes(t.type), s = t.schedule;
-  if (rem && !d.r.remotes.length) return dialog('還沒有遠端連線', h('p', {}, '請先到「遠端連線」分頁新增要備份到哪裡。'));
-  const list = d.s.filter(x => t.type !== 'snapshot' || x.snapshot), time = h('div', { class: 'grid2' });
+// The fields for how often something runs, and how to read them.
+export function scheduleFields(s) {
+  const time = h('div', { class: 'grid2' });
   const every = select('every', [['daily', '每天'], ['weekly', '每週'], ['monthly', '每月'], ['hourly', '每小時'], ['manual', '只手動執行']], s.every, { onchange: () => upd() });
   const dow = field('星期', select('dow', dows.map((x, i) => [String(i), '星期' + x]), String(s.dow))), dom = field('日期', input('dom', s.dom || 1, { type: 'number', min: 1, max: 28 })), at = field('時間', input('at', String(s.hour).padStart(2, '0') + ':' + String(s.min).padStart(2, '0'), { type: 'time', required: true }));
   const upd = () => { dow.hidden = every.value !== 'weekly'; dom.hidden = every.value !== 'monthly'; at.hidden = every.value === 'manual'; at.firstChild.textContent = every.value === 'hourly' ? '時間（只看分鐘）' : '時間'; };
   time.append(field('多久一次', every), dow, dom, at); upd();
+  return { el: time, get: f => { const [H, M] = f.at.value.split(':'); return { every: f.every.value, hour: +H, min: +M, dow: +f.dow.value, dom: +f.dom.value }; } };
+}
+function editTask(t, d) {
+  const isShare = ['snapshot', 'backup', 'sync'].includes(t.type), rem = ['backup', 'sync'].includes(t.type);
+  if (rem && !d.r.remotes.length) return dialog('還沒有遠端連線', h('p', {}, '請先到「遠端連線」分頁新增要備份到哪裡。'));
+  const list = d.s.filter(x => t.type !== 'snapshot' || x.snapshot);
+  const when_ = scheduleFields(t.schedule);
   return dialog(taskTypes[t.type], [field('名稱', input('name_', t.name, { required: true })),
     isShare && h('div', {}, h('span', { class: 'lab' }, '共享資料夾'), list.length ? list.map(x => h('label', { class: 'c' }, h('input', { type: t.type === 'sync' ? 'radio' : 'checkbox', name: 'share', value: x.name, checked: t.shares?.includes(x.name) }), x.name)) : empty('沒有可用的共享資料夾。')),
     rem && field('遠端連線', select('remote', d.r.remotes.map(r => [r.id, r.name]), t.remote)), rem && field('遠端路徑', input('path', t.path || '', { required: true, placeholder: '儲存桶名稱/資料夾' })),
     t.type === 'sync' && field('方向', select('dir', [['up', '從 NAS 到遠端'], ['down', '從遠端到 NAS']], t.dir)), t.type === 'sync' && field('來源刪除的檔案', select('mode', [['copy', '目的地保留'], ['sync', '目的地也刪除']], t.mode)),
-    ['snapshot', 'backup'].includes(t.type) && field('保留幾份', input('keep', t.keep, { type: 'number', min: 1, max: 1000 })), t.type === 'scrub' && field('儲存空間', select('volume', d.v.map(v => [v.name, v.name]), t.volume)), t.type === 'script' && field('指令', h('textarea', { name: 'script', required: true }, t.script || ''), '以 root 身分在 bash 執行'), time, check('en', '啟用排程', t.enabled)],
-  { ok: '儲存', onok: f => { const [H, M] = f.at.value.split(':'); return api('tasks', { id: t.id || '', type: t.type, name: f.name_.value, enabled: f.en.checked, schedule: { every: every.value, hour: +H, min: +M, dow: +f.dow.value, dom: +f.dom.value }, shares: [...f.querySelectorAll('[name=share]:checked')].map(i => i.value), remote: f.remote?.value || '', path: f.path?.value || '', dir: f.elements.namedItem('dir')?.value || '', mode: f.mode?.value || '', keep: +(f.keep?.value || 0), volume: f.volume?.value || '', script: f.script?.value || '' }); } });
+    ['snapshot', 'backup'].includes(t.type) && field('保留幾份', input('keep', t.keep, { type: 'number', min: 1, max: 1000 })), t.type === 'scrub' && field('儲存空間', select('volume', d.v.map(v => [v.name, v.name]), t.volume)), t.type === 'script' && field('指令', h('textarea', { name: 'script', required: true }, t.script || ''), '以 root 身分在 bash 執行'), when_.el, check('en', '啟用排程', t.enabled)],
+  { ok: '儲存', onok: f => { return api('tasks', { id: t.id || '', type: t.type, name: f.name_.value, enabled: f.en.checked, schedule: when_.get(f), shares: [...f.querySelectorAll('[name=share]:checked')].map(i => i.value), remote: f.remote?.value || '', path: f.path?.value || '', dir: f.elements.namedItem('dir')?.value || '', mode: f.mode?.value || '', keep: +(f.keep?.value || 0), volume: f.volume?.value || '', script: f.script?.value || '' }); } });
 }
 async function restore(t, sh) {
   const v = await api('tasks/' + t.id + '/versions');

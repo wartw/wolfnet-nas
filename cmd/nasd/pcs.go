@@ -41,6 +41,7 @@ type PC struct {
 	Volume   string    `json:"volume"`
 	Token    string    `json:"token,omitempty"`    // hash
 	Password string    `json:"password,omitempty"` // of the repository
+	Hook     string    `json:"hook,omitempty"`     // hash of the key of the start address
 	Enabled  bool      `json:"enabled"`
 	Schedule Schedule  `json:"schedule"`
 	Plan     link.Plan `json:"plan"`
@@ -174,25 +175,25 @@ func checkPC(s State, h *PC) error {
 }
 
 // savePC makes a computer or changes one. A new one gets a code.
-func savePC(h PC, addr string) (code string, err error) {
+func savePC(h PC, addr string) (id, code string, err error) {
 	fresh := h.ID == ""
 	tok := randID(25)
 	if fresh {
 		if err := view().volumeOK(h.Volume); err != nil {
-			return "", err
+			return "", "", err
 		}
 		h.ID, h.Token, h.Password, h.Created = "h"+randID(6), tokenHash(tok), randID(25), time.Now()
 		if err := checkPC(view(), &h); err != nil {
-			return "", err
+			return "", "", err
 		}
 		if h.Site != nil {
 			h.Token, h.Site.HostKey = "", ""
 			if h.Site.Key, h.Site.Pub, err = siteKey(); err != nil {
-				return "", err
+				return "", "", err
 			}
 		}
 		if err := h.store().make(); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	err = update(func(s *State) error {
@@ -207,7 +208,7 @@ func savePC(h PC, addr string) (code string, err error) {
 		if o == nil {
 			return errors.New("找不到這台電腦")
 		}
-		h.Volume, h.Token, h.Password, h.Created = o.Volume, o.Token, o.Password, o.Created
+		h.Volume, h.Token, h.Password, h.Hook, h.Created = o.Volume, o.Token, o.Password, o.Hook, o.Created
 		if (h.Site == nil) != (o.Site == nil) {
 			return errors.New("不能更改備份方式")
 		}
@@ -227,9 +228,10 @@ func savePC(h PC, addr string) (code string, err error) {
 		return nil
 	})
 	if err != nil || !fresh || h.Site != nil {
-		return h.ID, err
+		return h.ID, "", err
 	}
-	return linkCode(h.ID, tok, addr)
+	code, err = linkCode(h.ID, tok, addr)
+	return h.ID, code, err
 }
 
 func tokenHash(t string) string { h := sha256.Sum256([]byte(t)); return hex.EncodeToString(h[:]) }
@@ -251,6 +253,43 @@ func newCode(id, addr string) (string, error) {
 		return "", err
 	}
 	return linkCode(id, tok, addr)
+}
+
+// newHook gives the address that starts a backup, and its key for curl. The
+// old address stops working.
+func newHook(id, addr string, off bool) (map[string]string, error) {
+	c, err := pcCert()
+	if err != nil {
+		return nil, err
+	}
+	key := randID(25)
+	if err := update(func(s *State) error {
+		h := s.pc(id)
+		if h == nil {
+			return errors.New("找不到這台電腦")
+		}
+		if h.Hook = tokenHash(key); off {
+			h.Hook = ""
+		}
+		return nil
+	}); err != nil || off {
+		return nil, err
+	}
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		addr = h
+	}
+	return map[string]string{"url": "https://" + net.JoinHostPort(strings.Trim(addr, "[]"), link.Port) + "/start/" + id + "/" + key, "pin": link.Pin(c.Leaf)}, nil
+}
+
+// pcAnswer gives the page the commands that put the agent on a computer.
+func pcAnswer(id, code string) map[string]string {
+	r := map[string]string{"id": id}
+	if c, err := link.Parse(code); err == nil {
+		a, pin := c.Addrs[0], c.Pin
+		r["command"] = fmt.Sprintf("curl -fsSk --pinnedpubkey 'sha256//%s' https://%s/install.sh | sudo sh -s '%s' '%s' '%s'", pin, a, code, a, pin)
+		r["windows"] = fmt.Sprintf(`curl.exe -fk --pinnedpubkey "sha256//%s" -o "$env:TEMP\nas-agent.exe" "https://%s/bin/nas-agent-windows-amd64.exe"; if ($?) { & "$env:TEMP\nas-agent.exe" install %s }`, pin, a, code)
+	}
+	return r
 }
 
 // linkCode names the address the person uses first, then the others of the NAS.
@@ -376,7 +415,7 @@ func pcLoop() {
 			} else {
 				alert("hostport", "", "info", "")
 				srv = &http.Server{Handler: pcRoutes(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 3 * time.Minute,
-					TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{c}}}
+					TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{c}}}
 				go srv.ServeTLS(l, "", "")
 			}
 		} else if !want && srv != nil {
@@ -397,6 +436,26 @@ func pcRoutes() http.Handler {
 			return
 		}
 		http.NotFound(w, r)
+	})
+	// Other programs start a backup with this address. It can do nothing else.
+	m.HandleFunc("POST /start/{id}/{key}", func(w http.ResponseWriter, r *http.Request) {
+		key := "備份 " + clientIP(r)
+		if blocked(key) {
+			http.Error(w, "too many tries", http.StatusTooManyRequests)
+			return
+		}
+		s := view()
+		h := s.pc(r.PathValue("id"))
+		if h == nil || h.Hook == "" || subtle.ConstantTimeCompare([]byte(tokenHash(r.PathValue("key"))), []byte(h.Hook)) != 1 {
+			failed(key, "啟動備份")
+			http.NotFound(w, r)
+			return
+		}
+		if err := runPC(h.ID); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		io.WriteString(w, "ok\n")
 	})
 	m.HandleFunc("GET /hello", pcAuth(func(http.ResponseWriter, *http.Request, PC) {}))
 	m.HandleFunc("POST /call", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) {

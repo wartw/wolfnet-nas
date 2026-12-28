@@ -1,0 +1,115 @@
+// Backup of other computers and of the virtual machines of other hosts.
+import { h, api, del, btn, bytes, when, input, select, field, check, dialog, confirmBox, typeToConfirm, toast, job, secretRow, act } from './core.js';
+import { live, head, table, tr, tag, empty, plan, scheduleFields } from './views.js';
+
+const kinds = [['proxmox', 'Proxmox VE'], ['libvirt', 'KVM（libvirt）、HPE VM Essentials'], ['esxi', 'VMware ESXi'], ['xcpng', 'XCP-ng、XenServer'], ['hyperv', 'Hyper-V、Azure Local']];
+const kind = k => kinds.find(x => x[0] === k)?.[1] || k;
+const results = { done: ['成功', 'ok'], warning: ['完成，有警告', 'warn'], failed: ['失敗', 'bad'], stopped: ['已停止', 'warn'] };
+const words = s => s.split('\n').map(x => x.trim()).filter(Boolean);
+const never = t => new Date(t).getFullYear() < 2000;
+
+export function computers(b) {
+  live(b, async () => { const [p, v] = await Promise.all(['pcs', 'volumes'].map(x => api(x))); return { p, v }; }, ({ p, v }, again) => [
+    head('其他電腦', btn('新增', () => choose(v).then(again), 'main')),
+    h('p', { class: 'small dim' }, '把 Linux、Windows 電腦和其他主機上的虛擬機備份到這台 NAS。被備份的電腦只能新增資料，不能改或刪除已經存好的版本。'),
+    p.length ? h('div', { class: 'cards' }, p.map(c => card(c, v, again))) : empty('還沒有要備份的電腦。')]);
+}
+
+function choose(v) {
+  if (!v.length) return dialog('還不能新增', h('p', {}, '請先建立儲存空間。'));
+  return new Promise(done => {
+    const pick = (t, d, fn) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.currentTarget.closest('dialog').close(); fn().then(done); } }, h('b', {}, t), h('div', { class: 'small' }, d));
+    dialog('要備份什麼？', h('div', { class: 'stack' },
+      pick('一台電腦或虛擬機', '在 Linux 或 Windows 安裝代理程式。任何平台的虛擬機都能用。', () => edit(null, v)),
+      pick('虛擬化主機上的虛擬機', 'NAS 用 SSH 登入主機，不用在虛擬機裡安裝程式，也不需要付費的備份授權。', () => editSite(null, v))), { cancel: '關閉' });
+  });
+}
+
+function card(c, v, again) {
+  const l = c.live, r = l.report?.run, on = !c.site && Date.now() - new Date(l.seen) < 180000, busy = l.want || r?.state === 'running', res = l.last && results[l.last.state];
+  return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, c.name), c.site ? tag(kind(c.site.kind)) : never(l.seen) ? tag('等待安裝', 'warn') : tag(on ? '已連線' : '離線', on ? 'ok' : '')),
+    h('div', { class: 'small break' }, c.site ? c.site.user + '@' + c.site.addr + '，' + (c.site.all ? '全部虛擬機' : (c.site.vms?.length || 0) + ' 台虛擬機') : [l.report?.system, c.plan.what === 'all' ? '整台電腦' : '指定的資料夾'].filter(Boolean).join('，')),
+    h('div', { class: 'small' }, c.enabled ? plan(c.schedule) : '排程已停用', l.size > 0 && '，占用 ' + bytes(l.size)),
+    busy ? h('div', { class: 'small break' }, tag('備份中', 'warn'), ' ' + (r ? (r.message ? r.message + ' ' : '') + (r.part > 0 ? Math.round(r.part * 100) + '% ' : '') + (r.bytes ? bytes(r.bytes) : '') : '等待電腦回應'))
+      : res ? h('div', { class: 'small break' }, tag(...res), ' ' + when(l.lastAt), l.last.message && h('div', {}, l.last.message.slice(0, 400))) : h('div', { class: 'small dim' }, '還沒備份過'),
+    !never(l.goodAt) && l.last?.state !== 'done' && h('div', { class: 'small dim' }, '上次成功：' + when(l.goodAt)),
+    l.report?.notes?.length > 0 && h('div', { class: 'small dim break' }, l.report.notes.join('；')),
+    h('div', { class: 'row' }, busy ? btn('停止', async () => { await api('pcs/' + c.id + '/stop', {}); again(); }, 'sm') : btn('立即備份', async () => { await api('pcs/' + c.id + '/run', {}); again(); }, 'sm main'),
+      btn('還原', () => versions(c), 'sm'), btn('編輯', () => (c.site ? editSite(c, v) : edit(c, v)).then(again), 'sm'), btn('更多', () => more(c, again), 'sm')));
+}
+
+function more(c, again) {
+  const close = e => e.currentTarget.closest('dialog').close();
+  return dialog(c.name, h('div', { class: 'row' },
+    c.site ? btn('連接主機', e => { close(e); return connect(c.id).then(again); }) : btn('重新產生安裝指令', e => { close(e); return confirmBox('重新產生？', '舊的代碼會失效。已經安裝的代理程式要用新的指令再安裝一次。', '產生', async () => { const r = await api('pcs/' + c.id + '/code', {}); install(r); }); }),
+    btn('用網址啟動備份', e => { close(e); return hook(c, again); }),
+    btn('刪除', e => { close(e); return typeToConfirm('刪除 ' + c.name + '？', '這台電腦的全部備份都會刪除，無法復原。', c.name, '刪除', () => job(del('pcs/' + c.id + '?confirm=' + encodeURIComponent(c.name)))).then(again); }, 'bad')), { cancel: '關閉' });
+}
+
+function hook(c, again) {
+  return dialog('用網址啟動備份', [h('p', {}, '其他程式或自動化工具可以用這個網址，要求 NAS 立即備份「' + c.name + '」。網址不能讀取或刪除備份。'), h('p', { class: 'small' }, c.hook ? '目前有一個可用的網址。產生新的，舊的就會失效。' : '目前沒有網址。'),
+    c.hook && h('div', {}, btn('停用網址', async e => { const d = e.currentTarget.closest('dialog'); await api('pcs/' + c.id + '/hook', { off: true }); d.close(); again(); }, 'sm bad'))],
+  { ok: '產生網址', onok: async () => { const r = await api('pcs/' + c.id + '/hook', {}); again(); dialog('網址只會顯示這一次', [secretRow('網址（用 POST）', r.url), secretRow('範例指令', "curl -fsSk --pinnedpubkey 'sha256//" + r.pin + "' -X POST '" + r.url + "'")], { cancel: '關閉', wide: true }); } });
+}
+
+const common = (c, v) => h('div', { class: 'grid2' }, field('名稱', input('nm', c.name, { required: true, maxlength: 60 })), field('備份存放在', select('vol', v.map(x => [x.name, x.name]), c.volume, { disabled: !!c.id }), c.id ? '不能更改' : ''));
+const keepFields = k => [h('span', { class: 'lab' }, '保留版本'), h('div', { class: 'grid2' }, [['last', '最新的幾份'], ['days', '每天一份，幾天'], ['weeks', '每週一份，幾週'], ['months', '每月一份，幾個月']].map(([n, l]) => field(l, input('k_' + n, k[n], { type: 'number', min: n === 'last' ? 1 : 0, max: 1000, required: true }))))];
+const keepOf = f => Object.fromEntries(['last', 'days', 'weeks', 'months'].map(n => [n, +f['k_' + n].value]));
+const fresh = v => ({ name: '', volume: v[0].name, enabled: true, schedule: { every: 'daily', hour: 1, min: 0, dow: 0, dom: 1 }, keep: { last: 3, days: 14, weeks: 8, months: 12 }, plan: { what: 'all', paths: [], exclude: [], limit: 0 } });
+
+function edit(c, v) {
+  c ||= fresh(v);
+  const sch = scheduleFields(c.schedule), paths = field('資料夾，一行一個', h('textarea', { name: 'paths', rows: 4, placeholder: '/home\nC:\\Users' }, (c.plan.paths || []).join('\n')));
+  const what = select('what', [['all', '整台電腦（建議）'], ['paths', '只備份指定的資料夾']], c.plan.what, { onchange: () => { paths.hidden = what.value !== 'paths'; } });
+  paths.hidden = c.plan.what !== 'paths';
+  return dialog(c.id ? '編輯 ' + c.name : '新增電腦', h('div', { class: 'stack' }, common(c, v), field('備份內容', what), paths, sch.el, check('en', '啟用排程', c.enabled), keepFields(c.keep),
+    h('details', {}, h('summary', {}, '其他設定'), h('div', { class: 'stack', style: 'margin-top:10px' }, field('不備份的項目，一行一個', h('textarea', { name: 'ex', rows: 3, placeholder: '*.iso' }, (c.plan.exclude || []).join('\n'))), field('上傳速度上限（KB/s）', input('lim', c.plan.limit || 0, { type: 'number', min: 0 }), '0 是不限制')))),
+  { ok: '儲存', wide: true, onok: async f => { const r = await api('pcs', { id: c.id || '', name: f.nm.value.trim(), volume: f.vol.value, enabled: f.en.checked, schedule: sch.get(f), keep: keepOf(f), plan: { what: what.value, paths: words(f.paths.value), exclude: words(f.ex.value), limit: +f.lim.value } }); if (r.command) install(r); } });
+}
+
+const install = r => dialog('在電腦上安裝代理程式', [h('p', {}, '指令只會顯示這一次。裝好後，電腦會自動出現為「已連線」，以後代理程式會自己更新。'), secretRow('Linux：在終端機執行', r.command), secretRow('Windows：用系統管理員身分開啟 PowerShell 執行', r.windows), h('p', { class: 'small dim' }, '電腦要連得到 NAS 的 5510 連接埠。')], { cancel: '關閉', wide: true });
+
+function editSite(c, v) {
+  c ||= { ...fresh(v), site: { kind: 'proxmox', addr: '', user: 'root', all: true, vms: [] } };
+  const sch = scheduleFields(c.schedule), s = c.site;
+  return dialog(c.id ? '編輯 ' + c.name : '新增虛擬化主機', h('div', { class: 'stack' }, common(c, v), field('平台', select('kind', kinds, s.kind, { disabled: !!c.id })),
+    h('div', { class: 'grid2' }, field('主機位址', input('addr', s.addr, { required: true, placeholder: '192.168.1.20', autocapitalize: 'off' }), '連接埠不是 22 時，寫成 位址:連接埠'), field('SSH 帳號', input('user', s.user, { required: true, autocapitalize: 'off' }), '要有管理虛擬機的權限')),
+    h('p', { class: 'small dim' }, '叢集的每一台主機都要各自新增。VergeOS、Nutanix 和 vSAN 請改用虛擬機裡的代理程式。'), sch.el, check('en', '啟用排程', c.enabled), keepFields(c.keep)),
+  { ok: c.id ? '儲存' : '下一步', wide: true, onok: async f => { const r = await api('pcs', { id: c.id || '', name: f.nm.value.trim(), volume: f.vol.value, enabled: f.en.checked, schedule: sch.get(f), keep: keepOf(f), plan: c.plan, site: { kind: f.kind.value, addr: f.addr.value.trim(), user: f.user.value.trim(), all: s.all, vms: s.vms || [] } }); if (!c.id || f.addr.value.trim() !== s.addr) connect(r.id); } });
+}
+
+// connect lets the person allow the key of the NAS, accept the host and pick the machines.
+async function connect(id) {
+  const c = (await api('pcs')).find(x => x.id === id), key = c.site.pub, box = h('div', { class: 'stack' });
+  const allow = { esxi: "echo '" + key + "' >> /etc/ssh/keys-" + c.site.user + "/authorized_keys", hyperv: "Add-Content -Encoding ascii $env:ProgramData\\ssh\\administrators_authorized_keys '" + key + "'" }[c.site.kind] || "mkdir -p ~/.ssh && echo '" + key + "' >> ~/.ssh/authorized_keys";
+  const look = async accept => {
+    const r = await api('pcs/' + id + '/look', { accept });
+    if (r.new) return void box.replaceChildren(h('p', {}, '第一次連接這台主機。請確認識別碼和主機上的一樣：'), h('code', { class: 'break' }, r.new), h('p', { class: 'small dim' }, '在主機執行 ssh-keygen -lf 加上 /etc/ssh 裡的 .pub 檔，可以看到識別碼。'), h('div', {}, btn('一樣，繼續', () => look(r.new), 'main')));
+    const all = check('all', '全部，包括以後新增的', c.site.all, { onchange: e => { list.hidden = e.target.checked; } });
+    const list = h('div', { class: 'stack' }, r.vms.length ? r.vms.map(m => check('vm', m.name + (m.state === 'running' ? '（執行中）' : ''), c.site.vms?.includes(m.id), { value: m.id })) : empty('主機上沒有虛擬機。')); list.hidden = c.site.all;
+    box.replaceChildren(h('p', {}, '已連上，找到 ' + r.vms.length + ' 台虛擬機。要備份哪些？'), all, list, h('div', {}, btn('儲存', async e => { const d = e.currentTarget.closest('dialog'); await api('pcs', { ...c, live: undefined, busy: undefined, hook: undefined, site: { ...c.site, all: all.querySelector('input').checked, vms: [...list.querySelectorAll('input:checked')].map(x => x.value) } }); d.close(); toast('已儲存'); }, 'main')));
+  };
+  box.append(...[c.site.kind === 'esxi' ? h('p', { class: 'small' }, '請先在 ESXi 的「服務」啟動 SSH。') : c.site.kind === 'hyperv' ? h('p', { class: 'small' }, '請先在 Windows 安裝並啟動「OpenSSH 伺服器」。') : null, secretRow('在主機上執行一次，允許 NAS 登入', allow), h('div', {}, btn('已執行，連接主機', () => look(''), 'main'))].filter(Boolean));
+  return dialog('連接「' + c.name + '」', box, { cancel: '關閉', wide: true });
+}
+
+async function versions(c) {
+  const [l, sh] = await Promise.all([api('pcs/' + c.id + '/versions'), api('shares')]), to = sh.filter(x => !x.locked).map(x => [x.name, x.name]);
+  if (!l.length) return dialog('還原', empty('還沒有備份版本。'), { cancel: '關閉' });
+  const disks = x => dialog('還原磁碟檔', [h('p', {}, '會在共享資料夾裡建立新的資料夾，不會覆蓋檔案，也不會更動原本的主機。'), field('存到', select('s', to))], { ok: '還原', onok: f => job(api('pcs/' + c.id + '/versions/' + x.id + '/disks', { share: f.s.value })) });
+  return dialog('「' + c.name + '」的備份版本', table(['時間', '內容', ''], l.map(x => tr(h('span', { class: 'small num' }, when(x.time)), [h('div', { class: 'break' }, x.name || (x.parts.length ? '磁碟映像' : (x.paths || []).join('、'))), h('div', { class: 'small dim num' }, bytes(x.size))],
+    { act: x.parts.length ? btn('還原', () => disks(x), 'sm') : btn('瀏覽', () => browse(c, x, to), 'sm') }))), { cancel: '關閉', wide: true });
+}
+
+function browse(c, x, to) {
+  const box = h('div', { class: 'stack' }), base = 'pcs/' + c.id + '/versions/' + x.id;
+  const link = (p, dir) => '/api/' + base + '/get?path=' + encodeURIComponent(p) + (dir ? '&dir=1' : '');
+  const back = (p, name) => dialog('還原 ' + name, [h('p', {}, '會放在共享資料夾裡新的「還原」資料夾，不會覆蓋檔案。'), field('存到', select('s', to))], { ok: '還原', onok: f => job(api(base + '/restore', { path: p, share: f.s.value })) });
+  const go = async p => {
+    const l = await api(base + '/files?path=' + encodeURIComponent(p)), parts = p.split('/').filter(Boolean);
+    box.replaceChildren(h('div', { class: 'row' }, btn('最上層', () => go('/'), 'sm'), parts.map((n, i) => btn(n, () => go('/' + parts.slice(0, i + 1).join('/')), 'sm')), btn('還原這個資料夾', () => back(p, p), 'sm')),
+      l.length ? table(['名稱', '大小', ''], l.map(f => tr(f.dir ? h('button', { class: 'btn sm break', type: 'button', onclick: act(() => go(f.path)) }, f.name + '/') : h('span', { class: 'break' }, f.name), h('span', { class: 'small num' }, f.dir ? '' : bytes(f.size)), { act: [h('a', { class: 'btn sm', style: 'text-decoration:none', href: link(f.path, f.dir), download: '' }, '下載'), ' ', btn('還原', () => back(f.path, f.name), 'sm')] }))) : empty('這個資料夾是空的。'));
+  };
+  go('/').catch(e => box.replaceChildren(empty(e.message)));
+  return dialog(when(x.time) + ' 的備份', box, { cancel: '關閉', wide: true });
+}
