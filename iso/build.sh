@@ -16,7 +16,7 @@ done
 W=${WORK:-$(mktemp -d /var/tmp/nas-iso-XXXXXX)}; R=$W/root I=$W/iso
 clean() { for m in dev/pts dev proc sys; do umount -l "$R/$m" 2>/dev/null || true; done; [ -n "${WORK:-}" ] || rm -rf "$W"; }
 trap clean EXIT
-mkdir -p "$W"; chmod 755 "$W"; rm -rf "$I"; mkdir -p "$I/nas" "$I/boot/grub/i386-pc" "$I/EFI/boot"
+mkdir -p "$W"; chmod 755 "$W"; rm -rf --one-file-system "$I" "$R"; mkdir -p "$I/nas" "$I/boot/grub/i386-pc" "$I/EFI/boot"
 
 echo "== Ubuntu"
 # 沒有任何可以登入的帳號。相依套件的服務在這裡不能啟動

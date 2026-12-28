@@ -914,6 +914,9 @@ func (r *rescue) binds() error {
 	}
 	b, _ := os.ReadFile(r.root + "/etc/fstab")
 	for _, m := range systemMounts(string(b)) {
+		if _, err := run("findmnt", "-n", "--mountpoint", r.root+m.dir); err == nil {
+			continue // the installer has it mounted already
+		}
 		dev, err := run("findfs", m.dev)
 		if err != nil {
 			dev = m.dev

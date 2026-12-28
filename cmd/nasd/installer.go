@@ -360,8 +360,22 @@ type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 			}
 		}
 	}
-	if err := errors.Join(in(true, "ssh-keygen", "-A"), in(true, "update-initramfs", "-u", "-k", "all")); err != nil {
+	if err := in(true, "ssh-keygen", "-A"); err != nil {
 		return err
+	}
+	kernels, _ := filepath.Glob(target + "/boot/vmlinuz-*")
+	if len(kernels) == 0 {
+		return errors.New("安裝檔裡沒有核心")
+	}
+	for _, k := range kernels {
+		// The image comes without them, and "-u" only renews what is there.
+		rel := strings.TrimPrefix(filepath.Base(k), "vmlinuz-")
+		if err := in(true, "update-initramfs", "-c", "-k", rel); err != nil {
+			return err
+		}
+		if i, err := os.Stat(target + "/boot/initrd.img-" + rel); err != nil || i.Size() < 10<<20 {
+			return errors.New("開機檔案沒有建立成功")
+		}
 	}
 	for _, d := range q.Disks {
 		if err := in(true, "grub-install", "--target=i386-pc", d); err != nil {
@@ -388,6 +402,9 @@ type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 	}
 	if err := in(true, "update-grub"); err != nil {
 		return err
+	}
+	if b, _ := os.ReadFile(target + "/boot/grub/grub.cfg"); !strings.Contains(string(b), "initrd") {
+		return errors.New("開機選單沒有建立成功")
 	}
 	stateDir = target + "/var/lib/nasd"
 	log("安裝完成。請拔掉安裝用的 USB 隨身碟，再重新開機。\n")
