@@ -17,7 +17,7 @@ import (
 // only when everything is healthy, and in the restart window of the settings.
 
 // testedReleases may only name releases on which the tests in test/ have passed.
-var testedReleases = []string{"26.04"}
+var testedReleases = []string{}
 
 type ReleaseState struct {
 	Found   string    `json:"found"` // 26.04

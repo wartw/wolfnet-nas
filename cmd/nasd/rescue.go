@@ -47,6 +47,7 @@ type rescue struct {
 	inst bool   // started as the installer
 	done bool   // installed
 	addr string // of the new system, if fixed
+	cert string // folder with the certificate of the page
 
 	mu   sync.Mutex // one task at a time
 	lmu  sync.Mutex
@@ -156,7 +157,7 @@ func (r *rescue) inside(log func(string), args ...string) error {
 	}
 	// The program of the stick, because the installed one may be broken.
 	const self = "/opt/nas/rescue-nasd"
-	if _, err := run("cp", "/proc/self/exe", r.root+self); err != nil {
+	if _, err := run("cp", fmt.Sprintf("/proc/%d/exe", os.Getpid()), r.root+self); err != nil {
 		return err
 	}
 	defer os.Remove(r.root + self)
@@ -376,6 +377,11 @@ func rescueMain(usb bool) error {
 	if usb {
 		os.Setenv("PATH", "/nas/bin:/opt/nas/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 		stateDir = "/run/nas-rescue/state"
+		// Not from the system disk, which the check takes away for a while.
+		r.cert = filepath.Join(stateDir, "tls")
+		if err := ensureCert(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		r.network()
 		b, _ := os.ReadFile("/proc/cmdline")
 		r.inst = slices.Contains(strings.Fields(string(b)), "nas=install")
@@ -551,7 +557,7 @@ var rescuePage = template.Must(template.New("").Parse(`<!doctype html><html lang
 <style>` + rescueCSS + `</style>
 <h1>NAS 救援模式</h1>
 {{if .Msg}}<div class="c w" role="alert">{{.Msg}}</div>{{end}}
-{{if not .Ready}}<div class="c w">{{if .Dev}}系統硬碟 {{.Dev}} 損壞，讀不到設定，無法在網頁登入。請在 NAS 接上螢幕和鍵盤，先執行「Check and repair the system disk」。{{else}}找不到裝有 NAS 系統的硬碟。如果硬碟壞了，請換一顆新的，重新安裝 Ubuntu 和 NAS。儲存空間裡的資料會保留。{{end}}</div>
+{{if not .Ready}}<div class="c w">{{if .Dev}}系統硬碟 {{.Dev}} 損壞，讀不到設定，無法在網頁登入。請在 NAS 接上螢幕和鍵盤，先執行「Check and repair the system disk」。{{else}}找不到裝有 NAS 系統的硬碟。如果硬碟壞了，請換一顆新的，用安裝 ISO 重新安裝，再到「儲存空間」的「更換硬體」接回。儲存空間裡的資料會保留。{{end}}</div>
 {{else if not .In}}<form class="c" method="post" action="/login"><p>請用管理員的帳號登入。</p><label>帳號<input name="u" autocomplete="username" required></label><label>密碼<input name="p" type="password" autocomplete="current-password" required></label><label>驗證碼（有開啟兩步驟驗證才需要）<input name="c" inputmode="numeric" autocomplete="one-time-code"></label><button>登入</button></form>
 {{else}}{{if .Busy}}<div class="c w">正在執行：{{.Busy}}。請不要關機，這個頁面會自動更新。</div><script>setTimeout(()=>location.reload(),3000)</script>{{else if .Last}}<div class="c w">{{.Last}}</div>{{end}}
 {{if .Log}}<div class="c"><pre>{{.Log}}</pre></div>{{end}}
@@ -581,6 +587,7 @@ func (r *rescue) handler() http.Handler {
 			r.lmu.Lock()
 			d["Busy"], d["Last"], d["Log"] = r.busy, r.last, reCSI.ReplaceAllString(tail(r.log.String(), 20000), "")
 			busy := r.busy != ""
+			d["Ready"] = r.ready() || busy // the check takes the disk away
 			r.lmu.Unlock()
 			ts := []rescueTask{}
 			for _, t := range rescueTasks {
@@ -678,10 +685,13 @@ func tail(s string, n int) string {
 func (r *rescue) web() {
 	h := r.handler()
 	for ; ; time.Sleep(3 * time.Second) {
-		if err := ensureCert(); err != nil {
-			continue
+		if r.cert == "" {
+			if err := ensureCert(); err != nil {
+				continue
+			}
+			r.cert = filepath.Join(stateDir, "tls")
 		}
-		f := &tlsFiles{dir: filepath.Join(stateDir, "tls")}
+		f := &tlsFiles{dir: r.cert}
 		srv := &http.Server{Addr: ":5001", Handler: h, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: f.get}}
 		srv.ListenAndServeTLS("", "") // the port is taken while nasd still stops
 	}
