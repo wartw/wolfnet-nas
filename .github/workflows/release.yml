@@ -1,10 +1,16 @@
-# 每次推送都會測試並編譯。推送 v 開頭的標籤（例如 v0.3.0）時，會另外發布成 Release。
+# 每次推送都會測試並編譯。要發布新版：在 GitHub 的 Actions 頁選 build，按 Run workflow，
+# 分支選 main，勾選「發布」。會自動建立標籤和 Release。推送 v 開頭的標籤也會發布。
 name: build
 on:
   push:
     branches: ['**']
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 發布成 Release
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -43,7 +49,7 @@ jobs:
 
   # 只有這一步能寫入儲存庫和讀取簽章金鑰
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -53,14 +59,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: installers
           path: dist
       - name: Check the version
         run: |
           V=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/nasd/main.go)
-          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::標籤 $GITHUB_REF_NAME 和程式版本 $V 不同"; exit 1; }
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::標籤 $GITHUB_REF_NAME 和程式版本 $V 不同"; exit 1; }
           echo "V=$V" >> "$GITHUB_ENV"
           cd dist && sha256sum -c ./*.sha256
       - name: Sign the update file
@@ -76,6 +82,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          printf '目前只在虛擬機測試過，請先用沒有重要資料的硬碟試。安裝步驟、已測和未測的項目請看 [README](https://github.com/%s/blob/%s/README.md)。\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes"
+          printf '目前只在虛擬機測試過，請先用沒有重要資料的硬碟試。安裝步驟、已測和未測的項目請看 [README](https://github.com/%s/blob/%s/README.md)。\n' "$GITHUB_REPOSITORY" "v$V" > "$RUNNER_TEMP/notes"
           shopt -s nullglob
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "NAS $V" --notes-file "$RUNNER_TEMP/notes" dist/*.tar.gz dist/*.deb dist/*.iso dist/*.nas dist/*.sha256
+          gh release create "v$V" --target "$GITHUB_SHA" --title "NAS $V" --notes-file "$RUNNER_TEMP/notes" dist/*.tar.gz dist/*.deb dist/*.iso dist/*.nas dist/*.sha256
