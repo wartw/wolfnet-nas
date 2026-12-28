@@ -6,7 +6,9 @@ ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode 
 
 class NAS:
     def __init__(s):
-        s.o = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        s.jar = http.cookiejar.CookieJar()
+        s.o = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(s.jar))
+    def cookie_header(s): return "; ".join(f"{c.name}={c.value}" for c in s.jar)
     def raw(s, method, path, data=None, headers=None):
         r = urllib.request.Request(BASE + path, data=data, method=method, headers={"X-NAS": "1", **(headers or {})})
         try:

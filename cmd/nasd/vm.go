@@ -540,6 +540,18 @@ func getVM(id string) (VM, error) {
 
 // ---- start and stop ----
 
+// vmRunDir holds the sockets of the screens. QEMU makes them as its own user,
+// so its group may add files here but not touch those of others.
+func vmRunDir() error {
+	if err := os.MkdirAll(vmRun, 0o700); err != nil {
+		return err
+	}
+	if _, err := run("chown", "root:kvm", vmRun); err != nil {
+		return err
+	}
+	return os.Chmod(vmRun, 0o770|os.ModeSticky)
+}
+
 func startVM(v VM) error {
 	if vmState(v.ID) == "paused" {
 		_, err := virsh("resume", v.dom())
@@ -569,7 +581,9 @@ func startVM(v VM) error {
 	if free := freeSpace("/" + v.Volume); free < 1<<30 {
 		return fmt.Errorf("%s 的空間快滿了，虛擬機可能會損壞，所以沒有啟動", v.Volume)
 	}
-	os.MkdirAll(vmRun, 0o755)
+	if err := vmRunDir(); err != nil {
+		return err
+	}
 	if err := vmNets(); err != nil {
 		return err
 	}
@@ -1141,7 +1155,7 @@ func vmLoop() {
 					time.Sleep(5 * time.Second)
 				}
 			}
-			os.MkdirAll(vmRun, 0o755)
+			vmRunDir()
 			os.WriteFile(mark, nil, 0o600)
 		}
 	}
