@@ -1,4 +1,4 @@
-# NAS 系統 0.6.0
+# NAS 系統 0.7.0
 
 以 Ubuntu Server 24.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,7 +12,7 @@
 
 ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.6.0-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.7.0-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會顯示網址。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。
@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用
 
 ### 裝在現有的 Ubuntu Server 24.04
 
-下載 `wolfnet-nas_0.6.0_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.0_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.6.0_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.0_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -104,6 +104,10 @@ sudo apt install ./wolfnet-nas_0.6.0_amd64.deb
 | 虛擬機網路：NAT，或直接使用家裡的網路（橋接） | Virtual Switch | 已測試；macvtap 直接連線未測試 |
 | 把顯示卡、USB、PCI 裝置交給虛擬機（直通） | （DSM 只有 USB） | **未測試，需要實體裝置** |
 | 顯示卡：安裝 NVIDIA 驅動，讓 Docker 應用使用 NVIDIA、AMD、Intel 顯示卡 | （部分機種） | **未測試，需要實體顯示卡** |
+| 備份其他 Linux 電腦，還原檔案或整台電腦 | Active Backup for Business | @LINUX@ |
+| 備份其他 Windows 電腦（磁碟映像或資料夾） | Active Backup for Business | **未測試**，代理程式可以編譯，還沒在 Windows 上跑過 |
+| 備份 KVM、HPE VM Essentials 的虛擬機 | Active Backup for Business | @KVM@ |
+| 備份 VMware ESXi、Hyper-V、Proxmox VE、XCP-ng 的虛擬機 | Active Backup for Business | **未測試**，需要各平台的主機 |
 | 系統監控、記錄、Email 與 Webhook 通知 | 資源監控、通知 | 監控和記錄已測試，通知未測試 |
 
 應用中心：Immich（照片）、Jellyfin（影音）、Navidrome（音樂）、Nextcloud（文件協作）、qBittorrent（下載）、Syncthing（同步）、Vaultwarden（密碼）、Home Assistant、Frigate（監視器）、AdGuard Home、WireGuard。
@@ -113,7 +117,6 @@ sudo apt install ./wolfnet-nas_0.6.0_amd64.deb
 - 雙控制器（高可用性）
 - 把快照複製到另一台 NAS
 - 傳統 RAID 的 SSD 快取（ZFS 有）
-- 備份其他 Linux、Windows 主機與虛擬機
 - 不用設定就能從外面連線（QuickConnect、FN Connect）
 - 專屬手機 App；照片與影音可先用 Immich 和 Jellyfin 的 App
 
@@ -130,6 +133,36 @@ sudo apt install ./wolfnet-nas_0.6.0_amd64.deb
 - **從其他平台搬來：** 把匯出的檔案放進共享資料夾，再按「匯入」。
 - **快照不是備份。** 快照和虛擬機放在同一個儲存空間，儲存空間壞掉就一起消失。
 - **直通裝置：** 交給虛擬機的顯示卡或 PCI 裝置，NAS 自己就不能再用。
+
+## 備份其他電腦和虛擬機
+
+在「備份與排程」的「其他電腦」。所有備份都會加密並去除重複的資料，第二次以後只存有變動的部分。
+
+**Linux 和 Windows 電腦：** 按「新增電腦」，把畫面上的指令貼到那台電腦執行一次。之後代理程式會依排程備份，也會自己更新。電腦要連得到 NAS 的 5510 連接埠。
+
+**虛擬化主機：** 按「新增虛擬化主機」。NAS 用 SSH 登入主機，執行平台內建的指令，不需要付費的備份 API 授權。
+
+| 平台 | 方式 |
+|---|---|
+| Proxmox VE、KVM、HPE VM Essentials、XCP-ng | 在 NAS 新增主機，或在虛擬機裡裝代理程式 |
+| VMware ESXi（包括免費版）、vSAN | ESXi 可以在 NAS 新增主機；vSAN 請在虛擬機裡裝代理程式 |
+| Hyper-V、Azure Local | 在 NAS 新增主機，或在虛擬機裡裝代理程式 |
+| VergeOS、Nutanix 和其他平台 | 在虛擬機裡裝代理程式 |
+
+**啟動備份的方式：** 排程、在網頁按「立即備份」、在電腦上執行 `nas-agent backup`，或呼叫專用網址（Webhook）。
+
+**還原**
+
+- **檔案：** 按「還原」，選版本後可以下載，或放進共享資料夾。
+- **虛擬機：** 磁碟檔會放進共享資料夾，再匯入到任何平台。
+- **整台電腦：** 按「更多」裡的「還原整台電腦」取得代碼，用 NAS 的安裝隨身碟啟動要還原的主機，按「還原備份的電腦」並貼上代碼。選到的硬碟會全部清空。
+
+**限制**
+
+- 被備份的電腦只能新增備份，不能刪除或改寫舊的備份，所以電腦中了勒索病毒，舊版本仍然在。
+- 還原整台 Linux 電腦時，不會重建加密、RAID、ZFS 和多路徑的磁碟。裡面的檔案仍有備份。
+- 資料庫請先用自己的工具匯出，再讓 NAS 備份，內容才會一致。
+- NAS 的可用空間少於 5 GB 時不會開始備份，會發出警告。
 
 ## 變更硬碟與 RAID／ZFS 模式
 

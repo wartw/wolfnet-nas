@@ -374,7 +374,9 @@ func scheduler() {
 			}
 			for _, h := range view().PCs {
 				if h.Enabled && due(h.Schedule, m) {
-					runPC(h.ID)
+					if err := runPC(h.ID); err != nil {
+						alert("host-"+h.ID, now.Format("0102"), "error", "電腦「"+h.Name+"」沒有備份："+err.Error())
+					}
 				}
 			}
 			if m.Minute() == 0 {

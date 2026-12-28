@@ -105,10 +105,10 @@ func (s *State) pc(id string) *PC {
 // room refuses new data before the volume is so full that nothing works.
 func (h PC) room(n int64) error {
 	if !isMounted("/" + h.Volume) {
-		return errors.New("the volume is not there")
+		return errors.New("NAS 的儲存空間沒有掛載")
 	}
 	if freeSpace("/"+h.Volume)-n < 5<<30 {
-		return errors.New("the NAS is full")
+		return errors.New("NAS 的儲存空間不足，至少要保留 5 GB 可用空間")
 	}
 	return nil
 }
@@ -628,6 +628,17 @@ func (h PC) call(r link.Report, from string) link.Orders {
 }
 
 func (h PC) ended(x link.Run) {
+	if strings.Contains(x.Message, "(507)") {
+		if err := h.room(64 << 20); err != nil {
+			x.Message = err.Error()
+			h.live(func(l *pcLive) bool {
+				if l.Last != nil && l.Last.ID == x.ID {
+					l.Last.Message = x.Message
+				}
+				return true
+			})
+		}
+	}
 	key := "host-" + h.ID
 	switch x.State {
 	case "done":
@@ -650,6 +661,9 @@ func runPC(id string) error {
 	h := s.pc(id)
 	if h == nil {
 		return errors.New("找不到這台電腦")
+	}
+	if err := h.room(0); err != nil {
+		return err
 	}
 	if h.Site != nil {
 		return h.startSite()
