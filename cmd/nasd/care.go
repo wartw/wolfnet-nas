@@ -105,6 +105,15 @@ func careSet(name string, f func(*Care)) {
 	writeFile(careFile(), string(b), 0o600)
 }
 
+func careForget(name string) {
+	careMu.Lock()
+	defer careMu.Unlock()
+	m := careRead()
+	delete(m, name)
+	b, _ := json.Marshal(m)
+	writeFile(careFile(), string(b), 0o600)
+}
+
 func stopWanted(name string) bool {
 	careMu.Lock()
 	defer careMu.Unlock()

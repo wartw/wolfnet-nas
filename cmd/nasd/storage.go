@@ -968,6 +968,7 @@ func deleteVolume(name string) (*Job, error) {
 			}
 			run("systemctl", "daemon-reload")
 		}
+		careForget(name) // the name can be used again
 		run("chattr", "-i", "/"+name)
 		os.Remove("/" + name)
 		for _, d := range all {
