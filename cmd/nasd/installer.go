@@ -396,10 +396,13 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 			in(false, "grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--no-nvram")
 		}
 	}
+	if err := writeFile(target+rootKernel, rootKernelConf, 0o644); err != nil {
+		return err
+	}
 	if err := in(true, "update-grub"); err != nil {
 		return err
 	}
-	if b, _ := os.ReadFile(target + "/boot/grub/grub.cfg"); !strings.Contains(string(b), "initrd") {
+	if b, _ := os.ReadFile(target + "/boot/grub/grub.cfg"); !strings.Contains(string(b), "initrd") || strings.Contains(string(b), "root=ZFS=/") || q.Mode == "zfs" && !strings.Contains(string(b), "root=ZFS="+sysPool+"/") {
 		return errors.New("開機選單沒有建立成功")
 	}
 	stateDir = target + "/var/lib/nasd"
@@ -409,6 +412,12 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 
 const stateFile = "/var/lib/nasd/state.json"
 
+// zfsRoot runs the script in $t. GRUB cannot read the name of a pool with new
+// features, and without it the system does not find its root.
+const zfsRoot = `sh "$t" > "$t.out"
+sed 's|root=ZFS=/|root=ZFS=nas-system/|' "$t.out"
+`
+
 const zfsGrub = "/etc/grub.d/09_nas_zfs"
 
 // 10_linux steps aside for ZFS when Ubuntu's 10_linux_zfs lies next to it.
@@ -417,10 +426,9 @@ const zfsGrubScript = `#!/bin/sh
 set -e
 [ ! -e /etc/grub.d/09_nas ] || exit 0
 t=$(mktemp)
-trap 'rm -f "$t"' EXIT
+trap 'rm -f "$t" "$t.out"' EXIT
 cat /etc/grub.d/10_linux > "$t"
-sh "$t"
-`
+` + zfsRoot
 
 // installPlan is the network of the new system. A fixed address goes to the
 // first port that has a cable; the others ask a DHCP server.
