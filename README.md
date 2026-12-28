@@ -104,9 +104,9 @@ sudo apt install ./wolfnet-nas_0.7.0_amd64.deb
 | 虛擬機網路：NAT，或直接使用家裡的網路（橋接） | Virtual Switch | 已測試；macvtap 直接連線未測試 |
 | 把顯示卡、USB、PCI 裝置交給虛擬機（直通） | （DSM 只有 USB） | **未測試，需要實體裝置** |
 | 顯示卡：安裝 NVIDIA 驅動，讓 Docker 應用使用 NVIDIA、AMD、Intel 顯示卡 | （部分機種） | **未測試，需要實體顯示卡** |
-| 備份其他 Linux 電腦，還原檔案或整台電腦 | Active Backup for Business | @LINUX@ |
+| 備份其他 Linux 電腦，還原檔案或整台電腦 | Active Backup for Business | 已測試，用 Ubuntu 24.04（UEFI）備份，並還原到較大的空硬碟後正常開機；BIOS 開機、LVM 和其他發行版未測試 |
 | 備份其他 Windows 電腦（磁碟映像或資料夾） | Active Backup for Business | **未測試**，代理程式可以編譯，還沒在 Windows 上跑過 |
-| 備份 KVM、HPE VM Essentials 的虛擬機 | Active Backup for Business | @KVM@ |
+| 備份 KVM、HPE VM Essentials 的虛擬機 | Active Backup for Business | 已測試一般的 KVM，開機和關機的虛擬機還原後內容相同；HPE VM Essentials 未測試 |
 | 備份 VMware ESXi、Hyper-V、Proxmox VE、XCP-ng 的虛擬機 | Active Backup for Business | **未測試**，需要各平台的主機 |
 | 系統監控、記錄、Email 與 Webhook 通知 | 資源監控、通知 | 監控和記錄已測試，通知未測試 |
 
