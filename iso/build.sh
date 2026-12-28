@@ -22,7 +22,7 @@ echo "== Ubuntu"
 # 沒有任何可以登入的帳號。相依套件的服務在這裡不能啟動
 mmdebstrap --variant=minbase --components=main,restricted,universe \
   ${APT_PROXY:+--aptopt="Acquire::https::Proxy \"$APT_PROXY\""} \
-  --include=ubuntu-minimal,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,netplan.io,iproute2,kmod,tzdata,linux-image-generic,linux-firmware,intel-microcode,amd64-microcode,zfs-initramfs,mdadm,squashfs-tools,initramfs-tools,zstd,needrestart,ubuntu-release-upgrader-core,ca-certificates,python3-apt \
+  --include=ubuntu-minimal,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,netplan.io,iproute2,kmod,tzdata,linux-image-generic,linux-firmware,intel-microcode,amd64-microcode,zfs-initramfs,mdadm,squashfs-tools,initramfs-tools,zstd,needrestart,ubuntu-release-upgrader-core,ca-certificates,python3-apt,efibootmgr \
   --aptopt='Apt::Install-Recommends "false"' \
   --customize-hook='printf "#!/bin/sh\nexit 101\n" > "$1/usr/sbin/policy-rc.d"; chmod 755 "$1/usr/sbin/policy-rc.d"' \
   "$SUITE" "$R" \
