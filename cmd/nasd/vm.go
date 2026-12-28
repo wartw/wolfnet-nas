@@ -1264,6 +1264,13 @@ func addISO(vol, from string) (*Job, error) {
 	if !reISO.MatchString(name) {
 		return nil, errors.New("檔名要以 .iso 或 .img 結尾")
 	}
+	if !web {
+		f, err := openShared(from)
+		if err != nil {
+			return nil, err
+		}
+		f.Close()
+	}
 	to := path.Join(isoDir(vol), name)
 	if _, err := os.Stat(to); err == nil {
 		return nil, errors.New("已經有同名的映像檔")
