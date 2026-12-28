@@ -9,7 +9,7 @@ class NAS:
     def raw(s, method, path, data=None, headers=None):
         r = urllib.request.Request(BASE + path, data=data, method=method, headers={"X-NAS": "1", **(headers or {})})
         try:
-            with s.o.open(r, timeout=120) as f: return f.status, f.read(), f.headers
+            with s.o.open(r, timeout=400) as f: return f.status, f.read(), f.headers
         except urllib.error.HTTPError as e: return e.code, e.read(), e.headers
     def __call__(s, path, body=None, method=None, ok=True):
         c, b, _ = s.raw(method or ("GET" if body is None else "POST"), "/api/" + urllib.parse.quote(path, safe="/?&=%"), None if body is None else json.dumps(body).encode())
