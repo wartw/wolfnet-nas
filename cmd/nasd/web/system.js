@@ -163,9 +163,9 @@ export function care(b, ctx) {
     const wd = () => days.map((d, i) => [String(i), '星期' + d]), hr = [...Array(24).keys()].map(i => [String(i), two(i) + ':00']);
     return [head('檢查與最佳化', btn('立即檢查全部', () => job(api('care/check', {})), 'main'), btn('立即最佳化', () => job(api('care/tidy', {})))),
       names.length ? h('div', { class: 'cards' }, names.map(n => { const r = results[n] || {}, t = r.running ? ['檢查中', 'warn'] : careTag[r.state] || ['還沒檢查過', '']; return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, n), tag(...t)),
-        !r.running && r.msg && h('p', { class: 'small break' }, r.msg), h('div', { class: 'small dim' }, r.running ? '開始：' + when(r.start) : when(r.end) ? '上次檢查：' + when(r.end) : ''),
+        !r.running && r.msg && h('p', { class: 'small break' }, r.msg), h('div', { class: 'small dim' }, r.running ? '開始：' + when(r.start) : r.end && when(r.end) ? '上次檢查：' + when(r.end) : ''),
         !r.running && r.files?.length > 0 && h('details', { open: true }, h('summary', {}, '損壞的檔案（' + r.files.length + '）'), h('div', { class: 'small break' }, r.files.map(f => h('div', {}, f)))),
-        when(r.tidied) && h('div', { class: 'small dim break' }, '上次最佳化：' + when(r.tidied) + '。' + r.tidyMsg),
+        r.tidied && when(r.tidied) && h('div', { class: 'small dim break' }, '上次最佳化：' + when(r.tidied) + '。' + r.tidyMsg),
         r.running && h('div', {}, btn('停止檢查', async () => { await api('care/stop', { name: n }); toast('正在停止'); again(); }, 'sm'))); })) : empty('還沒有儲存空間。'),
       h('div', { class: 'cards' }, h('div', { class: 'card' }, h('h3', {}, '自動檢查'), h('p', { class: 'small dim' }, '讀出全部資料，核對校驗碼和同位元，能修的自動修復。發現問題會通知你。檢查時仍可使用，只是比較慢，大容量硬碟可能要一天以上。'),
         h('div', {}, c.noCheck ? '已關閉' : (c.every === 1 ? '每個月' : '每 ' + c.every + ' 個月') + '第一個星期' + days[c.checkDow] + ' ' + two(c.checkHour) + ':00')),

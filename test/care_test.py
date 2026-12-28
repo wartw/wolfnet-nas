@@ -1,6 +1,8 @@
 """Checks and optimisation of volumes, and the settings of the machine. Wipes disks: VM only."""
 from nasapi import *
-import time, json
+import json, os, subprocess, time
+VM = os.environ.get("NAS_VM", "/tmp/vm") + "/s.sh"
+def vm(c): r = subprocess.run([VM, c], capture_output=True, text=True, stdin=subprocess.DEVNULL); return r.stdout + r.stderr
 n = NAS(); n("login", {"name": "amy", "password": "amy-pass-123"})
 free = [d for d in n("disks") if d["use"] in ("free", "foreign") and d["size"] < 4e9]; print("free", len(free))
 def result(v): return n("care")["results"].get(v, {})

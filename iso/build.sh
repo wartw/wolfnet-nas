@@ -35,6 +35,7 @@ for m in proc sys; do mountpoint -q "$R/$m" || mount -t ${m/sys/sysfs} $m "$R/$m
 rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"
 if [ -n "${APT_PROXY:-}" ]; then echo "Acquire::https::Proxy \"$APT_PROXY\";" > "$R/etc/apt/apt.conf.d/00build"; fi
 inroot() { chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive "$@"; }
+inroot apt-get update -q
 inroot apt-get install -y -q --no-install-recommends /root/nas.deb
 inroot systemctl enable systemd-networkd systemd-resolved systemd-timesyncd ssh
 inroot passwd -l root
