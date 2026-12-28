@@ -533,16 +533,15 @@ func (n *pcSource) files(v link.Version, q pcRestore, log func(string)) (err err
 		}
 	}
 	run("udevadm", "settle", "--timeout=30")
-	for _, d := range []string{"/etc/lvm/backup", "/etc/lvm/archive"} {
-		run("mount", "-t", "tmpfs", "tmpfs", d)
-	}
+	// The system of the stick cannot be written, and LVM keeps copies in /etc.
+	noCopy := []string{"--config", "backup { backup=0 archive=0 }"}
 	for _, g := range p.groups {
 		if !reLVMName.MatchString(g.Name) || g.Extent < 1 {
 			return errors.New("備份裡的 LVM 資料不正確")
 		}
-		a := []string{"vgcreate", "-y", "-s", fmt.Sprint(g.Extent, "b"), g.Name}
+		a := append([]string{"vgcreate"}, append(noCopy, "-y", "-s", fmt.Sprint(g.Extent, "b"), g.Name)...)
 		for _, v := range g.PVs {
-			if _, err := run("pvcreate", "-y", "-ff", at[v]); err != nil {
+			if _, err := run("pvcreate", append(noCopy, "-y", "-ff", at[v])...); err != nil {
 				return err
 			}
 			a = append(a, at[v])
@@ -554,7 +553,7 @@ func (n *pcSource) files(v link.Version, q pcRestore, log func(string)) (err err
 			if !reLVMName.MatchString(v.Name) || v.Size < 1 {
 				continue
 			}
-			if _, err := run("lvcreate", "-y", "-W", "y", "-Z", "y", "-L", fmt.Sprint(v.Size, "b"), "-n", v.Name, g.Name); err != nil {
+			if _, err := run("lvcreate", append(noCopy, "-y", "-W", "y", "-Z", "y", "-L", fmt.Sprint(v.Size, "b"), "-n", v.Name, g.Name)...); err != nil {
 				return fmt.Errorf("建立 LVM 磁碟失敗：%w", err)
 			}
 			at[v.Path] = "/dev/" + g.Name + "/" + v.Name
