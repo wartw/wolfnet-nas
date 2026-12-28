@@ -616,7 +616,7 @@ func (n *pcSource) files(v link.Version, q pcRestore, log func(string)) (err err
 	if err := c.Start(); err != nil {
 		return err
 	}
-	dec, last := json.NewDecoder(out), time.Now()
+	dec, last, full := json.NewDecoder(out), time.Now(), false
 	for {
 		var m struct {
 			Type string  `json:"message_type"`
@@ -628,7 +628,12 @@ func (n *pcSource) files(v link.Version, q pcRestore, log func(string)) (err err
 		}
 		if m.Type == "status" && time.Since(last) > 15*time.Second {
 			last = time.Now()
-			log(fmt.Sprintf("  %.0f%%\n", m.Done*100))
+			if m.Done < 1 {
+				log(fmt.Sprintf("  %.0f%%\n", m.Done*100))
+			} else if !full {
+				full = true
+				log("設定檔案的權限和時間\n")
+			}
 		}
 	}
 	if err := c.Wait(); err != nil {

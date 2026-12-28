@@ -64,7 +64,9 @@ func (r *rescue) pcTool(q pcRestore, log func(string), args ...string) (string, 
 	s.Buffer(nil, 64<<20)
 	for s.Scan() {
 		if log != nil {
-			log(s.Text() + "\n")
+			if s.Text() != "" {
+				log(s.Text() + "\n")
+			}
 		} else {
 			all.WriteString(s.Text() + "\n")
 		}
