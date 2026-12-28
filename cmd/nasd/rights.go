@@ -205,32 +205,30 @@ func renameUser(from, to string) error {
 	}
 	resetWorkers()
 	run("pkill", "-KILL", "-U", from)
+	// Samba numbers its accounts after the Linux ones, so the old entry has to
+	// go first: two with the same number are refused. That needs the old name.
+	if _, err := run("smbpasswd", "-x", from); err != nil {
+		return err
+	}
 	if _, err := run("usermod", "-l", to, from); err != nil {
+		put(from)
 		return err
 	}
 	undo := func(err error) error {
 		run("groupmod", "-n", from, to)
 		run("usermod", "-l", from, to)
+		put(from)
 		return err
 	}
 	if _, err := run("groupmod", "-n", to, from); err != nil {
 		return undo(err)
 	}
-	// Samba numbers its accounts after the Linux ones, so the old entry has to
-	// go first: two with the same number are refused.
-	if _, err := run("smbpasswd", "-x", from); err != nil {
-		return undo(err)
-	}
 	if err := put(to); err != nil {
-		err = undo(err)
-		put(from)
-		return err
+		return undo(err)
 	}
 	if err := update(func(s *State) error { s.renameUser(from, to); return nil }); err != nil {
 		run("smbpasswd", "-x", to)
-		err = undo(err)
-		put(from)
-		return err
+		return undo(err)
 	}
 	dropSessions(from, "")
 	resetWorkers()
