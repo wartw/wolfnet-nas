@@ -239,6 +239,8 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 	}
 	if q.Mode != "single" {
 		log("建立鏡像\n")
+		// The first sync has time until the NAS runs; copying comes first.
+		os.WriteFile("/proc/sys/dev/raid/speed_limit_max", []byte("2000"), 0o644)
 		if err := mirror("nas-boot", 3); err != nil {
 			return err
 		}

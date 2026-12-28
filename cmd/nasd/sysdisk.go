@@ -84,7 +84,7 @@ func systemMirror() sysMirror {
 		if a.Degraded > 0 {
 			m.Health = "degraded"
 		}
-		if a.Degraded > 0 && a.Action == "recover" {
+		if a.Degraded > 0 && a.Action == "recover" || a.Action == "resync" {
 			m.Progress = max(m.Progress, a.Progress, 0)
 		}
 		if a.Name == "nas-root" {
