@@ -49,7 +49,8 @@ func (r *rescue) pcTool(q pcRestore, log func(string), args ...string) (string, 
 	}
 	b, _ := json.Marshal(q)
 	c := exec.Command("chroot", append([]string{fullRoot, "/opt/nas/bin/nasd", "pc-restore"}, args...)...)
-	c.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C.UTF-8", "HOME=/tmp"}
+	// udev of the small system has no rules for LVM, so LVM makes its devices itself.
+	c.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C.UTF-8", "HOME=/tmp", "DM_DISABLE_UDEV=1"}
 	c.Stdin = bytes.NewReader(b)
 	var e, all strings.Builder
 	c.Stderr = &e
@@ -72,7 +73,10 @@ func (r *rescue) pcTool(q pcRestore, log func(string), args ...string) (string, 
 		}
 	}
 	if err := c.Wait(); err != nil {
-		if m := lastLine(e.String()); m != "" {
+		if m := strings.TrimSpace(e.String()); m != "" {
+			if len(m) > 1500 {
+				m = "…" + strings.ToValidUTF8(m[len(m)-1500:], "")
+			}
 			return "", errors.New(strings.TrimPrefix(m, "nasd: "))
 		}
 		return "", err

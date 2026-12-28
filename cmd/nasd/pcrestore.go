@@ -555,7 +555,7 @@ func (n *pcSource) files(v link.Version, q pcRestore, log func(string)) (err err
 				continue
 			}
 			if _, err := run("lvcreate", "-y", "-W", "y", "-Z", "y", "-L", fmt.Sprint(v.Size, "b"), "-n", v.Name, g.Name); err != nil {
-				return fmt.Errorf("LVM 空間不夠：%w", err)
+				return fmt.Errorf("建立 LVM 磁碟失敗：%w", err)
 			}
 			at[v.Path] = "/dev/" + g.Name + "/" + v.Name
 		}
