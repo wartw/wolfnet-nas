@@ -26,7 +26,7 @@ if w == "users":
     c, j = b("me/name", {"name": "eve", "password": "bob-pass-123"}, ok=False); check("name in use", c != 200, j); c, j = b("me/name", {"name": "robert", "password": "bob-pass-123"}, ok=False); check("renames themself", c == 200, j)
     check("old session ends", b("links", ok=False)[0] == 401); check("old name gone", as_("bob") is None); b = as_("robert", "bob-pass-123"); check("new name, old password", b)
     check("same number", vm("id -u robert") == u0); check("still in the group", "team" in vm("id -nG robert")); r = smb("robert", "bob-pass-123", "docs", "get a -"); check("SMB with the new name", "hello" in r, r); check("SMB old name refused", "LOGON_FAILURE" in smb("bob", "bob-pass-123", "docs"))
-    check("file still theirs", b.raw("GET", "/api/files/get?path=/docs/a")[1] == b"hello"); check("SFTP password works", "docs" in vm("apt-get install -y -q sshpass >/dev/null 2>&1; echo ls | sshpass -p bob-pass-123 sftp -oStrictHostKeyChecking=no robert@127.0.0.1"))
+    check("file still theirs", b.raw("GET", "/api/files/get?path=/docs/a")[1] == b"hello"); check("SFTP password works", "docs" in vm("which sshpass >/dev/null || apt-get install -y -q sshpass >/dev/null; echo ls | sshpass -p bob-pass-123 sftp -oStrictHostKeyChecking=no robert@127.0.0.1"))
     n("users/robert/rename", {"name": "bob"}); check("admin renames back", as_("bob")); n("groups/team/rename", {"name": "crew"}); check("group renamed", n("shares")[0]["perms"].get("g:crew") == "rw" and as_("bob").raw("GET", "/api/files/get?path=/docs/a")[0] == 200, n("shares")[0]["perms"])
     # delegated administration
     n("groups", {"create": True, "name": "helpdesk", "members": ["dan"], "manage": ["users", "monitor"], "access": {}}); d = as_("dan")

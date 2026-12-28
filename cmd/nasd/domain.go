@@ -578,6 +578,7 @@ func joinDomain(log func(string), q JoinReq) error {
 	default:
 		return errors.New("網域類型不正確")
 	}
+	aptHeal(log)
 	log("安裝需要的套件\n")
 	if _, err := runOpt(cmdOpt{Timeout: 20 * time.Minute, Log: log, Env: []string{"DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l"}}, "apt-get", append([]string{"-o", "DPkg::Lock::Timeout=600", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...); err != nil {
 		return err

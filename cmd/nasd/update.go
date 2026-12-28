@@ -277,6 +277,7 @@ func parseApt(out string) []aptPkg {
 var aptOpts = []string{"-y", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
 
 func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
+	aptHeal(log)
 	if _, err := runOpt(cmdOpt{Timeout: 20 * time.Minute, Log: log}, "apt-get", "update", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "APT::Update::Error-Mode=any"); err != nil {
 		return nil, err
 	}
@@ -317,15 +318,42 @@ func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
 // aptRun works outside nasd's own service, so that restarting nasd cannot
 // interrupt a package in the middle of its installation.
 func aptRun(log func(string), args ...string) error {
+	return pkgRun(log, append(append([]string{"apt-get"}, aptOpts...), args...)...)
+}
+
+func pkgRun(log func(string), args ...string) error {
 	a := []string{"--quiet", "--wait", "--collect", "--pipe", "--unit=nas-apt-" + randHex(3), "--setenv=DEBIAN_FRONTEND=noninteractive", "--setenv=NEEDRESTART_MODE=a", "--setenv=LC_ALL=C.UTF-8"}
 	for _, k := range []string{"http_proxy", "https_proxy"} {
 		if v := os.Getenv(k); v != "" {
 			a = append(a, "--setenv="+k+"="+v)
 		}
 	}
-	a = append(append(a, "apt-get"), aptOpts...)
 	_, err := runOpt(cmdOpt{Timeout: 3 * time.Hour, Log: log}, "systemd-run", append(a, args...)...)
 	return err
+}
+
+// aptBroken tells whether an earlier installation was cut off, for example by
+// a power cut. apt refuses all work until that is finished.
+func aptBroken() bool {
+	fs, _ := filepath.Glob("/var/lib/dpkg/updates/[0-9]*")
+	out, err := run("dpkg", "--audit")
+	return len(fs) > 0 || err != nil || strings.TrimSpace(out) != ""
+}
+
+// aptHeal finishes such an installation. When it cannot, the apt call that
+// follows reports why, so errors only go to the log. If another apt is at
+// work, dpkg finds its lock taken and changes nothing.
+func aptHeal(log func(string)) {
+	if !aptBroken() {
+		return
+	}
+	log("上次的套件安裝被中斷，先把它完成\n")
+	if err := pkgRun(log, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
+		log(err.Error() + "\n")
+	}
+	if err := aptRun(log, "-f", "install"); err != nil {
+		log(err.Error() + "\n")
+	}
 }
 
 // kernelExtras makes sure the next kernel also has the modules for iSCSI,

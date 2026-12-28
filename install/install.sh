@@ -14,6 +14,8 @@ for b in nasd versitygw rclone lego; do [ -x "bin/$b" ] || die "安裝檔不完�
 
 echo "== 安裝系統套件（需要幾分鐘）"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+# 上次安裝若因斷電等原因中斷，要先完成，否則 apt 會拒絕執行
+DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a
 apt-get update -q
 apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends \
   mdadm lvm2 gdisk parted xfsprogs btrfs-progs zfsutils-linux zfs-zed smartmontools \
