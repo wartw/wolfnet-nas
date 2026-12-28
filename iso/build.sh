@@ -31,16 +31,16 @@ cp "$DEB" "$R/root/nas.deb"
 mount --bind /dev "$R/dev"; mount -t devpts devpts "$R/dev/pts"; mount -t proc proc "$R/proc"; mount -t sysfs sysfs "$R/sys"
 rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"
 if [ -n "${APT_PROXY:-}" ]; then echo "Acquire::https::Proxy \"$APT_PROXY\";" > "$R/etc/apt/apt.conf.d/00build"; fi
-in() { chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive "$@"; }
-in apt-get install -y -q --no-install-recommends /root/nas.deb
-in systemctl enable systemd-networkd systemd-resolved systemd-timesyncd ssh
-in passwd -l root
+inroot() { chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive "$@"; }
+inroot apt-get install -y -q --no-install-recommends /root/nas.deb
+inroot systemctl enable systemd-networkd systemd-resolved systemd-timesyncd ssh
+inroot passwd -l root
 KREL=$(ls "$R/lib/modules" | sort -V | tail -1)
-in /opt/nas/bin/nasd rescue-initrd "$KREL" /root/initrd
+inroot /opt/nas/bin/nasd rescue-initrd "$KREL" /root/initrd
 mv "$R/root/initrd" "$I/nas/initrd"; cp "$R/boot/vmlinuz-$KREL" "$I/nas/vmlinuz"
 
 echo "== 壓縮"
-in apt-get clean
+inroot apt-get clean
 rm -rf "$R"/root/nas.deb "$R"/var/lib/apt/lists/* "$R"/tmp/* "$R"/var/tmp/* "$R"/etc/ssh/ssh_host_* "$R"/etc/apt/apt.conf.d/{00build,99mmdebstrap} "$R"/usr/sbin/policy-rc.d "$R"/boot/initrd.img-* "$R"/var/lib/nasd/state.json "$R"/etc/hostname "$R"/etc/ssl/private/ssl-cert-snakeoil.key "$R"/var/cache/debconf/*-old
 : > "$R/etc/machine-id"; rm -f "$R/var/lib/dbus/machine-id" "$R/etc/resolv.conf"
 ln -s ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
@@ -72,7 +72,7 @@ mcopy -i "$W/efi.img" "$I"/EFI/boot/*.efi ::/EFI/boot/; mcopy -i "$W/efi.img" "$
 # BIOS
 grub-mkimage -O i386-pc-eltorito -p /boot/grub -o "$I/boot/grub/i386-pc/eltorito.img" biosdisk iso9660 part_msdos part_gpt fat normal linux search search_label configfile all_video echo test
 { [ ! -f LICENSE ] || cp LICENSE "$I/"; cp "$R/usr/lib/wolfnet-nas/THIRD-PARTY.txt.gz" "$I/"; }
-in_pkgs=$(chroot "$R" dpkg-query -W -f '${Package} ${Version} ${source:Package}\n'); printf '%s\n' "$in_pkgs" > "$I/PACKAGES.txt"
+pkgs=$(chroot "$R" dpkg-query -W -f '${Package} ${Version} ${source:Package}\n'); printf '%s\n' "$pkgs" > "$I/PACKAGES.txt"
 rm -f "$OUT"
 xorriso -as mkisofs -quiet -r -V $LABEL -J -joliet-long -iso-level 3 \
   --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img --protective-msdos-label -partition_offset 16 --mbr-force-bootable \
