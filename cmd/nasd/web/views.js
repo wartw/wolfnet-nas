@@ -5,7 +5,7 @@ import { machines, devices } from './vm.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
-export const tr = (...c) => h('tr', {}, c.map(x => x?.act ? h('td', { class: 'act' }, x.act) : h('td', {}, x)));
+export const tr = (...c) => h('tr', {}, c.map(x => x && typeof x === 'object' && 'act' in x ? h('td', { class: 'act' }, x.act) : h('td', {}, x)));
 const meter = p => h('div', { class: 'meter' + (p > 95 ? ' bad' : p > 85 ? ' warn' : ''), role: 'meter', 'aria-valuenow': Math.round(p), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': '已使用' }, h('i', { style: 'width:' + Math.min(100, p) + '%' }));
 export const head = (t, ...b) => h('div', { class: 'row between' }, h('h2', {}, t), h('div', { class: 'row' }, b));
 export const empty = t => h('p', { class: 'note' }, t);
