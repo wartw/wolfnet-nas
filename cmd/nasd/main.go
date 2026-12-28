@@ -426,6 +426,19 @@ func routes() http.Handler {
 		audit(c, "變更自動檢查與最佳化的設定")
 		return done(update(func(s *State) error { s.Care = q; return nil }))
 	})
+	get("health", true, func(*call) (any, error) { return view().Health.orDefault(), nil })
+	post("health", true, func(c *call) (any, error) {
+		var q HealthConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		q.Set = true
+		if err := q.check(); err != nil {
+			return nil, err
+		}
+		audit(c, "變更硬碟風險門檻")
+		return done(update(func(s *State) error { s.Health = q; return nil }))
+	})
 	post("care/check", true, func(*call) (any, error) { return startJob("檢查所有資料", checkAll), nil })
 	post("care/tidy", true, func(*call) (any, error) { return startJob("最佳化", tidyAll), nil })
 	post("care/stop", true, func(c *call) (any, error) {

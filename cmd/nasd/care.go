@@ -552,6 +552,14 @@ func checkAll(log func(string)) error {
 			errs = append(errs, fmt.Errorf("%s：%w", t.Name, err))
 		}
 	}
+	// The long test also reads the parts that no volume uses. Disks do it by
+	// themselves over some hours; the result shows up in the health of the disk.
+	ds, _ := listDisks()
+	for _, d := range ds {
+		if d.Smart.OK != nil {
+			run("smartctl", "-t", "long", d.Path)
+		}
+	}
 	return errors.Join(errs...)
 }
 

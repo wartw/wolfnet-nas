@@ -42,13 +42,13 @@ function volumes(body, ctx) {
   });
   ctx.every(10000, again);
 }
+const verdict = { ok: ['健康', 'ok'], watch: ['需要留意', 'warn'], bad: ['有故障風險', 'bad'], unknown: ['無 SMART', ''] };
 function disk(d) {
-  const bad = d.smart.ok === false || d.smart.pending > 0 || d.smart.reallocated > 0;
-  return h('div', { class: 'bay ' + (bad ? 'bad' : d.use) }, h('div', { class: 'row between' }, h('b', {}, d.name), h('span', { class: 'num' }, bytes(d.size))),
+  return h('div', { class: 'bay ' + (d.health.level === 'bad' ? 'bad' : d.use) }, h('div', { class: 'row between' }, h('b', {}, d.name), h('span', { class: 'num' }, bytes(d.size))),
     h('div', { class: 'small break' }, d.model || '未知型號'), h('div', { class: 'small dim break' }, d.serial),
     h('div', { class: 'small' }, (d.ssd ? 'SSD' : 'HDD') + (d.smart.temp ? '，' + d.smart.temp + '°C' : '')),
-    h('div', { class: 'row', style: 'margin-top:4px' }, tag(useName(d)), d.smart.ok == null ? tag('無 SMART') : bad ? tag('異常', 'bad') : tag('健康', 'ok')),
-    bad && h('div', { class: 'small' }, '壞軌：已重配置 ' + d.smart.reallocated + '，待處理 ' + d.smart.pending));
+    h('div', { class: 'row', style: 'margin-top:4px' }, tag(useName(d)), tag(...verdict[d.health.level])),
+    d.health.level !== 'unknown' && d.health.why.map(w => h('div', { class: 'small' }, w)));
 }
 function volume(v, free, again) {
   const [t, c] = health[v.health], can = a => v.actions.includes(a), p = v.size ? v.used / v.size * 100 : 0;

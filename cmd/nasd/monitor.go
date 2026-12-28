@@ -10,6 +10,7 @@ import (
 	"net/smtp"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -350,20 +351,19 @@ func healthLoop() {
 			alert("full:"+v.Name, full, "warn", m)
 		}
 		if ds, err := listDisks(); err == nil {
+			rememberSmart(ds)
 			for _, d := range ds {
-				bad := ""
-				switch {
-				case d.Smart.OK != nil && !*d.Smart.OK:
-					bad = fmt.Sprintf("硬碟 %s（%s）SMART 檢查不合格，可能即將故障", d.Name, d.Serial)
-				case d.Smart.Pending > 0 || d.Smart.Reallocated > 0:
-					bad = fmt.Sprintf("硬碟 %s（%s）有損壞磁區：重新配置 %d、待處理 %d", d.Name, d.Serial, d.Smart.Reallocated, d.Smart.Pending)
+				h := d.Health
+				if h.Level == "bad" {
+					msg := fmt.Sprintf("硬碟 %s（%s）有故障風險，請備份並盡快更換：%s", d.Name, d.Serial, strings.Join(h.Why, "、"))
+					alert("smart:"+d.ID, msg, "error", msg)
+				} else if h.Level == "watch" {
+					// The temperature changes all the time, so it is not part of the key.
+					key := strings.Join(slices.DeleteFunc(slices.Clone(h.Why), func(s string) bool { return strings.HasPrefix(s, "溫度") }), "、")
+					alert("smart:"+d.ID, "watch"+key, "warn", fmt.Sprintf("硬碟 %s（%s）需要留意：%s", d.Name, d.Serial, strings.Join(h.Why, "、")))
+				} else {
+					alert("smart:"+d.ID, "", "", "")
 				}
-				alert("smart:"+d.ID, bad, "warn", bad)
-				hot := ""
-				if d.Smart.Temp >= 60 {
-					hot = fmt.Sprintf("硬碟 %s 溫度過高", d.Name)
-				}
-				alert("temp:"+d.ID, hot, "warn", hot)
 			}
 		}
 		time.Sleep(time.Minute)

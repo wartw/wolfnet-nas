@@ -200,6 +200,7 @@ type State struct {
 	Domain   Domain            `json:"domain"`
 	Care     CareConf          `json:"care"`
 	Sys      SysConf           `json:"sys"`
+	Health   HealthConf        `json:"health"`
 }
 
 var (

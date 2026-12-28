@@ -159,7 +159,7 @@ export function machine(b) {
 // ---- care of the volumes ----
 const careTag = { ok: ['資料完整', 'ok'], fixed: ['需要留意', 'warn'], bad: ['有資料損壞', 'bad'], skipped: ['沒有完成', 'warn'] };
 export function care(b, ctx) {
-  const draw = live(b, () => api('care'), ({ conf: c, names, results }, again) => {
+  const draw = live(b, async () => { const [a, t] = await Promise.all([api('care'), api('health')]); return { ...a, t }; }, ({ conf: c, names, results, t }, again) => {
     const wd = () => days.map((d, i) => [String(i), '星期' + d]), hr = [...Array(24).keys()].map(i => [String(i), two(i) + ':00']);
     return [head('檢查與最佳化', btn('立即檢查全部', () => job(api('care/check', {})), 'main'), btn('立即最佳化', () => job(api('care/tidy', {})))),
       names.length ? h('div', { class: 'cards' }, names.map(n => { const r = results[n] || {}, t = r.running ? ['檢查中', 'warn'] : careTag[r.state] || ['還沒檢查過', '']; return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, n), tag(...t)),
@@ -170,6 +170,9 @@ export function care(b, ctx) {
       h('div', { class: 'cards' }, h('div', { class: 'card' }, h('h3', {}, '自動檢查'), h('p', { class: 'small dim' }, '讀出全部資料，核對校驗碼和同位元，能修的自動修復。發現問題會通知你。檢查時仍可使用，只是比較慢，大容量硬碟可能要一天以上。'),
         h('div', {}, c.noCheck ? '已關閉' : (c.every === 1 ? '每個月' : '每 ' + c.every + ' 個月') + '第一個星期' + days[c.checkDow] + ' ' + two(c.checkHour) + ':00')),
       h('div', { class: 'card' }, h('h3', {}, '自動最佳化'), h('p', { class: 'small dim' }, '回收 SSD 的空閒區塊（TRIM）、整理 Btrfs 的空間配置、調整 RAID 快取，並為每顆硬碟做 SMART 快速檢測。不會搬動或改寫你的檔案內容。'), h('div', {}, c.noTidy ? '已關閉' : '每星期' + days[c.tidyDow] + ' ' + two(c.tidyHour) + ':00'))),
+      h('div', { class: 'card' }, h('h3', {}, '硬碟風險門檻'), h('p', { class: 'small' }, '變更硬碟或模式會大量讀寫，體質不好的硬碟容易在這時故障。所以變更前會重新讀取 SMART 並做快速檢測，達到門檻就不能開始。'),
+        h('ul', { class: 'small' }, ['有讀不出來、無法修正的磁區或讀取錯誤：1 個就不行', '壞磁區在 30 天內還在增加：不行', '已替換的壞磁區：' + t.realloc + ' 個以上不行，少於這個數會警告。新加入的硬碟 1 個都不行', '溫度：' + t.temp + '°C 警告，' + (t.temp + 10) + '°C 不行', 'SSD 壽命：用掉 ' + t.wear + '% 警告，用完就不行'].map(x => h('li', {}, x))),
+        h('p', { class: 'small dim' }, '仍有一部分硬碟會毫無預兆地故障，所以變更前一定要有備份。'), h('div', {}, btn('更改門檻', () => dialog('硬碟風險門檻', [field('已替換的壞磁區達到幾個就不准變更', input('re', t.realloc, { type: 'number', min: 1, max: 1000, required: true })), field('溫度警告（°C）', input('te', t.temp, { type: 'number', min: 40, max: 70, required: true })), field('SSD 壽命警告（%）', input('we', t.wear, { type: 'number', min: 50, max: 100, required: true }))], { ok: '儲存', onok: f => api('health', { realloc: +f.re.value, temp: +f.te.value, wear: +f.we.value }) }).then(again), 'sm'))),
       h('div', {}, btn('更改時間', () => dialog('自動檢查與最佳化', [check('ck', '自動檢查（建議開啟）', !c.noCheck), h('div', { class: 'grid2' }, field('多久一次', select('ev', [['1', '每個月'], ['2', '每 2 個月'], ['3', '每 3 個月'], ['6', '每 6 個月']], String(c.every))), field('當月第一個', select('cd', wd(), String(c.checkDow))), field('時間', select('ch', hr, String(c.checkHour)))),
         check('td', '自動最佳化（建議開啟）', !c.noTidy), h('div', { class: 'grid2' }, field('每週', select('tw', wd(), String(c.tidyDow))), field('時間', select('th', hr, String(c.tidyHour))))],
         { ok: '儲存', onok: f => api('care', { noCheck: !f.ck.checked, every: +f.ev.value, checkDow: +f.cd.value, checkHour: +f.ch.value, noTidy: !f.td.checked, tidyDow: +f.tw.value, tidyHour: +f.th.value }) }).then(again)))];
