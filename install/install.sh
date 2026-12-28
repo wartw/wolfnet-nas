@@ -18,10 +18,17 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 if [ "${1:-}" != --configure ]; then
   echo "== 安裝系統套件（需要幾分鐘）"
   # 上次安裝若因斷電等原因中斷，要先完成，否則 apt 會拒絕執行
-  dpkg --force-confdef --force-confold --configure -a
+  # 別的程式正在安裝套件時，最多等 30 分鐘
+  for i in $(seq 180); do
+    out=$(dpkg --force-confdef --force-confold --configure -a 2>&1) && break
+    [[ $out == *"lock"* ]] || { echo "$out"; exit 1; }
+    [ "$i" = 180 ] && die "等了 30 分鐘，其他程式仍在安裝套件"
+    [ "$i" = 1 ] && echo "其他程式正在安裝套件，等它完成"
+    sleep 10
+  done
   apt-get update -q
   # shellcheck disable=SC2046
-  apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends $(cat packages) "linux-modules-extra-$(uname -r)"
+  apt-get -o DPkg::Lock::Timeout=1800 install -y -q --no-install-recommends $(cat packages) "linux-modules-extra-$(uname -r)"
 elif running && ! dpkg -s "linux-modules-extra-$(uname -r)" >/dev/null 2>&1; then
   # iSCSI 和光纖通道的核心模組跟著核心版本，不能寫在相依套件裡。等 apt 結束後再裝
   systemd-run --quiet --collect --unit=nas-modules /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=1800 install -y -q "linux-modules-extra-$(uname -r)" && systemctl restart nasd' || true

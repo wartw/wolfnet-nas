@@ -55,6 +55,8 @@ func main() {
 		err = applyUpdate(os.Args[2], os.Args[3], os.Args[4])
 	} else if len(os.Args) > 2 && os.Args[1] == "go-back" {
 		err = goBackMain(os.Args[2])
+	} else if len(os.Args) > 1 && os.Args[1] == "start-boot" {
+		err = startBoot(20 * time.Second)
 	} else if len(os.Args) > 1 && os.Args[1] == "fallback" {
 		err = fallback()
 	} else if len(os.Args) > 1 && os.Args[1] == "rescue" {
@@ -467,8 +469,41 @@ func routes() http.Handler {
 
 	get("foreign", true, func(*call) (any, error) { return foreignVolumes(), nil })
 	post("foreign/{id}/adopt", true, func(c *call) (any, error) {
+		var q struct{ Key string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
 		audit(c, "加回儲存空間")
-		return adoptVolume(c.PathValue("id"))
+		return adoptVolume(c.PathValue("id"), q.Key)
+	})
+	post("foreign/{id}/restore", true, func(c *call) (any, error) {
+		var q struct{ Key string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "接回舊 NAS")
+		return restoreNAS(c.PathValue("id"), q.Key)
+	})
+	get("recovery", true, func(*call) (any, error) { return recoveryStatus(), nil })
+	post("recovery", true, func(c *call) (any, error) {
+		var q struct{ Password, Old string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if verify(c.u.Name, q.Password) == nil {
+			return nil, errors.New("你的登入密碼不正確")
+		}
+		audit(c, "建立新的復原金鑰")
+		k, err := newRecovery(q.Old)
+		return map[string]string{"key": k}, err
+	})
+	post("shares/{name}/passphrase", true, func(c *call) (any, error) {
+		var q struct{ Old, New string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更加密密碼 "+c.PathValue("name"))
+		return done(setPassphrase(c.PathValue("name"), q.Old, q.New))
 	})
 
 	// Updates and ransomware guard

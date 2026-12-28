@@ -76,6 +76,9 @@ func systemMirror() sysMirror {
 		return m
 	}
 	for _, a := range as {
+		if len(a.Members) > 0 && !slices.ContainsFunc(a.Members, func(x mdMember) bool { return strings.Contains(x.State, "in_sync") }) {
+			continue // not started; watchSystem sees to it
+		}
 		n, _ := strconv.Atoi(sysStr("/sys/block/" + a.Dev + "/md/raid_disks"))
 		m.Want = max(m.Want, n)
 		for _, x := range a.Members {
@@ -98,7 +101,7 @@ func systemMirror() sysMirror {
 		if err != nil {
 			return m
 		}
-		m.Kind = "zfs"
+		m.Kind, m.Want = "zfs", max(m.Want, 2)
 		z := parseZpool(out, sysPool)
 		for _, x := range mirrorLeaves(out) {
 			d := ""
@@ -330,7 +333,80 @@ func stablePart(d Disk, n int) string {
 	return partOf(d.Path, n)
 }
 
+// startBoot starts the mirror of /boot when a disk of it is missing. Early in
+// the start nothing else does that: the timer meant for it only begins when a
+// disk appears after the system took over from the first stage.
+func startBoot(wait time.Duration) error {
+	for t := time.Now(); ; time.Sleep(time.Second) {
+		found, idle := false, ""
+		ds, _ := filepath.Glob("/sys/block/md*")
+		for _, d := range ds {
+			ms, _ := os.ReadDir(d + "/slaves")
+			if len(ms) == 0 {
+				continue
+			}
+			out, _ := run("mdadm", "--examine", "--export", "/dev/"+ms[0].Name())
+			if !reBootName.MatchString(out) {
+				continue
+			}
+			found = true
+			if s := sysStr(d + "/md/array_state"); s == "inactive" || s == "clear" {
+				idle = "/dev/" + filepath.Base(d)
+			}
+		}
+		if found && idle == "" {
+			return nil
+		}
+		if time.Since(t) >= wait {
+			if idle == "" {
+				return errors.New("找不到開機分割區的鏡像")
+			}
+			_, err := run("mdadm", "--run", idle)
+			return err
+		}
+	}
+}
+
+var reBootName = regexp.MustCompile(`(?m)^MD_NAME=(\S+:)?nas-boot$`)
+
+const bootUnit = `# Written by the NAS installer
+[Unit]
+Description=Start the boot mirror also without one of its disks
+DefaultDependencies=no
+After=systemd-udev-trigger.service
+Before=local-fs-pre.target shutdown.target
+Wants=local-fs-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/nas/bin/nasd start-boot
+TimeoutStartSec=90
+
+[Install]
+WantedBy=local-fs.target
+`
+
+// mountBoot repairs a start that went on without /boot. A kernel update
+// would otherwise write to the wrong place.
+func mountBoot() {
+	b, _ := os.ReadFile("/etc/fstab")
+	if !reBootTab.Match(b) || isMounted("/boot") {
+		return
+	}
+	startBoot(0)
+	if _, err := run("mount", "/boot"); err != nil {
+		alert("boot", err.Error(), "error", "開機分割區沒有掛載，系統更新和下次開機可能失敗："+err.Error())
+		return
+	}
+	run("mount", "/boot/efi")
+	alert("boot", "", "", "")
+}
+
+var reBootTab = regexp.MustCompile(`(?m)^\S+\s+/boot\s`)
+
 func watchSystem() {
+	mountBoot()
 	switch m := systemMirror(); {
 	case m.Kind == "":
 	case m.Health == "degraded":

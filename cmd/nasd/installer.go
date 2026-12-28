@@ -293,7 +293,7 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 	if q.Mode != "zfs" {
 		fstab += id(root) + " / ext4 defaults,errors=remount-ro 0 1\n"
 	}
-	fstab += id(boot) + " /boot ext4 defaults 0 2\n" + id(parts(2)[0]) + " /boot/efi vfat umask=0077,nofail 0 1\n"
+	fstab += id(boot) + " /boot ext4 defaults,nofail,x-systemd.device-timeout=60s 0 2\n" + id(parts(2)[0]) + " /boot/efi vfat umask=0077,nofail 0 1\n"
 	st := State{Services: Services{SMB: true, Workgroup: "WORKGROUP"}, S3: S3Conf{Port: 7070, Region: "us-east-1"}, RootLock: time.Now()}
 	plan := installPlan(q, netPorts())
 	plan.addMACs(macs())
@@ -316,6 +316,12 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 			p, s string
 			m    os.FileMode
 		}{zfsGrub, zfsGrubScript, 0o755})
+	}
+	if q.Mode != "single" {
+		files = append(files, struct {
+			p, s string
+			m    os.FileMode
+		}{unitDir + "/nas-boot-mirror.service", bootUnit, 0o644})
 	}
 	os.MkdirAll(target+filepath.Dir(stateFile), 0o700)
 	for _, f := range files {
@@ -354,6 +360,11 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 			if err := in(true, "dpkg-statoverride", "--update", "--add", "root", "root", "0644", f); err != nil {
 				return err
 			}
+		}
+	}
+	if q.Mode != "single" {
+		if err := in(true, "systemctl", "enable", "nas-boot-mirror.service"); err != nil {
+			return err
 		}
 	}
 	if err := in(true, "ssh-keygen", "-A"); err != nil {

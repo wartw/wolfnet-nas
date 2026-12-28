@@ -1,5 +1,5 @@
 import { h, api, upload, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
-import { network, time, ddns, certs, domain, machine, care } from './system.js';
+import { network, time, ddns, certs, domain, machine, care, recovery } from './system.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
@@ -27,7 +27,7 @@ function menu(body, items) {
 const health = { healthy: ['正常', 'ok'], degraded: ['已降級', 'bad'], rebuilding: ['重建中', 'warn'], changing: ['變更中', 'warn'], failed: ['無法使用', 'bad'] };
 const useName = d => ({ free: '未使用', foreign: '有舊資料', system: '系統碟', volume: d.volume }[d.use]);
 
-function storage(body, ctx) { menu(body, [['儲存空間', b => volumes(b, ctx)], ['檢查與最佳化', b => care(b, ctx)]]); }
+function storage(body, ctx) { menu(body, [['儲存空間', b => volumes(b, ctx)], ['檢查與最佳化', b => care(b, ctx)], ['更換硬體', b => recovery(b)]]); }
 function systemDisks(y, free, again) {
   const swap = () => {
     if (!free.length) return dialog('更換系統硬碟', [h('p', {}, '沒有可用的硬碟。請先裝上新的硬碟，至少 ' + bytes(y.need) + '。')], { cancel: '知道了' });
@@ -47,7 +47,8 @@ function volumes(body, ctx) {
       head('儲存空間', btn('建立儲存空間', () => createVolume(free, l), 'main')),
       v.length ? h('div', { class: 'stack' }, v.map(x => volume(x, free, again))) : empty(free.length ? '還沒有儲存空間。選幾顆硬碟，建立第一個。' : '還沒有儲存空間，也沒有可用的硬碟。'),
       f.length > 0 && [h('h2', {}, '之前的儲存空間'), h('div', { class: 'stack' }, f.map(x => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, x.name), x.locked.length ? tag('有未到期的鎖定', 'warn') : tag('可以加回')), h('div', { class: 'small break' }, '硬碟：' + x.disks.join('、') + (x.shares.length ? '。資料夾：' + x.shares.join('、') : '')),
-        x.locked.length > 0 && h('p', { class: 'small' }, '「' + x.locked.join('、') + '」裡有上鎖的檔案，這些硬碟不能清空。'), x.known ? h('div', {}, btn('加回來', () => confirmBox('加回 ' + x.name + '？', '儲存空間、共享資料夾和裡面的檔案都會恢復。帳號不會恢復，請之後重新設定權限。', '加回來', () => job(api('foreign/' + x.id + '/adopt', {}))), 'main')) : h('p', { class: 'small dim' }, '不是這套系統建立的，無法加回。'))))],
+        x.locked.length > 0 && h('p', { class: 'small' }, '「' + x.locked.join('、') + '」裡有上鎖的檔案，這些硬碟不能清空。'), x.known ? h('div', {}, h('div', { class: 'stack', style: 'gap:8px' }, x.sealed && !v.length && h('p', { class: 'small' }, '這裡有舊 NAS 的設定備份（' + when(x.saved) + '）。有復原金鑰的話，帳號、權限、設定和所有儲存空間可以一次接回。'), h('div', { class: 'row' }, x.sealed && !v.length && btn('整台接回', () => dialog('接回舊 NAS', [h('p', {}, '會恢復舊 NAS 的帳號、權限、設定、應用和儲存空間，加密資料夾也會解鎖。網路設定維持這台目前的。檔案上鎖的期限不變。'), field('復原金鑰', input('k', '', { required: true, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'NAS-XXXXXXX-…' }))], { ok: '接回', onok: f => job(api('foreign/' + x.id + '/restore', { key: f.k.value })) }), 'main'),
+          btn(x.sealed && !v.length ? '只加回儲存空間' : '加回來', () => dialog('加回 ' + x.name + '？', [h('p', {}, '儲存空間、共享資料夾和裡面的檔案都會恢復。帳號不會恢復，請之後重新設定權限。'), x.sealed && !v.length && h('p', { class: 'note' }, '這樣做之後，就不能再用這份備份整台接回。'), field('復原金鑰（選填）', input('k', '', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' }), '填了會順便解鎖加密資料夾。沒有的話，之後用加密密碼解鎖')], { ok: '加回來', onok: f => job(api('foreign/' + x.id + '/adopt', { key: f.k.value })) }), x.sealed && !v.length ? '' : 'main')))) : h('p', { class: 'small dim' }, '不是這套系統建立的，無法加回。'))))],
       y.kind && [h('h2', {}, '系統硬碟'), systemDisks(y, free, again)],
       h('h2', {}, '硬碟'),
       h('div', { class: 'bays' }, d.map(disk)),
@@ -139,7 +140,7 @@ function shares(body, ctx) {
       h('div', { class: 'small dim' }, x.volume + (x.quotaGB ? '，上限 ' + x.quotaGB + ' GB' : '') + (x.nfs.length ? '，NFS' : '') + (x.timeMachine ? '，Time Machine' : '')), x.desc && h('div', { class: 'small break' }, x.desc),
       x.lock.on && h('div', { class: 'small' }, tag('檔案上鎖', 'ok'), ' ' + (x.lock.auto ? '新檔案 ' + x.lock.grace + ' 分鐘沒有變動就鎖 ' + x.lock.days + ' 天' : '手動上鎖')), x.lockLeft > 0 && h('div', { class: 'small' }, '最長的鎖定還有 ' + span(x.lockLeft)),
       h('div', { class: 'row' }, !x.locked && btn('設定', () => editShare(x, v, u, g, boss).then(again), 'sm'), boss && x.snapshot && !x.locked && btn('快照', () => snapshots(x), 'sm'), boss && x.lock.on && btn('操作記錄', () => opLog(x), 'sm'),
-        boss && x.encrypted && (x.locked ? btn('解鎖', () => dialog('解鎖「' + x.name + '」', field('加密密碼', input('p', '', { type: 'password', required: true })), { ok: '解鎖', onok: f => api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: false, passphrase: f.p.value }) }).then(again), 'sm') : btn('上鎖', async () => { await api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: true }); again(); }, 'sm')),
+        boss && x.encrypted && (x.locked ? btn('解鎖', () => dialog('解鎖「' + x.name + '」', field('加密密碼或復原金鑰', input('p', '', { type: 'password', required: true })), { ok: '解鎖', onok: f => api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: false, passphrase: f.p.value }) }).then(again), 'sm') : btn('上鎖', async () => { await api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: true }); again(); }, 'sm')),
         !x.lockLeft && btn('刪除', () => typeToConfirm('刪除「' + x.name + '」？', '裡面的檔案和快照會全部消失，無法復原。', x.name, '刪除', () => del('shares/' + encodeURIComponent(x.name) + '?confirm=' + encodeURIComponent(x.name))).then(again), 'sm bad')))))]);
 }
 function editShare(x, vols, users, groups, boss) {
@@ -293,7 +294,7 @@ const dows = ['日', '一', '二', '三', '四', '五', '六'];
 const plan = s => { const t = String(s.hour).padStart(2, '0') + ':' + String(s.min).padStart(2, '0'); return { manual: '手動', hourly: '每小時 ' + s.min + ' 分', daily: '每天 ' + t, weekly: '每週' + dows[s.dow] + ' ' + t, monthly: '每月 ' + s.dom + ' 日 ' + t }[s.every]; };
 function backup(body) {
   menu(body, [['工作', b => live(b, async () => { const [t, r, s, v] = await Promise.all(['tasks', 'remotes', 'shares', 'volumes'].map(p => api(p))); return { t, r, s, v }; }, (d, again) => [
-    head('備份與排程', btn('新增', () => dialog('要新增哪一種工作？', h('div', { class: 'stack' }, [['snapshot', '同一台 NAS 上保留舊版本，誤刪時幾秒就能還原'], ['backup', '加密並去除重複後存到雲端或另一台機器，保留多個版本'], ['sync', '資料夾和雲端保持一致，在雲端看到的就是原檔'], ['scrub', '讀過所有資料，找出並修復損壞'], ['smart', '讓每顆硬碟做一次短檢測'], ['script', '以 root 執行自訂指令']].map(([k, t]) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); editTask({ type: k, name: taskTypes[k], enabled: true, schedule: { every: 'daily', hour: 3, min: 0, dow: 0, dom: 1 }, shares: [], keep: 14, dir: 'up', mode: 'copy' }, d).then(again); } }, h('b', {}, taskTypes[k]), h('div', { class: 'small dim' }, t))))), 'main')),
+    head('備份與排程', btn('新增', () => dialog('要新增哪一種工作？', h('div', { class: 'stack' }, [['snapshot', '同一台 NAS 上保留舊版本，誤刪時幾秒就能還原'], ['backup', '加密並去除重複後存到雲端或另一台機器，保留多個版本'], ['sync', '資料夾和雲端保持一致，在雲端看到的就是原檔'], ['scrub', '讀過所有資料，找出並修復損壞'], ['smart', '讓每顆硬碟做一次短檢測'], ['script', '執行自訂指令。鎖定 root 後，會用建立者的身分執行']].map(([k, t]) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); editTask({ type: k, name: taskTypes[k], enabled: true, schedule: { every: 'daily', hour: 3, min: 0, dow: 0, dom: 1 }, shares: [], keep: 14, dir: 'up', mode: 'copy' }, d).then(again); } }, h('b', {}, taskTypes[k]), h('div', { class: 'small dim' }, t))))), 'main')),
     d.t.length ? h('div', { class: 'cards' }, d.t.map(t => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, t.name), !t.enabled && tag('已停用')), h('div', { class: 'small' }, taskTypes[t.type] + '，' + plan(t.schedule)), h('div', { class: 'small dim break' }, [t.shares?.join('、'), t.remote && (d.r.remotes.find(r => r.id === t.remote)?.name + ' ' + t.path), t.volume].filter(Boolean).join('；')),
       when(t.lastRun) ? h('div', { class: 'small break' }, tag(t.lastOK ? '成功' : '失敗', t.lastOK ? 'ok' : 'bad'), ' ' + when(t.lastRun), !t.lastOK && h('div', {}, t.lastMsg.slice(0, 300))) : h('div', { class: 'small dim' }, '還沒執行過'),
       h('div', { class: 'row' }, btn('立即執行', () => job(api('tasks/' + t.id + '/run', {})), 'sm'), btn('編輯', () => editTask(t, d).then(again), 'sm'), t.type === 'backup' && btn('還原', () => restore(t, d.s), 'sm'), btn('刪除', () => confirmBox('刪除「' + t.name + '」？', '已備份的資料不會刪除。' + (t.type === 'backup' ? '請先記下備份密碼，沒有密碼就無法打開那些備份。' : ''), '刪除', () => del('tasks/' + t.id)).then(again), 'sm bad'))))) : empty('還沒有工作。建議先為重要的資料夾新增每天的快照，再加一份雲端備份。')])],

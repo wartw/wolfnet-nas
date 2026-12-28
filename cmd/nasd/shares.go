@@ -172,10 +172,7 @@ func createShare(h Share, passphrase string, confirmed bool) error {
 		a := []string{"create", "-o", "mountpoint=" + p}
 		o := cmdOpt{}
 		if h.Encrypted {
-			if len(passphrase) < 8 {
-				return errors.New("加密密碼至少要 8 個字元")
-			}
-			if err := oneLine("加密密碼", passphrase); err != nil {
+			if err := checkPassphrase(passphrase); err != nil {
 				return err
 			}
 			a = append(a, "-o", "encryption=aes-256-gcm", "-o", "keyformat=passphrase", "-o", "keylocation=prompt")
@@ -207,6 +204,9 @@ func createShare(h Share, passphrase string, confirmed bool) error {
 	}
 	if err := update(func(s *State) error { s.Shares = append(s.Shares, h); return nil }); err != nil {
 		return err
+	}
+	if h.Encrypted {
+		keepPassphrase(h, passphrase)
 	}
 	return applyShares()
 }
@@ -355,8 +355,12 @@ func lockShare(name string, lock bool, pass string) error {
 		return errors.New("找不到加密資料夾")
 	}
 	if !lock {
+		pass = folderPass(*h, pass)
 		if _, err := runOpt(cmdOpt{Stdin: pass + "\n"}, "zfs", "load-key", h.dataset()); err != nil && !strings.Contains(err.Error(), "already loaded") {
 			return errors.New("加密密碼不正確")
+		}
+		if s.Recovery.Keys[h.dataset()] == "" && rightPassphrase(*h, pass) {
+			keepPassphrase(*h, pass)
 		}
 		if _, err := run("zfs", "mount", h.dataset()); err != nil {
 			return err
