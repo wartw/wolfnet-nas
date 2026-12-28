@@ -584,7 +584,11 @@ const mdDirty = "/sys/module/md_mod/parameters/start_dirty_degraded"
 // are there, so that is safe: the kernel then checks the parity again.
 func wakeMD() {
 	for _, v := range view().Volumes {
-		if v.Kind != "md" || v.Goal == nil {
+		if v.Kind != "md" {
+			continue
+		}
+		if v.Goal == nil {
+			wakeDegraded(v)
 			continue
 		}
 		for _, a := range mdArrays(v) {
@@ -612,6 +616,48 @@ func wakeMD() {
 		if !isMounted("/" + v.Name) {
 			run("mount", "/"+v.Name)
 		}
+	}
+}
+
+// wakeDegraded starts the arrays of a volume that lost a disk while the
+// machine was off. The system then waits for the disk and does nothing more.
+func wakeDegraded(v Volume) {
+	var idle []mdArray
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(2 * time.Second) {
+		idle = slices.DeleteFunc(mdArrays(v), func(a mdArray) bool { return !a.Failed })
+		if len(idle) == 0 || time.Now().After(end) { // slow disks may still come
+			break
+		}
+	}
+	if len(idle) == 0 {
+		if !isMounted("/" + v.Name) {
+			run("vgchange", "-ay", v.vg())
+			run("mount", "/"+v.Name)
+		}
+		return
+	}
+	for _, a := range idle {
+		dev := "/dev/" + a.Dev
+		if _, err := run("mdadm", "--run", dev); err == nil {
+			event("warn", v.Name+" 少了硬碟，已用剩下的硬碟啟動")
+			continue
+		}
+		// After a power cut the kernel refuses RAID 5 and 6 without a disk,
+		// because what was written last may be incomplete. The alternative
+		// is to have nothing, so start it and say so.
+		os.WriteFile(mdDirty, []byte("1"), 0o644)
+		_, err := run("mdadm", "--run", dev)
+		os.WriteFile(mdDirty, []byte("0"), 0o644)
+		if err != nil {
+			event("error", v.Name+" 缺少的硬碟太多，無法啟動。請把拔掉的硬碟接回來，再重新開機")
+			return
+		}
+		event("error", v.Name+" 在不正常關機後又少了硬碟，已用剩下的硬碟啟動。關機前最後寫入的檔案可能不完整，請檢查，並盡快換上新硬碟")
+	}
+	run("udevadm", "settle")
+	run("vgchange", "-ay", v.vg())
+	if _, err := run("mount", "/"+v.Name); err != nil && !isMounted("/"+v.Name) {
+		event("error", v.Name+" 沒有掛載成功："+err.Error())
 	}
 }
 

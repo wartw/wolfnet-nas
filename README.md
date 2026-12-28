@@ -1,4 +1,4 @@
-# NAS 系統 0.3.0
+# NAS 系統 0.3.1
 
 裝在 Ubuntu Server 24.04 上的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,14 +12,14 @@
 - 一顆系統碟，加上一顆以上的資料碟（系統碟不能當資料碟）
 - 全新安裝的 Ubuntu Server 24.04，並且能上網
 
-下載 `wolfnet-nas_0.3.0_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.3.1_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.3.0_amd64.deb
+sudo apt install ./wolfnet-nas_0.3.1_amd64.deb
 ```
 
-也可以用壓縮檔安裝，結果一樣：`tar xzf nas-0.3.0-amd64.tar.gz`，進入資料夾後執行 `sudo ./install.sh`。
+也可以用壓縮檔安裝，結果一樣：`tar xzf nas-0.3.1-amd64.tar.gz`，進入資料夾後執行 `sudo ./install.sh`。
 
 完成後會顯示網址，例如 `https://192.168.1.10:5001`。瀏覽器會警告憑證不受信任，因為是自簽憑證。第一次開啟時會請你建立管理員，所以裝好後請馬上開啟，不要讓別人搶先。
 
