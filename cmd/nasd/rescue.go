@@ -297,15 +297,21 @@ func rescueUpdate(file string) error {
 
 // finishInstall completes an update that rescue mode started.
 func finishInstall() {
-	if _, err := os.Stat(finishDir() + "/install.sh"); err != nil {
+	running := finishDir() + "ing"
+	_, fresh := os.Stat(finishDir() + "/install.sh")
+	_, cut := os.Stat(running + "/install.sh")
+	_, tried := os.Stat(running + "/again")
+	if fresh != nil && (cut != nil || tried == nil) {
+		os.RemoveAll(running)
 		return
 	}
 	for jobsRunning() || len(updates.busy) > 0 {
 		time.Sleep(5 * time.Second)
 	}
 	event("info", "完成救援模式安裝的更新")
-	// The folder goes first: a failing installer must not run at every start.
-	if _, err := run("systemd-run", "--unit=nas-finish", "--collect", "--quiet", "/bin/bash", "-c", "rm -rf /opt/nas/finishing; mv /opt/nas/finish /opt/nas/finishing && bash /opt/nas/finishing/install.sh; rm -rf /opt/nas/finishing"); err != nil {
+	// The folder goes first: a failing installer must not run at every start,
+	// and one that a power failure cut off gets a single second try.
+	if _, err := run("systemd-run", "--unit=nas-finish", "--collect", "--quiet", "/bin/bash", "-c", "cd /opt/nas; if [ -e finish ]; then rm -rf finishing; mv finish finishing; else touch finishing/again; fi; bash /opt/nas/finishing/install.sh; rm -rf /opt/nas/finishing"); err != nil {
 		event("error", "更新沒有完成："+err.Error())
 	}
 }
@@ -374,6 +380,7 @@ func disksIn(out string) []string {
 func rescueMain(usb bool) error {
 	r := &rescue{usb: usb}
 	os.MkdirAll("/run/nas-rescue", 0o700)
+	os.WriteFile("/proc/sys/kernel/printk", []byte("1"), 0o644) // no kernel messages over the menu
 	if usb {
 		os.Setenv("PATH", "/nas/bin:/opt/nas/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 		stateDir = "/run/nas-rescue/state"
