@@ -26,9 +26,14 @@ if [ "${1:-}" != --configure ]; then
     [ "$i" = 1 ] && echo "其他程式正在安裝套件，等它完成"
     sleep 10
   done
-  apt-get update -q
+  # 沒有網路時（例如用 USB 更新）略過，只要缺少的套件都裝好了就能繼續
+  for i in $(seq 60); do
+    out=$(apt-get update -q 2>&1) && break
+    [[ $out == *"lock"* ]] || { echo "$out"; echo "無法更新套件清單，先用現有的"; break; }
+    sleep 10
+  done
   # shellcheck disable=SC2046
-  apt-get -o DPkg::Lock::Timeout=1800 install -y -q --no-install-recommends $(cat packages) "linux-modules-extra-$(uname -r)"
+  apt-get -o DPkg::Lock::Timeout=1800 install -y -q --no-upgrade --no-install-recommends $(cat packages) "linux-modules-extra-$(uname -r)"
 elif running && ! dpkg -s "linux-modules-extra-$(uname -r)" >/dev/null 2>&1; then
   # iSCSI 和光纖通道的核心模組跟著核心版本，不能寫在相依套件裡。等 apt 結束後再裝
   systemd-run --quiet --collect --unit=nas-modules /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=1800 install -y -q "linux-modules-extra-$(uname -r)" && systemctl restart nasd' || true

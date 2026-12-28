@@ -160,12 +160,13 @@ func applyUpdate(dir, from, to string) error {
 	}
 	os.Remove(fallbackMark())
 	out, err := runOpt(cmdOpt{Timeout: 2 * time.Hour}, "/bin/bash", dir+"/install.sh")
+	why := lastLineOf(out)
 	if err == nil {
-		err = answers(to)
+		err, why = answers(to), ""
 	}
 	r := UpdateItem{Name: "NAS 主程式", From: from, To: to, Time: time.Now()}
 	if err != nil {
-		r.Err = firstOf(lastLineOf(out), err.Error())
+		r.Err = firstOf(why, err.Error())
 		run("systemctl", "stop", "nasd")
 		if e := putFiles(old, unitDir); e != nil {
 			r.Err += "；改回舊版時：" + e.Error()
@@ -197,6 +198,15 @@ func answers(want string) error {
 		}
 	}
 	return errors.New("新版沒有啟動，已改回舊版")
+}
+
+// followSuccess reports a success, which is only known when the new version
+// has been running for a while.
+func followSuccess() {
+	for range 60 {
+		time.Sleep(5 * time.Second)
+		followUpdate()
+	}
 }
 
 // followUpdate reports the result after the restart.

@@ -34,7 +34,7 @@ if w == "update":
             if n("updates", ok=False)[0] == 401: n = login()
         except OSError: pass
         time.sleep(5)
-    n = login(); check("new version runs", ver() == up, ver()); time.sleep(25); h = n("updates")["status"]["history"]; check("recorded", h and h[-1]["to"] == up and not h[-1].get("error"), h[-2:]); print(vm("ls /opt/nas; systemctl is-active nasd smbd docker"))
+    n = login(); check("new version runs", ver() == up, ver()); time.sleep(25); h = n("updates")["status"]["history"]; check("recorded", any(x["to"] == up and not x.get("error") for x in h), h[-2:]); print(vm("ls /opt/nas; systemctl is-active nasd smbd docker"))
     old = pack(have); sign(KEY, old, T + "/old.nas"); r = send(T + "/old.nas"); check("older version refused", r[0] != 200 and "舊版" in r[1].decode(), r[1].decode())
     # a version that installs and then does not start
     def broken(d): p = d + "/nasd.service"; t = open(p).read(); open(p, "w").write(t.replace("ExecStart=/opt/nas/bin/nasd", "ExecStart=/opt/nas/bin/nasd worker"))
@@ -44,7 +44,7 @@ if w == "update":
         time.sleep(5)
         try: n = login(s=600)
         except SystemExit: pass
-    h = n("updates")["status"]["history"]; check("went back by itself", ver() == up and h[-1]["to"] == bad_ and h[-1].get("error"), h[-1]); check("  service file too", vm("sha256sum /etc/systemd/system/nasd.service") == before); print("   ", h[-1].get("error"))
+    h = [x for x in n("updates")["status"]["history"] if x["to"] == bad_]; check("went back by itself", ver() == up and h[-1]["to"] == bad_ and h[-1].get("error"), h[-1]); check("  service file too", vm("sha256sum /etc/systemd/system/nasd.service") == before); print("   ", h[-1].get("error"))
 if w == "lock":
     # a person of the Ubuntu installer, with sudo and a shell
     vm("useradd -m -s /bin/bash -G sudo,adm,docker ubu; echo 'ubu:ubu-pass-1' | chpasswd; mkdir -p /home/ubu/.ssh; cp /root/.ssh/authorized_keys /home/ubu/.ssh/; chown -R ubu /home/ubu/.ssh; chmod 700 /home/ubu/.ssh")

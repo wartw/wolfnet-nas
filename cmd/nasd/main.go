@@ -1602,6 +1602,7 @@ func serve() error {
 	go updateLoop()
 	go rootLoop()
 	followUpdate()
+	go followSuccess()
 	os.WriteFile(versionFile(), []byte(version+"\n"), 0o644)
 	go func() {
 		if err := setupRescue(); err != nil {
