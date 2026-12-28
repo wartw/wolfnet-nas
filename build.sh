@@ -24,6 +24,7 @@ notices() {
   printf 'Go standard library\n\n'; cat "$(go env GOROOT)/LICENSE"
   for b in "$OUT"/bin/*; do go version -m "$b"; done | awk '$1=="mod"||$1=="dep"{n=$2;v=$3} $1=="=>"{n=$2;v=$3} n&&v!="(devel)"{print n"@"v}' | sort -u | while read -r m; do
     d=$mods/$(sed 's/[A-Z]/!\L&/g' <<< "$m")
+    [ -d "$d" ] || continue # 本專案自己
     find "$d" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' \) 2>/dev/null | sort | while read -r f; do printf '\n\n======== %s (%s)\n\n' "$m" "$(basename "$f")"; cat "$f"; done
   done
 }
