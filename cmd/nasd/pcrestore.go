@@ -83,6 +83,7 @@ type pcSource struct {
 	offer link.Offer
 	url   string
 	close func()
+	cache string // folder for the lists of files
 }
 
 func (q pcRestore) connect() (*pcSource, error) {
@@ -117,7 +118,11 @@ func (q pcRestore) connect() (*pcSource, error) {
 }
 
 func (n *pcSource) restic(args ...string) *exec.Cmd {
-	c := exec.CommandContext(context.Background(), agentDir+"/restic-linux-amd64", append(args, "--no-lock", "--no-cache", "--retry-lock", "0s")...)
+	cache := "--no-cache"
+	if n.cache != "" {
+		cache = "--cache-dir=" + n.cache
+	}
+	c := exec.CommandContext(context.Background(), agentDir+"/restic-linux-amd64", append(args, "--no-lock", "--retry-lock", "0s", cache)...)
 	c.Env = append(os.Environ(), "RESTIC_REPOSITORY="+n.url, "RESTIC_PASSWORD="+n.offer.Password, "HOME=/tmp", "TMPDIR=/tmp")
 	return c
 }
@@ -597,6 +602,10 @@ func (n *pcSource) files(v link.Version, q pcRestore, log func(string)) (err err
 		}
 	}
 	log("複製檔案\n")
+	// Without the lists at hand every folder is a question to the NAS. They go
+	// on the new disk, as memory may be short.
+	n.cache = pcTarget + "/.nas-restore"
+	defer os.RemoveAll(n.cache)
 	c := n.restic("restore", v.ID, "--target", pcTarget, "--json")
 	var e strings.Builder
 	c.Stderr = &e

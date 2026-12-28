@@ -37,6 +37,8 @@ func (r *rescue) full() error {
 	for _, d := range []string{"/dev", "/sys", "/proc", "/run"} {
 		l = append(l, []string{"mount", "--rbind", d, fullRoot + d})
 	}
+	// The small system has not started its own loopback, which restic is served on.
+	l = append(l, []string{"chroot", fullRoot, "ip", "link", "set", "lo", "up"})
 	return steps(func(string) {}, l...)
 }
 
@@ -69,7 +71,7 @@ func (r *rescue) pcTool(q pcRestore, log func(string), args ...string) (string, 
 	}
 	if err := c.Wait(); err != nil {
 		if m := lastLine(e.String()); m != "" {
-			return "", errors.New(m)
+			return "", errors.New(strings.TrimPrefix(m, "nasd: "))
 		}
 		return "", err
 	}
