@@ -147,6 +147,17 @@ func startRelease() error {
 	}
 	os.Remove(releaseExit())
 	// Third-party tools ask nothing, own configuration files stay.
+	// The upgrade would switch an unknown mirror off, and it may not carry the
+	// new release yet.
+	if view().Sys.Mirror != "" {
+		if err := setMirror(""); err != nil {
+			return err
+		}
+		if err := update(func(s *State) error { s.Sys.Mirror = ""; return nil }); err != nil {
+			return err
+		}
+		event("info", "升級前已把套件來源改回 Ubuntu 官方，升級後可以再改")
+	}
 	script := `export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 do-release-upgrade -f DistUpgradeViewNonInteractive -m server
 echo $? > ` + releaseExit()

@@ -677,7 +677,7 @@ func setupAD(log func(string), d Domain, q JoinReq) error {
 	if _, err := runOpt(cmdOpt{Stdin: q.Pass + "\n", Timeout: 2 * time.Minute, Log: log}, "net", "ads", "join", "-U", q.User); err != nil {
 		t := err.Error()
 		switch {
-		case strings.Contains(t, "NT_STATUS_LOGON_FAILURE") || strings.Contains(t, "Preauthentication failed"):
+		case strings.Contains(t, "NT_STATUS_LOGON_FAILURE") || strings.Contains(t, "attempted logon is invalid") || strings.Contains(t, "Preauthentication failed"):
 			return errors.New("加入網域的帳號或密碼不正確")
 		case strings.Contains(t, "Clock skew"):
 			return errors.New("NAS 和網域控制站的時間相差太多，請先到「設定」的「時間」校正")

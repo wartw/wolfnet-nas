@@ -474,12 +474,16 @@ func sysStr(p string) string {
 }
 
 func mdArrays(v Volume) []mdArray {
+	return arraysNamed(func(n string) bool { return strings.HasPrefix(n, v.md()) })
+}
+
+func arraysNamed(mine func(string) bool) []mdArray {
 	out := []mdArray{}
 	dirs, _ := filepath.Glob("/sys/block/md*/md")
 	for _, d := range dirs {
 		dev := filepath.Base(filepath.Dir(d))
 		n := mdName(dev)
-		if !strings.HasPrefix(n, v.md()) {
+		if !mine(n) {
 			continue
 		}
 		a := mdArray{Dev: dev, Name: n, Level: sysStr(d + "/level"), Action: sysStr(d + "/sync_action"), Progress: -1}
@@ -985,31 +989,6 @@ func deleteVolume(name string) (*Job, error) {
 	}), nil
 }
 
-func scrubVolume(name string) error {
-	s := view()
-	v := s.volume(name)
-	if v == nil {
-		return errors.New("找不到儲存空間")
-	}
-	if v.Kind == "zfs" {
-		_, err := run("zpool", "scrub", name)
-		return err
-	}
-	for _, a := range mdArrays(*v) {
-		if a.Level == "raid0" || a.Level == "linear" || a.Action != "idle" {
-			continue
-		}
-		if err := os.WriteFile("/sys/block/"+a.Dev+"/md/sync_action", []byte("check"), 0); err != nil {
-			return err
-		}
-	}
-	if v.FS == "btrfs" {
-		_, err := run("btrfs", "scrub", "start", "/"+name)
-		return err
-	}
-	return nil
-}
-
 type DiskOp struct {
 	Action string   `json:"action"` // replace, spare, cache
 	Disks  []string `json:"disks"`
@@ -1249,7 +1228,7 @@ func release(vol string) {
 	busy.Unlock()
 }
 
-var errBusy = errors.New("這個儲存空間正在進行另一項硬碟操作，請等它完成")
+var errBusy = errors.New("這個儲存空間正在檢查資料或進行另一項硬碟操作，請先停止檢查或等它完成")
 
 // waitMD waits until an array is idle. The caller holds opMu.
 func waitMD(log func(string), dev string) error {

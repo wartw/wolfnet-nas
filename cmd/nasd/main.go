@@ -403,7 +403,38 @@ func routes() http.Handler {
 		}
 		return j, err
 	})
-	post("volumes/{name}/scrub", true, func(c *call) (any, error) { return done(scrubVolume(c.PathValue("name"))) })
+	post("volumes/{name}/scrub", true, func(c *call) (any, error) {
+		n := c.PathValue("name")
+		return startJob("檢查資料 "+n, func(log func(string)) error { return checkVolume(n, log) }), nil
+	})
+	get("care", true, func(*call) (any, error) {
+		names := []string{}
+		for _, t := range careTargets() {
+			names = append(names, t.Name)
+		}
+		return map[string]any{"conf": view().Care.orDefault(), "names": names, "results": careAll()}, nil
+	})
+	post("care", true, func(c *call) (any, error) {
+		var q CareConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		q.Set = true
+		if err := q.check(); err != nil {
+			return nil, err
+		}
+		audit(c, "變更自動檢查與最佳化的設定")
+		return done(update(func(s *State) error { s.Care = q; return nil }))
+	})
+	post("care/check", true, func(*call) (any, error) { return startJob("檢查所有資料", checkAll), nil })
+	post("care/tidy", true, func(*call) (any, error) { return startJob("最佳化", tidyAll), nil })
+	post("care/stop", true, func(c *call) (any, error) {
+		var q struct{ Name string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(stopCheck(q.Name))
+	})
 	del("volumes/{name}", func(c *call) (any, error) {
 		if c.FormValue("confirm") != c.PathValue("name") {
 			return nil, errors.New("請輸入儲存空間名稱以確認刪除")
@@ -643,6 +674,55 @@ func routes() http.Handler {
 	post("network/keep", true, func(c *call) (any, error) {
 		audit(c, "確認網路設定")
 		return done(keepNet())
+	})
+	get("system", true, func(*call) (any, error) {
+		s := view().Sys
+		total, _ := memInfo()
+		return map[string]any{"conf": s, "suite": osRelease("VERSION_CODENAME"), "memMB": total >> 20}, nil
+	})
+	post("system", true, func(c *call) (any, error) {
+		var q SysConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if err := q.check(); err != nil {
+			return nil, err
+		}
+		audit(c, "變更系統設定")
+		return startJob("套用系統設定", func(log func(string)) error {
+			old := view().Sys
+			if err := update(func(s *State) error { s.Sys = q; s.Sys.Mirror = old.Mirror; return nil }); err != nil {
+				return err
+			}
+			if err := applySystem(q); err != nil {
+				return err
+			}
+			if q.Mirror == old.Mirror {
+				return nil
+			}
+			log("測試新的套件來源\n")
+			if err := setMirror(q.Mirror); err != nil {
+				return err
+			}
+			return update(func(s *State) error { s.Sys.Mirror = q.Mirror; return nil })
+		}), nil
+	})
+	m.HandleFunc("GET /api/system/report", guarded(true, func(w http.ResponseWriter, r *http.Request, u *User) {
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Content-Disposition", `attachment; filename="nas-report-`+time.Now().Format("20060102-1504")+`.tar.gz"`)
+		event("info", u.Name+" 下載了診斷報告")
+		if err := diagnose(w); err != nil {
+			event("warn", "診斷報告沒有完成："+err.Error())
+		}
+	}))
+	post("containers/{id}/exec", true, func(c *call) (any, error) {
+		var q struct{ Cmd string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "在容器 "+c.PathValue("id")[:min(12, len(c.PathValue("id")))]+" 執行："+q.Cmd[:min(200, len(q.Cmd))])
+		out, err := containerExec(c.PathValue("id"), q.Cmd)
+		return map[string]string{"text": out}, err
 	})
 	get("time", true, func(*call) (any, error) { return timeInfo(), nil })
 	get("time/zones", true, func(*call) (any, error) { return zones(), nil })
@@ -1417,6 +1497,7 @@ func serve() error {
 	if err := ensureCert(); err != nil {
 		return err
 	}
+	setProxy(view().Sys)
 	wakeNet()
 	resetNet()
 	lvmFilter()
@@ -1470,6 +1551,13 @@ func serve() error {
 	go ddnsLoop()
 	go certLoop()
 	go domainLoop()
+	go careLoop()
+	go powerLoop()
+	go func() {
+		if err := applySystem(view().Sys); err != nil {
+			event("error", "套用系統設定失敗："+err.Error())
+		}
+	}()
 
 	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}
 	srv := &http.Server{Addr: ":5001", Handler: routes(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute,

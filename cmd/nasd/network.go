@@ -33,6 +33,14 @@ type NetIf struct {
 	Bond    string   `json:"bond"`    // active-backup, 802.3ad, balance-alb
 	Parent  string   `json:"parent"`  // of a VLAN
 	VLAN    int      `json:"vlan"`
+	WOL     bool     `json:"wol"` // a magic packet starts the NAS; ports only
+	Routes  []Route  `json:"routes"`
+}
+
+// Route is a way to a network that the gateway does not know.
+type Route struct {
+	To  string `json:"to"`
+	Via string `json:"via"`
 }
 
 type NetConf struct {
@@ -125,6 +133,16 @@ func (c *NetConf) check(ports []string) error {
 			}
 			return nil
 		}
+		for _, r := range n.Routes {
+			p, err := netip.ParsePrefix(r.To)
+			v, e := netip.ParseAddr(r.Via)
+			if err != nil || e != nil || p != p.Masked() || p.Bits() == 0 || p.Addr().Is6() != v.Is6() || v.Zone() != "" {
+				return fmt.Errorf("%s 的靜態路由要寫成 10.8.0.0/16 和下一站的 IP", n.Name)
+			}
+		}
+		if n.Kind != "port" {
+			n.WOL = false
+		}
 		switch n.Mode {
 		case "static":
 			if err := addr(n.Addr, n.Gateway, false); err != nil {
@@ -201,6 +219,9 @@ func (c NetConf) plan() string {
 					routes = append(routes, map[string]any{"to": "default", "via": n.Gate6})
 				}
 			}
+			for _, r := range n.Routes {
+				routes = append(routes, map[string]any{"to": r.To, "via": r.Via})
+			}
 			if addrs != nil {
 				o["addresses"] = addrs
 			}
@@ -222,6 +243,9 @@ func (c NetConf) plan() string {
 		}
 		switch n.Kind {
 		case "port":
+			if n.WOL {
+				o["wakeonlan"] = true
+			}
 			eth[n.Name] = o
 		case "bond":
 			p := map[string]any{"mode": n.Bond, "mii-monitor-interval": 100}

@@ -198,6 +198,8 @@ type State struct {
 	DDNS     []DDNS            `json:"ddns"`
 	Certs    []Cert            `json:"certs"`
 	Domain   Domain            `json:"domain"`
+	Care     CareConf          `json:"care"`
+	Sys      SysConf           `json:"sys"`
 }
 
 var (

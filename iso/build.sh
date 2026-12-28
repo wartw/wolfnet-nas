@@ -8,8 +8,10 @@ VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/nasd/main.go)
 DEB=$PWD/dist/wolfnet-nas_${VER}_amd64.deb OUT=$PWD/dist/wolfnet-nas-$VER-amd64.iso
 MIRROR=${MIRROR:-http://archive.ubuntu.com/ubuntu} SUITE=noble LABEL=NAS_INSTALL
 [ -f "$DEB" ] || { echo "找不到 $DEB，請先執行 ./build.sh" >&2; exit 1; }
-command -v mmdebstrap mksquashfs xorriso mcopy grub-mkimage >/dev/null && [ -f /usr/lib/grub/i386-pc/boot_hybrid.img ] ||
-  { apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mmdebstrap squashfs-tools xorriso mtools dosfstools grub-common grub-pc-bin; }
+for c in mmdebstrap mksquashfs xorriso mcopy mkfs.vfat grub-mkimage /usr/lib/grub/i386-pc/boot_hybrid.img; do
+  command -v "$c" >/dev/null || [ -f "$c" ] && continue
+  apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mmdebstrap squashfs-tools xorriso mtools dosfstools grub-common grub-pc-bin; break
+done
 
 W=${WORK:-$(mktemp -d /var/tmp/nas-iso-XXXXXX)}; R=$W/root I=$W/iso
 clean() { for m in dev/pts dev proc sys; do umount -l "$R/$m" 2>/dev/null || true; done; [ -n "${WORK:-}" ] || rm -rf "$W"; }

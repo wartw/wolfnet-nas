@@ -461,7 +461,7 @@ func doTask(t Task, log func(string)) error {
 		_, err := restic(t, log, "forget", "--host", "nas", "--tag", t.ID, "--group-by", "host,tags", "--keep-last", fmt.Sprint(t.Keep), "--prune")
 		return err
 	case "scrub":
-		return scrubVolume(t.Volume)
+		return checkVolume(t.Volume, log)
 	case "smart":
 		ds, err := listDisks()
 		if err != nil {
