@@ -1,5 +1,5 @@
 #!/bin/bash
-# 產生 dist/ 裡的安裝檔：nas-<版本>-amd64.tar.gz 和 wolfnet-nas_<版本>_amd64.deb。需要 Go 1.25 以上、dpkg-deb 和網路。
+# 產生 dist/ 裡的安裝檔：nas-<版本>-amd64.tar.gz 和 wolfnet-nas_<版本>_amd64.deb。需要 Go 1.26.10 以上、dpkg-deb 和網路。
 set -euo pipefail
 cd "$(dirname "$0")"
 VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/nasd/main.go)
@@ -22,7 +22,7 @@ for p in linux/amd64 linux/arm64 windows/amd64; do
   GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=$VER" -o "$OUT/agent/nas-agent-$os-$arch$e" ./cmd/nas-agent
   r=dist/cache/restic-$RESTIC-$os-$arch$e
   # go install 不能替其他系統指定 GOBIN，所以先取得原始碼再編譯
-  [ -x $r ] || { d=$(go mod download -json github.com/restic/restic@$RESTIC | sed -n 's/^\t"Dir": "\(.*\)",$/\1/p'); (cd "$d" && GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$OLDPWD/$r" ./cmd/restic); }
+  [ -x $r ] || { j=$(go mod download -json github.com/restic/restic@$RESTIC) || { echo "$j" >&2; exit 1; }; d=$(sed -n 's/^\t"Dir": "\(.*\)",$/\1/p' <<< "$j"); (cd "$d" && GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$OLDPWD/$r" ./cmd/restic); }
   cp $r "$OUT/agent/restic-$os-$arch$e"
 done
 cp dist/cache/lego-$LEGO "$OUT/bin/lego"
