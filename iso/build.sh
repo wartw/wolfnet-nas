@@ -16,13 +16,13 @@ done
 W=${WORK:-$(mktemp -d /var/tmp/nas-iso-XXXXXX)}; R=$W/root I=$W/iso
 clean() { for m in dev/pts dev proc sys; do umount -l "$R/$m" 2>/dev/null || true; done; [ -n "${WORK:-}" ] || rm -rf "$W"; }
 trap clean EXIT
-chmod 755 "$W"; rm -rf "$I"; mkdir -p "$I/nas" "$I/boot/grub/i386-pc" "$I/EFI/boot"
+mkdir -p "$W"; chmod 755 "$W"; rm -rf "$I"; mkdir -p "$I/nas" "$I/boot/grub/i386-pc" "$I/EFI/boot"
 
 echo "== Ubuntu"
 # 沒有任何可以登入的帳號。相依套件的服務在這裡不能啟動
 mmdebstrap --variant=minbase --components=main,restricted,universe \
   ${APT_PROXY:+--aptopt="Acquire::https::Proxy \"$APT_PROXY\""} \
-  --include=ubuntu-minimal,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,netplan.io,iproute2,kmod,tzdata,linux-image-generic,linux-firmware,intel-microcode,amd64-microcode,zfs-initramfs,mdadm,initramfs-tools,zstd,needrestart,ubuntu-release-upgrader-core,ca-certificates,python3-apt \
+  --include=ubuntu-minimal,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,netplan.io,iproute2,kmod,tzdata,linux-image-generic,linux-firmware,intel-microcode,amd64-microcode,zfs-initramfs,mdadm,squashfs-tools,initramfs-tools,zstd,needrestart,ubuntu-release-upgrader-core,ca-certificates,python3-apt \
   --aptopt='Apt::Install-Recommends "false"' \
   --customize-hook='printf "#!/bin/sh\nexit 101\n" > "$1/usr/sbin/policy-rc.d"; chmod 755 "$1/usr/sbin/policy-rc.d"' \
   "$SUITE" "$R" \
@@ -41,6 +41,11 @@ inroot systemctl enable systemd-networkd systemd-resolved systemd-timesyncd ssh
 inroot passwd -l root
 KREL=$(ls "$R/lib/modules" | sort -V | tail -1)
 inroot /opt/nas/bin/nasd rescue-initrd "$KREL" /root/initrd
+# 少一個工具，安裝到一半才會失敗，所以在這裡就停
+L=$(inroot lsinitramfs /root/initrd)
+for t in unsquashfs sfdisk wipefs mdadm zpool zfs mke2fs mkfs.vfat blkid chroot udevadm nasd; do
+  grep -q "nas/bin/$t\$" <<< "$L" || { echo "安裝程式裡少了 $t"; exit 1; }
+done
 mv "$R/root/initrd" "$I/nas/initrd"; cp "$R/boot/vmlinuz-$KREL" "$I/nas/vmlinuz"
 
 echo "== 壓縮"
