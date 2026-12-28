@@ -40,7 +40,7 @@ try:
     n("health", {"realloc": 50, "temp": 55, "wear": 90}); check("the limit can be changed", not plan(up)["blocked"]); n("health", {"realloc": 10, "temp": 55, "wear": 90})
     c, j = n("health", {"realloc": 0, "temp": 55, "wear": 90}, ok=False); check("no limit is refused", c != 200, j)
     fake(**{F["name"]: raw(a5=1)}); p = plan(up); check("a new disk may have none", p["blocked"], p)
-    c, j = n("volumes", {"disks": [F["id"]], "kind": "md", "level": "basic"}, ok=False); check("no new volume on it", c != 200 and "風險" in str(j), j)
+    c, j = n("volumes", {"disks": [F["id"]], "kind": "md", "level": "basic", "fs": "btrfs"}, ok=False); check("no new volume on it", c != 200 and "風險" in str(j), j)
     if sys.argv[2:] == ["quick"]: raise SystemExit(f"failures: {check.bad}")
     d = next(d for d in n("disks") if d["name"] == mine[0]); vm(f"systemctl stop nasd; python3 - <<'P'\nimport json\np='/var/lib/nasd/smart.json'; m=json.load(open(p)); m['{d['id']}']=[dict(day='2026-12-20',r=1,b=0,c=0)]; json.dump(m,open(p,'w'))\nP\nsystemctl start nasd; sleep 8"); login()
     fake(**{mine[0]: raw(a5=3)}); p = plan(up); check("growing damage blocks", p["blocked"] and "增加 2" in text(p, "block"), p)

@@ -35,6 +35,7 @@ type NetIf struct {
 	VLAN    int      `json:"vlan"`
 	WOL     bool     `json:"wol"` // a magic packet starts the NAS; ports only
 	Routes  []Route  `json:"routes"`
+	MAC     string   `json:"mac"` // of a port, kept to find it under another name
 }
 
 // Route is a way to a network that the gateway does not know.
@@ -358,6 +359,7 @@ func saveNet(c NetConf) error {
 	}
 	fail := func(err error) error { restoreNet(); return err }
 	c.On = true
+	c.addMACs(macs())
 	os.MkdirAll(netplanDir, 0o755)
 	for _, f := range files {
 		os.Remove(f)
@@ -445,6 +447,119 @@ func wakeNet() {
 		restoreNet()
 		netTrial.Unlock()
 		event("warn", "新的網路設定在確認前重新開機，已改回原本的設定")
+	}
+}
+
+// macs gives the address that each port was made with.
+func macs() map[string]string {
+	m := map[string]string{}
+	for _, p := range ports() {
+		d := "/sys/class/net/" + p
+		if m[p] = sysStr(d + "/bonding_slave/perm_hwaddr"); m[p] == "" { // a bond gives all its ports one address
+			m[p] = sysStr(d + "/address")
+		}
+	}
+	return m
+}
+
+func (c *NetConf) addMACs(now map[string]string) {
+	for i, n := range c.Ifs {
+		if c.Ifs[i].MAC = ""; n.Kind == "port" {
+			c.Ifs[i].MAC = now[n.Name]
+		}
+	}
+}
+
+// follow finds the ports again after the hardware has changed. Their names
+// come from the slot, and a card more in the machine can move the slots.
+// Without this the NAS would be out of reach, and nobody can log in to fix it.
+func (c NetConf) follow(now map[string]string) (NetConf, bool) {
+	c.Ifs = slices.Clone(c.Ifs)
+	names, taken := map[string]string{}, map[string]bool{}
+	for _, byMAC := range []bool{true, false} {
+		for _, n := range c.Ifs {
+			if n.Kind != "port" || names[n.Name] != "" {
+				continue
+			}
+			for p, mac := range now {
+				if !taken[p] && (byMAC && n.MAC != "" && mac == n.MAC || !byMAC && p == n.Name) {
+					names[n.Name], taken[p] = p, true
+					break
+				}
+			}
+		}
+	}
+	lost, fresh := []string{}, []string{}
+	for _, n := range c.Ifs {
+		if n.Kind == "port" && names[n.Name] == "" {
+			lost = append(lost, n.Name)
+		}
+	}
+	for p := range now {
+		if !taken[p] {
+			fresh = append(fresh, p)
+		}
+	}
+	slices.Sort(fresh)
+	if len(lost) == 1 && len(fresh) == 1 { // the card was replaced
+		names[lost[0]], fresh = fresh[0], nil
+	}
+	for _, p := range lost { // its name may belong to another port now
+		if names[p] == "" && taken[p] {
+			names[p] = p + "-gone"
+		}
+	}
+	changed := len(fresh) > 0
+	to := func(p string) string {
+		if q := names[p]; q != "" && q != p {
+			changed = true
+			return q
+		}
+		return p
+	}
+	for i := range c.Ifs {
+		n := &c.Ifs[i]
+		if n.Kind == "port" {
+			n.Name = to(n.Name)
+			if m := now[n.Name]; m != "" && m != n.MAC {
+				n.MAC, changed = m, true
+			}
+		}
+		n.Members = slices.Clone(n.Members)
+		for j := range n.Members {
+			n.Members[j] = to(n.Members[j])
+		}
+		if n.Parent != "" {
+			n.Parent = to(n.Parent)
+		}
+	}
+	for _, p := range fresh {
+		c.Ifs = append(c.Ifs, NetIf{Name: p, Kind: "port", Mode: "dhcp", Mode6: "auto", MAC: now[p]})
+	}
+	return c, changed
+}
+
+func followNet() {
+	old := view().Net
+	if !old.On {
+		return
+	}
+	c, changed := old.follow(macs())
+	if !changed {
+		return
+	}
+	var err error
+	if c.plan() != old.plan() {
+		if err = writeFile(netplanFile, c.plan(), 0o600); err == nil {
+			_, err = runOpt(cmdOpt{Timeout: time.Minute}, "netplan", "apply")
+		}
+		event("warn", "網路埠的名稱或數量變了，已自動調整網路設定")
+	}
+	if err == nil {
+		err = update(func(s *State) error { s.Net = c; return nil })
+	}
+	if err != nil {
+		event("error", "調整網路設定失敗："+err.Error())
 	}
 }
 

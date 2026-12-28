@@ -299,9 +299,8 @@ type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 	fstab += id(boot) + " /boot ext4 defaults 0 2\n" + id(parts(2)[0]) + " /boot/efi vfat umask=0077,nofail 0 1\n"
 	st := State{Services: Services{SMB: true, Workgroup: "WORKGROUP"}, S3: S3Conf{Port: 7070, Region: "us-east-1"}, RootLock: time.Now()}
 	plan := installPlan(q, netPorts())
-	if q.Addr != "" {
-		st.Net = plan
-	}
+	plan.addMACs(macs())
+	st.Net = plan
 	sj, _ := json.MarshalIndent(st, "", " ")
 	files := []struct {
 		p, s string

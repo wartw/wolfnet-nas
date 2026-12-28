@@ -1513,6 +1513,7 @@ func serve() error {
 	setProxy(view().Sys)
 	wakeNet()
 	resetNet()
+	followNet()
 	lvmFilter()
 	os.RemoveAll(runDir)
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
