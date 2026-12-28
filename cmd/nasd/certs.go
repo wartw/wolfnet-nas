@@ -179,6 +179,8 @@ func acmeError(s string) string {
 		"rateLimited":            "憑證機構限制了申請次數，請過幾小時再試",
 		"address already in use": "80 埠被其他服務占用，不能用 HTTP 驗證。請改用 DNS 驗證",
 		"Timeout during connect": "憑證機構從外面連不到 NAS 的 80 埠。請在路由器把 80 埠轉到 NAS，或改用 DNS 驗證",
+		"acme:error:connection":  "憑證機構從外面連不到 NAS 的 80 埠。請在路由器把 80 埠轉到 NAS，或改用 DNS 驗證",
+		"acme:error:dns":         "憑證機構查不到這個網域的 DNS 記錄，請檢查網域設定",
 		"no such host":           "找不到憑證機構或網域，請檢查網路和 DNS",
 	} {
 		if strings.Contains(s, k) {
