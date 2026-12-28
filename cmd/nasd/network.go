@@ -307,6 +307,21 @@ func (s State) ifNow(n string) string {
 	return n
 }
 
+// sharedBy names a virtual machine that would lose its network with c.
+func (s State) sharedBy(c NetConf) string {
+	shared := func(c NetConf, n string) bool {
+		return slices.ContainsFunc(c.Ifs, func(i NetIf) bool { return i.Name == n && i.Share })
+	}
+	for _, v := range s.VMs {
+		for _, n := range v.Nics {
+			if p, ok := strings.CutPrefix(n.Net, "bridge:"); ok && shared(s.Net, p) && !shared(c, p) {
+				return v.Name
+			}
+		}
+	}
+	return ""
+}
+
 func ports() []string {
 	l := []string{}
 	ifs, _ := net.Interfaces()

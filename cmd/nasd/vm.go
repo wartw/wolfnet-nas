@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -513,7 +515,52 @@ func vmIPs(v VM) []string {
 			l = append(l, f[0])
 		}
 	}
+	if len(l) == 0 && slices.ContainsFunc(v.Nics, func(n VMNic) bool { return n.Net != "nat" }) {
+		// The agent in the guest knows, if there is one. Else wake the
+		// neighbours; the answer is there the next time the page asks.
+		if o, err := runOpt(cmdOpt{Timeout: 3 * time.Second}, "virsh", "-c", "qemu:///system", "domifaddr", v.dom(), "--source", "agent"); err == nil {
+			for _, m := range reIPLine.FindAllStringSubmatch(o, -1) {
+				if ip := net.ParseIP(m[1]); ip != nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
+					l = append(l, m[1])
+				}
+			}
+		}
+		if len(l) == 0 {
+			go wakeNeighbours()
+		}
+	}
 	return l
+}
+
+var lastWake atomic.Int64
+
+// wakeNeighbours sends every address in the networks that machines share with
+// the NAS one empty packet, so that the kernel learns who has which address.
+func wakeNeighbours() {
+	now := time.Now().Unix()
+	if o := lastWake.Load(); now-o < 60 || !lastWake.CompareAndSwap(o, now) {
+		return
+	}
+	l, _ := net.Interfaces()
+	for _, i := range l {
+		if !strings.HasPrefix(i.Name, "vb-") {
+			continue
+		}
+		as, _ := i.Addrs()
+		for _, a := range as {
+			p, err := netip.ParsePrefix(a.String())
+			if err != nil || !p.Addr().Is4() || p.Bits() < 22 {
+				continue
+			}
+			for x := p.Masked().Addr().Next(); p.Contains(x); x = x.Next() {
+				if c, err := net.Dial("udp", net.JoinHostPort(x.String(), "9")); err == nil {
+					c.Write([]byte{0})
+					c.Close()
+				}
+				time.Sleep(2 * time.Millisecond) // the kernel only keeps some unanswered at a time
+			}
+		}
+	}
 }
 
 // claim keeps two operations on one machine apart.
@@ -539,6 +586,18 @@ func getVM(id string) (VM, error) {
 }
 
 // ---- start and stop ----
+
+// vmRunDir holds the sockets of the screens. QEMU makes them as its own user,
+// so its group may add files here but not touch those of others.
+func vmRunDir() error {
+	if err := os.MkdirAll(vmRun, 0o700); err != nil {
+		return err
+	}
+	if _, err := run("chown", "root:kvm", vmRun); err != nil {
+		return err
+	}
+	return os.Chmod(vmRun, 0o770|os.ModeSticky)
+}
 
 func startVM(v VM) error {
 	if vmState(v.ID) == "paused" {
@@ -569,7 +628,9 @@ func startVM(v VM) error {
 	if free := freeSpace("/" + v.Volume); free < 1<<30 {
 		return fmt.Errorf("%s 的空間快滿了，虛擬機可能會損壞，所以沒有啟動", v.Volume)
 	}
-	os.MkdirAll(vmRun, 0o755)
+	if err := vmRunDir(); err != nil {
+		return err
+	}
 	if err := vmNets(); err != nil {
 		return err
 	}
@@ -1141,7 +1202,7 @@ func vmLoop() {
 					time.Sleep(5 * time.Second)
 				}
 			}
-			os.MkdirAll(vmRun, 0o755)
+			vmRunDir()
 			os.WriteFile(mark, nil, 0o600)
 		}
 	}

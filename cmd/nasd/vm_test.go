@@ -129,6 +129,10 @@ func TestStatsAndNames(t *testing.T) {
 	if s.ifNow("eth0") != "vb-eth0" || s.ifNow("eth1") != "eth1" {
 		t.Error("ifNow")
 	}
+	s.VMs = []VM{{Name: "a", Nics: []VMNic{{Net: "bridge:eth0"}, {Net: "bridge:eth1"}}}}
+	if s.sharedBy(s.Net) != "" || s.sharedBy(NetConf{Ifs: []NetIf{{Name: "eth0"}}}) != "a" {
+		t.Error("sharedBy")
+	}
 	if n := pciNames("0000:00:02.0 \"VGA compatible controller\" \"Intel Corporation\" \"UHD 630\" -r02 \"\" \"\"\n"); n["0000:00:02.0"] != "Intel Corporation UHD 630" {
 		t.Error(n)
 	}
