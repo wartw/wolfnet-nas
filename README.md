@@ -1,4 +1,4 @@
-# NAS 系統 0.5.0
+# NAS 系統 0.6.0
 
 以 Ubuntu Server 24.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,7 +12,7 @@
 
 ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.5.0-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.6.0-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會顯示網址。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。
@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用
 
 ### 裝在現有的 Ubuntu Server 24.04
 
-下載 `wolfnet-nas_0.5.0_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.6.0_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.5.0_amd64.deb
+sudo apt install ./wolfnet-nas_0.6.0_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -99,6 +99,11 @@ sudo apt install ./wolfnet-nas_0.5.0_amd64.deb
 | 自動封鎖猜密碼的 IP（網頁、SSH、SMB、FTP）與手動封鎖 | 自動封鎖 | SSH、SMB、FTP 和手動封鎖已測試 |
 | HTTPS 反向代理：用網域名稱連到 NAS 網頁、Docker 容器或其他主機，支援 WebSocket | 反向代理伺服器 | 已測試 |
 | TCP／UDP 轉發到 Docker 容器或其他主機，可以轉一段範圍 | （DSM 只在路由器設定） | 已測試 |
+| 虛擬機：建立、開關機、網頁上的遠端畫面、分配給指定用戶 | Virtual Machine Manager | 已測試，用小型 Linux。UEFI 加 TPM 2.0 可以開機。Windows 的安全開機、TPM 設定可以啟動，但沒有實際安裝過 Windows |
+| 虛擬機快照、排程快照、複製、匯出 OVA，匯入 OVA、VMDK、VHD、VHDX、VDI、QCOW2、raw | Virtual Machine Manager | 已測試；單獨的 VMDK 檔未測試 |
+| 虛擬機網路：NAT，或直接使用家裡的網路（橋接） | Virtual Switch | 已測試；macvtap 直接連線未測試 |
+| 把顯示卡、USB、PCI 裝置交給虛擬機（直通） | （DSM 只有 USB） | **未測試，需要實體裝置** |
+| 顯示卡：安裝 NVIDIA 驅動，讓 Docker 應用使用 NVIDIA、AMD、Intel 顯示卡 | （部分機種） | **未測試，需要實體顯示卡** |
 | 系統監控、記錄、Email 與 Webhook 通知 | 資源監控、通知 | 監控和記錄已測試，通知未測試 |
 
 應用中心：Immich（照片）、Jellyfin（影音）、Navidrome（音樂）、Nextcloud（文件協作）、qBittorrent（下載）、Syncthing（同步）、Vaultwarden（密碼）、Home Assistant、Frigate（監視器）、AdGuard Home、WireGuard。
@@ -106,12 +111,25 @@ sudo apt install ./wolfnet-nas_0.5.0_amd64.deb
 ## 還沒有的功能
 
 - 雙控制器（高可用性）
-- 虛擬機管理與顯示卡（0.6.0）
 - 把快照複製到另一台 NAS
 - 傳統 RAID 的 SSD 快取（ZFS 有）
 - 備份其他 Linux、Windows 主機與虛擬機
 - 不用設定就能從外面連線（QuickConnect、FN Connect）
 - 專屬手機 App；照片與影音可先用 Immich 和 Jellyfin 的 App
+
+## 虛擬機
+
+在「虛擬機」按「安裝虛擬機功能」，約需下載 500 MB。主機板的 BIOS 要開啟 Intel VT-x 或 AMD-V。
+
+1. 在「映像檔」加入作業系統的安裝光碟（ISO）。
+2. 按「新增」，選作業系統、處理器、記憶體和磁碟。
+3. 啟動後按「開啟畫面」，在瀏覽器裡安裝。
+
+- **Windows：** 選 Windows 時會自動開啟安全開機和 TPM 2.0。Windows 沒有內建 VirtIO 驅動程式，所以預設用相容性較好的磁碟和網路卡。
+- **直接使用家裡的網路：** 先到「設定」的「網路」，勾選「讓虛擬機共用這個網路」，再把虛擬機的網路卡改成橋接。還有虛擬機在用時，不能關閉共用。
+- **從其他平台搬來：** 把匯出的檔案放進共享資料夾，再按「匯入」。
+- **快照不是備份。** 快照和虛擬機放在同一個儲存空間，儲存空間壞掉就一起消失。
+- **直通裝置：** 交給虛擬機的顯示卡或 PCI 裝置，NAS 自己就不能再用。
 
 ## 變更硬碟與 RAID／ZFS 模式
 

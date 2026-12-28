@@ -21,7 +21,7 @@ function list(body, ctx) {
     const used = d.list.filter(v => v.state !== 'off').reduce((a, v) => a + v.memMB, 0);
     return [admin && head('虛擬機', btn('新增', () => edit(null, d).then(again), 'main'), btn('匯入', () => bring(d))),
       !d.kvm && h('p', { class: 'note warn' }, '這台 NAS 的處理器沒有開啟虛擬化，虛擬機無法啟動。請到主機板的 BIOS 開啟 Intel VT-x 或 AMD-V。'),
-      admin && h('p', { class: 'small dim' }, '執行中的虛擬機使用 ' + mem(used) + ' 記憶體，NAS 共有 ' + bytes(d.memMB * 1048576) + '、' + d.cpus + ' 個處理器核心。'),
+      admin && h('p', { class: 'small dim' }, '執行中的虛擬機使用 ' + mem(used) + ' 記憶體，NAS 共有 ' + (d.memMB / 1024).toFixed(1) + ' GB' + '、' + d.cpus + ' 個處理器核心。'),
       d.list.length ? h('div', { class: 'cards' }, d.list.map(v => card(v, d, admin, again))) : empty(admin ? '還沒有虛擬機。先到「映像檔」加入安裝光碟，再按「新增」。' : '沒有分配給你的虛擬機。')];
   }));
 }
