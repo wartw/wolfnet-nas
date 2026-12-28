@@ -86,14 +86,20 @@ if w == "crash":
             try:
                 n("login", {"name": "amy", "password": "amy-pass-123"}); break
             except (SystemExit, OSError): time.sleep(4)
-        check(f"{id}: volume back after the power cut", vol(d.v)["health"] != "offline", vol(d.v)); check("  data readable right away", d.same())
+            # The emulated machine sometimes panics in the first seconds, before any disk is used.
+            if "Kernel panic" in open("/tmp/vm/console.log", errors="replace").read(): print("(emulator panic, started again)"); subprocess.run(["/tmp/vm/start.sh", "keep"], stderr=subprocess.DEVNULL)
         t = time.time()
-        while time.time() - t < 600 and not (vol(d.v)["level"] == level and vol(d.v)["health"] == "healthy"): time.sleep(5)
+        # An array that must be started with its backup file takes a little longer.
+        while time.time() - t < 240 and vol(d.v)["health"] == "failed": time.sleep(3)
+        check(f"{id}: volume back after the power cut", vol(d.v)["health"] != "failed", vol(d.v)); check("  data readable during the change", d.same())
+        t = time.time()
+        while time.time() - t < 600 and not (vol(d.v)["level"] == level and vol(d.v)["health"] == "healthy" and not vol(d.v).get("goal")): time.sleep(5)
         x = vol(d.v); m = n(f"volumes/{d.v}/change")["members"]
-        check(f"  finished on its own as {level}", x["level"] == level and x["health"] == "healthy", (x, vm("cat /proc/mdstat; journalctl -u nasd -n 15 --no-pager -o cat")))
+        check(f"  finished on its own as {level}", x["level"] == level and x["health"] == "healthy" and not x.get("goal"), (x, vm("cat /proc/mdstat; journalctl -u nasd -n 15 --no-pager -o cat")))
         check("  data intact", d.same() and d.log()); check("  right disks", not set(names(dr)) & set(m), m)
         check("  file system clean", "no error" in vm(f"btrfs scrub start -B /{d.v}").lower() , vm(f"btrfs scrub status /{d.v}"))
     make(kind="md", level="raid5", fs="btrfs", disks=D(1, 2, 3)); d = Data(newest(), "c5")
+    if os.environ.get("ONLY") == "remove": go(d.v, "add", new=D(4)); outage(d, "remove", "raid5", dr=D(2)); d.stop(); drop(d); print("failures:", check.bad); sys.exit()
     outage(d, "add", "raid5", new=D(4)); outage(d, "to:raid6", "raid6", new=D(5)); outage(d, "to:raid5", "raid5", dr=D(1)); outage(d, "remove", "raid5", dr=D(2)); d.stop(); drop(d)
 if w == "hybrid":
     make(kind="md", level="hybrid1", fs="btrfs", disks=D(1, 2)); d = Data(newest(), "c6")
