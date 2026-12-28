@@ -1,4 +1,4 @@
-# NAS 系統 0.2.0
+# NAS 系統 0.3.0
 
 裝在 Ubuntu Server 24.04 上的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,16 +12,18 @@
 - 一顆系統碟，加上一顆以上的資料碟（系統碟不能當資料碟）
 - 全新安裝的 Ubuntu Server 24.04，並且能上網
 
+下載 `wolfnet-nas_0.3.0_amd64.deb`，在它所在的資料夾執行：
+
 ```
-sha256sum -c nas-0.2.0-amd64.tar.gz.sha256
-tar xzf nas-0.2.0-amd64.tar.gz
-cd nas-0.2.0-amd64
-sudo ./install.sh
+sudo apt update
+sudo apt install ./wolfnet-nas_0.3.0_amd64.deb
 ```
 
-完成後畫面會顯示網址，例如 `https://192.168.1.10:5001`。瀏覽器會警告憑證不受信任，因為是自簽憑證。第一次開啟時會請你建立管理員，所以裝好後請馬上開啟，不要讓別人搶先。
+也可以用壓縮檔安裝，結果一樣：`tar xzf nas-0.3.0-amd64.tar.gz`，進入資料夾後執行 `sudo ./install.sh`。
 
-更新時下載新版，再執行一次 `sudo ./install.sh`，資料和設定會保留。忘記管理員密碼時，在主機上執行 `sudo /opt/nas/bin/nasd reset-password 帳號`。
+完成後會顯示網址，例如 `https://192.168.1.10:5001`。瀏覽器會警告憑證不受信任，因為是自簽憑證。第一次開啟時會請你建立管理員，所以裝好後請馬上開啟，不要讓別人搶先。
+
+更新時下載新版，用同樣的指令再裝一次，資料和設定會保留。用 `apt remove` 移除時，設定和儲存空間也會保留。忘記管理員密碼時，在主機上執行 `sudo /opt/nas/bin/nasd reset-password 帳號`。
 
 不要把 5001 埠直接開放到網際網路，在外面請用 VPN 連回家（應用中心有 WireGuard）。
 
@@ -39,8 +41,9 @@ sudo ./install.sh
 
 | 功能 | 對應群暉 | 狀態 |
 |---|---|---|
-| ZFS：鏡像、RAID-Z1／Z2／Z3、RAID 10 | （DSM 沒有 ZFS） | RAID-Z1 已測試，其他等級未測試 |
-| RAID 0／1／5／6／10，搭配 Btrfs、ext4、XFS | Storage Manager | RAID 1、5 已測試（擴充、壞碟更換），其他未測試 |
+| ZFS：鏡像、RAID-Z1／Z2／Z3、RAID 10 | （DSM 沒有 ZFS） | 鏡像、RAID 10、RAID-Z1 已測試；RAID-Z2、Z3 未測試 |
+| RAID 0／1／5／6／10，搭配 Btrfs、ext4、XFS | Storage Manager | RAID 0、1、5、6 搭配 Btrfs 已測試；RAID 10 未測試 |
+| 新增或移除硬碟、升級或降級模式、搬到新硬碟 | Storage Manager（只能升級） | 已測試，包括途中斷電後自動接續 |
 | ZFS 的 SSD 讀取快取與熱備援 | SSD Cache、Hot Spare | 未測試 |
 | 混合 RAID，不同容量硬碟混用 | SHR | 已測試（單碟容錯） |
 | 硬碟健康 SMART、定期檢查儲存空間 | Storage Manager | 未測試（需要實體硬碟） |
@@ -83,7 +86,7 @@ sudo ./install.sh
 - 備份其他 Linux、Windows 主機與虛擬機
 - 不用設定就能從外面連線（QuickConnect、FN Connect）
 - 專屬手機 App；照片與影音可先用 Immich 和 Jellyfin 的 App
-- 可直接安裝的 ISO
+- 可直接安裝的 ISO（正在製作）
 
 ## 變更硬碟與 RAID／ZFS 模式
 

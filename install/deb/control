@@ -1,0 +1,14 @@
+Package: wolfnet-nas
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Wolfnet NAS <noreply@github.com>
+Installed-Size: @SIZE@
+Section: admin
+Priority: optional
+Homepage: https://github.com/wartw/wolfnet-nas
+Depends: @DEPENDS@
+Description: NAS system with a web desktop
+ Turns Ubuntu Server into a NAS: RAID and ZFS volumes, SMB, NFS, FTP, WebDAV,
+ S3, iSCSI, snapshots, file locks against ransomware, backups, UPS and Docker.
+ .
+ After the installation open https://ADDRESS:5001 in a browser.
