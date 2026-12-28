@@ -1,6 +1,7 @@
 """New hardware for old disks. Run "before" on a fresh NAS with four 3 GB disks
 (ISOd1 to ISOd4), move the disks to a freshly installed one, run "after" there,
-best with its clock set far ahead. usage: hw_test.py before|after|plain"""
+best with its clock set far ahead. Then put blank disks in place of ISOd1 and
+ISOd3 (NEWd1, NEWd3) and run "disk". usage: hw_test.py before|after|disk|plain"""
 import json, subprocess, sys
 from nasapi import *
 KEEP = "/tmp/hw_test.json"; PORT = os.environ.get("NAS_SMB", "4453"); P = urllib.parse.quote
@@ -47,6 +48,18 @@ if sys.argv[1] == "before":
     check("locked", left > 90 * 86400, left)
     time.sleep(100); r = n("recovery"); check("settings saved on both volumes", all(v["at"] > "2020" for v in r["volumes"]), r)
     json.dump({"key": new, "left": n("files/lockinfo?path=/vault/doc.txt")["left"], "t": time.time()}, open(KEEP, "w"))
+elif sys.argv[1] == "disk":
+    k = json.load(open(KEEP)); n = login("amy"); vs = n("volumes"); print([(v["name"], v["health"]) for v in vs])
+    check("both miss a disk", all(v["health"] == "degraded" for v in vs), vs); check("still locked after the start", {s["name"]: s["locked"] for s in n("shares")}["secret"])
+    for v, new in (("volume1", "NEWd1"), ("volume2", "NEWd3")):
+        d = next(x for x in n("disks") if x["serial"] == new); c, j = n(f"volumes/{v}/disk", {"action": "replace", "disks": [d["id"]], "old": "", "wipe": True}, ok=False); check("start " + v, c == 200, j)
+        if c == 200: j = n.job(j, 900, ok=False); check("repair without the password", j["state"] == "done", j)
+    for _ in range(60):
+        h = {v["name"]: v["health"] for v in n("volumes")}
+        if set(h.values()) == {"healthy"}: break
+        time.sleep(5)
+    check("healthy", set(h.values()) == {"healthy"}, h); c, j = unlock(n, "secret", "second-pass-2"); check("password still opens it", c == 200, j)
+    check("content", get(n, "/secret/doc.txt")[1] == b"text of secret" and get(n, "/vault/doc.txt")[1] == b"text of vault")
 else:
     k = json.load(open(KEEP)); n("setup", {"name": "carol", "password": "carol-pass-123"}, ok=False); n = login("carol")
     f = n("foreign"); print([(x["name"], x["known"], x["sealed"], x["locked"], x["saved"]) for x in f])

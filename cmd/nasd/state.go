@@ -80,6 +80,7 @@ type Share struct {
 	QuotaGB     int               `json:"quotaGB"`
 	NFS         []NFSRule         `json:"nfs"`
 	Lock        LockPolicy        `json:"lock"`
+	Versions    int               `json:"versions"` // minutes between versions; 0 automatic, -1 off
 }
 
 type Remote struct {

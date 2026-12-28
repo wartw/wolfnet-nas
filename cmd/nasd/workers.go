@@ -41,7 +41,7 @@ func workerConfig(s State, u *User) string {
 	for i := range s.Shares {
 		h := &s.Shares[i]
 		if a := access(u, h); a != "" && !shareLocked(*h) {
-			list = append(list, wshare{Name: h.Name, Path: h.path(), RW: a == "rw", Recycle: h.Recycle})
+			list = append(list, wshare{Name: h.Name, Path: h.path(), RW: a == "rw", Recycle: h.Recycle, Snaps: snapBase(&s, u, h)})
 		}
 	}
 	b, _ := json.Marshal(list)

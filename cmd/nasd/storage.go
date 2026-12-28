@@ -889,7 +889,7 @@ func createZFS(log func(string), v Volume, disks []Disk) error {
 		paths = append(paths, byID(d))
 	}
 	prepareMountpoint("/" + v.Name)
-	a := []string{"zpool", "create", "-f", "-o", "ashift=12", "-o", "autoreplace=on", "-O", "acltype=posixacl", "-O", "xattr=sa",
+	a := []string{"zpool", "create", "-f", "-o", "ashift=12", "-O", "acltype=posixacl", "-O", "xattr=sa",
 		"-O", "compression=lz4", "-O", "atime=off", "-m", "/" + v.Name, v.Name}
 	return steps(log, append(a, zfsSpec(v.Level, paths)...))
 }

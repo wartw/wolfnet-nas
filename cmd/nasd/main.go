@@ -25,6 +25,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -620,7 +621,25 @@ func routes() http.Handler {
 		audit(c, "鎖定 root")
 		return startRootLock(c.u.Name)
 	})
-	get("guard", true, func(*call) (any, error) { return view().Guard, nil })
+	get("guard", true, func(*call) (any, error) {
+		g := view().Guard
+		files := map[string][]string{}
+		for k := range g.Blocked {
+			if b, err := os.ReadFile(alarmFile(k)); err == nil {
+				files[k] = strings.Split(strings.TrimSpace(string(b)), "\n")
+			}
+		}
+		b, _ := os.ReadFile(passFile())
+		last, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		return map[string]any{"off": g.Off, "blocked": g.Blocked, "files": files, "pass": last}, nil
+	})
+	post("guard/check", true, func(c *call) (any, error) {
+		select {
+		case passAsk <- true:
+		default:
+		}
+		return done(nil)
+	})
 	post("guard", true, func(c *call) (any, error) {
 		var q struct{ Off bool }
 		if err := c.body(&q); err != nil {
@@ -1291,6 +1310,9 @@ func routes() http.Handler {
 			fail(w, 403, errors.New("你的帳號不能使用網頁檔案管理"))
 			return
 		}
+		if share, ok := beforeRestore(r, u); ok {
+			takeVersion(share) // a full volume must not stop anyone from deleting
+		}
 		loggedAsUser(w, r, u.Name, "網頁", "/"+r.PathValue("op"), nil)
 	}))
 	m.HandleFunc("/dav/", func(w http.ResponseWriter, r *http.Request) {
@@ -1576,6 +1598,8 @@ func serve() error {
 		for _, v := range view().Volumes {
 			if v.Kind == "zfs" {
 				run("zfs", "mount", "-a")
+				// It would format whatever is put in the place of a broken disk.
+				run("zpool", "set", "autoreplace=off", v.Name)
 				syncZFSLevel(v.Name)
 			}
 		}
@@ -1599,6 +1623,8 @@ func serve() error {
 	go reapWorkers()
 	go lockLoop()
 	go guardLoop()
+	go contentLoop()
+	go versionLoop()
 	go updateLoop()
 	go rootLoop()
 	followUpdate()
