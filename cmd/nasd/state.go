@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -79,6 +80,7 @@ type Share struct {
 	QuotaGB     int               `json:"quotaGB"`
 	NFS         []NFSRule         `json:"nfs"`
 	Lock        LockPolicy        `json:"lock"`
+	Versions    int               `json:"versions"` // minutes between versions; 0 automatic, -1 off
 }
 
 type Remote struct {
@@ -201,11 +203,18 @@ type State struct {
 	Firewall  Firewall          `json:"firewall"`
 	AutoBlock AutoBlock         `json:"autoBlock"`
 	Blocks    []Block           `json:"blocks"`
+	Care      CareConf          `json:"care"`
+	Sys       SysConf           `json:"sys"`
+	Health    HealthConf        `json:"health"`
+	Recovery  Recovery          `json:"recovery"`
 }
 
 var (
 	stMu sync.RWMutex
 	st   State
+	// stMore are settings of a newer version. They must survive when the NAS
+	// went back to this one.
+	stMore map[string]json.RawMessage
 	// opMu serialises operations that change the operating system
 	// (disks, accounts, shares) so that two requests cannot interleave.
 	opMu sync.Mutex
@@ -223,7 +232,39 @@ func loadState() error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(b, &st)
+	if err := json.Unmarshal(b, &st); err != nil {
+		return err
+	}
+	stMore = unknownKeys(b)
+	return nil
+}
+
+func unknownKeys(b []byte) map[string]json.RawMessage {
+	m := map[string]json.RawMessage{}
+	json.Unmarshal(b, &m)
+	t := reflect.TypeFor[State]()
+	for i := range t.NumField() {
+		k, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		delete(m, k)
+	}
+	return m
+}
+
+// withMore adds the settings that this version does not know.
+func withMore(out []byte, more map[string]json.RawMessage) ([]byte, error) {
+	if len(more) == 0 {
+		return out, nil
+	}
+	m := map[string]json.RawMessage{}
+	if err := json.Unmarshal(out, &m); err != nil {
+		return nil, err
+	}
+	for k, v := range more {
+		if _, ok := m[k]; !ok {
+			m[k] = v
+		}
+	}
+	return json.MarshalIndent(m, "", " ")
 }
 
 // view reads the state; the copy is safe to use after the lock is released.
@@ -247,6 +288,9 @@ func update(fn func(*State) error) error {
 		return err
 	}
 	out, err := json.MarshalIndent(&c, "", " ")
+	if err == nil {
+		out, err = withMore(out, stMore)
+	}
 	if err != nil {
 		return err
 	}

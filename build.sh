@@ -1,5 +1,5 @@
 #!/bin/bash
-# 產生 dist/nas-<版本>-amd64.tar.gz。需要 Go 1.25 以上和網路。
+# 產生 dist/ 裡的安裝檔：nas-<版本>-amd64.tar.gz 和 wolfnet-nas_<版本>_amd64.deb。需要 Go 1.25 以上、dpkg-deb 和網路。
 set -euo pipefail
 cd "$(dirname "$0")"
 VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/nasd/main.go)
@@ -16,7 +16,25 @@ go build -trimpath -ldflags="-s -w" -o "$OUT/bin/nasd" ./cmd/nasd
 [ -x dist/cache/lego-$LEGO ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X main.version=$LEGO" github.com/go-acme/lego/v5@$LEGO; mv dist/cache/lego dist/cache/lego-$LEGO; }
 cp dist/cache/lego-$LEGO "$OUT/bin/lego"
 cp dist/cache/versitygw-$VGW-r2 "$OUT/bin/versitygw"; cp dist/cache/rclone-$RCLONE "$OUT/bin/rclone"
-cp install/install.sh install/nasd.service install/nas-target.service "$OUT/"; chmod +x "$OUT/install.sh"
-if [ -f README.md ]; then cp README.md "$OUT/"; fi
+cp install/install.sh install/nasd.service install/nas-target.service install/packages "$OUT/"; chmod +x "$OUT/install.sh"
+cp README.md LICENSE "$OUT/"
+# 各元件要求附上的授權全文
+notices() {
+  local mods; mods=$(go env GOMODCACHE)
+  printf 'Go standard library\n\n'; cat "$(go env GOROOT)/LICENSE"
+  for b in "$OUT"/bin/*; do go version -m "$b"; done | awk '$1=="mod"||$1=="dep"{n=$2;v=$3} $1=="=>"{n=$2;v=$3} n&&v!="(devel)"{print n"@"v}' | sort -u | while read -r m; do
+    d=$mods/$(sed 's/[A-Z]/!\L&/g' <<< "$m")
+    [ -d "$d" ] || continue # 本專案自己
+    find "$d" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' \) 2>/dev/null | sort | while read -r f; do printf '\n\n======== %s (%s)\n\n' "$m" "$(basename "$f")"; cat "$f"; done
+  done
+}
+notices | gzip -9n > "$OUT/THIRD-PARTY.txt.gz"
 tar -C dist --owner=0 --group=0 -czf "$OUT.tar.gz" "nas-$VER-amd64"
-(cd dist && sha256sum "nas-$VER-amd64.tar.gz" | tee "nas-$VER-amd64.tar.gz.sha256")
+
+# Ubuntu 套件：同樣的檔案，由 postinst 呼叫 install.sh --configure
+DEB=dist/deb; rm -rf "$DEB"; install -d "$DEB/DEBIAN" "$DEB/usr/lib/wolfnet-nas"
+cp -a "$OUT/." "$DEB/usr/lib/wolfnet-nas/"
+sed "s/@VERSION@/$VER/; s/@SIZE@/$(du -sk "$DEB/usr" | cut -f1)/; s/@DEPENDS@/$(tr -s ' \n' ' ' < install/packages | sed 's/ $//; s/ /, /g')/" install/deb/control > "$DEB/DEBIAN/control"
+install -m 755 install/deb/preinst install/deb/postinst install/deb/prerm install/deb/postrm "$DEB/DEBIAN/"
+dpkg-deb --root-owner-group -Zxz --build "$DEB" "dist/wolfnet-nas_${VER}_amd64.deb" >/dev/null; rm -rf "$DEB"
+for f in "nas-$VER-amd64.tar.gz" "wolfnet-nas_${VER}_amd64.deb"; do (cd dist && sha256sum "$f" | tee "$f.sha256"); done

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+D=/usr/lib/wolfnet-nas
+# NAS 可能已經用網頁更新到更新的版本，這時不要裝回舊版
+have=$(/opt/nas/bin/nasd version 2>/dev/null || true)
+if [ -n "$have" ] && dpkg --compare-versions "$have" gt "$(dpkg-query -W -f '${Version}' wolfnet-nas)"; then
+  echo "已安裝較新的 NAS $have，保留不變"
+  exit 0
+fi
+$D/install.sh --configure

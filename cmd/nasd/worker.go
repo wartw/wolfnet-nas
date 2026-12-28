@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,7 @@ type wshare struct {
 	Path    string `json:"path"`
 	RW      bool   `json:"rw"`
 	Recycle bool   `json:"recycle"`
+	Snaps   string `json:"snaps"` // folder with the snapshots, if this person may use them
 	root    *os.Root
 }
 
@@ -83,6 +85,7 @@ func workerMain() error {
 	m.HandleFunc("GET /zip", w.zip)
 	m.HandleFunc("GET /search", w.search)
 	m.HandleFunc("GET /stat", w.stat)
+	m.HandleFunc("GET /versions", w.versions)
 	m.HandleFunc("PUT /put", w.put)
 	m.HandleFunc("POST /op", w.op)
 	m.Handle("/dav/", &webdav.Handler{Prefix: "/dav", FileSystem: davFS{w}, LockSystem: webdav.NewMemLS()})
@@ -105,6 +108,9 @@ func (w *worker) resolve(p string, write bool) (*wshare, string, error) {
 	}
 	if rel == "" {
 		rel = "."
+	}
+	if slices.Contains(strings.Split(rel, "/"), ".zfs") {
+		return nil, "", fs.ErrNotExist // versions.go is the way in
 	}
 	return s, rel, nil
 }
@@ -193,7 +199,7 @@ func (w *worker) list(rw http.ResponseWriter, r *http.Request) {
 		}
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
-	wjson(rw, map[string]any{"path": p, "rw": s.RW, "entries": out})
+	wjson(rw, map[string]any{"path": p, "rw": s.RW, "versions": s.Snaps != "", "entries": out})
 }
 
 func (w *worker) stat(rw http.ResponseWriter, r *http.Request) {
@@ -256,7 +262,15 @@ func (w *worker) get(rw http.ResponseWriter, r *http.Request) {
 		wfail(rw, err)
 		return
 	}
-	f, err := s.root.Open(rel)
+	root := s.root
+	if n := r.FormValue("snap"); n != "" {
+		if root, err = s.snap(n); err != nil {
+			wfail(rw, err)
+			return
+		}
+		defer root.Close()
+	}
+	f, err := root.Open(rel)
 	if err != nil {
 		wfail(rw, err)
 		return
@@ -478,6 +492,7 @@ type opReq struct {
 	Paths []string `json:"paths"`
 	Dest  string   `json:"dest"`
 	Name  string   `json:"name"`
+	Snap  string   `json:"snap"`
 }
 
 func validName(n string) error {
@@ -525,6 +540,10 @@ func (w *worker) op(rw http.ResponseWriter, r *http.Request) {
 					return fs.ErrExist
 				}
 				if err := s.root.Rename(rel, to); err != nil {
+					return err
+				}
+			case "restore", "restore-copy":
+				if err := w.restore(r, s, rel, q.Snap, q.Op == "restore-copy"); err != nil {
 					return err
 				}
 			case "delete":

@@ -35,8 +35,9 @@ function ifDialog(i, c, ports) {
   return dialog(i.kind === 'bond' ? '合併網路埠' : i.kind === 'vlan' ? 'VLAN' : i.name, [
     i.kind === 'bond' && [h('div', {}, h('span', { class: 'lab' }, '要合併的網路埠（至少兩個）'), ports.filter(p => !used.has(p)).map(p => check('mb', p, i.members.includes(p), { value: p }))), field('模式', select('bo', Object.entries(bondNames), i.bond))],
     i.kind === 'vlan' && h('div', { class: 'grid2' }, field('網路介面', select('pa', c.ifs.filter(x => x.kind !== 'vlan' && !c.ifs.some(y => y.members?.includes(x.name))).map(x => [x.name, x.name]), i.parent)), field('VLAN 編號', input('vl', i.vlan || '', { type: 'number', min: 1, max: 4094, required: true }))),
-    field('IPv4', m), st, h('details', {}, h('summary', {}, 'IPv6 與 MTU'), h('div', { class: 'stack', style: 'margin-top:10px' }, field('IPv6', n), s6, field('MTU', input('mt', i.mtu || '', { type: 'number', min: 1280, max: 9216, placeholder: '1500' }), '巨型框架填 9000，交換器和對方也要支援')))],
-  { ok: '下一步', onok: f => { const r = { ...i, mode: m.value, addr: st.hidden ? '' : f.ad.value.trim(), gateway: st.hidden ? '' : f.gw.value.trim(), mode6: n.value, addr6: s6.hidden ? '' : f.a6.value.trim(), gate6: s6.hidden ? '' : f.g6.value.trim(), mtu: +f.mt.value || 0 };
+    field('IPv4', m), st, h('details', {}, h('summary', {}, 'IPv6 與 MTU'), h('div', { class: 'stack', style: 'margin-top:10px' }, field('IPv6', n), s6, field('MTU', input('mt', i.mtu || '', { type: 'number', min: 1280, max: 9216, placeholder: '1500' }), '巨型框架填 9000，交換器和對方也要支援'), field('靜態路由', h('textarea', { name: 'ro', rows: 2, placeholder: '10.8.0.0/16 192.168.1.2' }, (i.routes || []).map(r => r.to + ' ' + r.via).join('\n')), '一行一條：目的網段，空一格，再填下一站的 IP'))),
+    i.kind === 'port' && check('wo', '網路喚醒（Wake-on-LAN）：關機後可以從區域網路開機。主機板也要在 BIOS 開啟', i.wol)],
+  { ok: '下一步', onok: f => { const r = { ...i, mode: m.value, addr: st.hidden ? '' : f.ad.value.trim(), gateway: st.hidden ? '' : f.gw.value.trim(), mode6: n.value, addr6: s6.hidden ? '' : f.a6.value.trim(), gate6: s6.hidden ? '' : f.g6.value.trim(), mtu: +f.mt.value || 0, wol: !!f.elements.namedItem('wo')?.checked, routes: f.ro.value.split('\n').map(l => l.trim().split(/\s+/)).filter(l => l[0]).map(([to, via]) => ({ to, via: via || '' })) };
     if (i.kind === 'bond') { r.members = [...f.querySelectorAll('[name=mb]:checked')].map(x => x.value); r.bond = f.bo.value; if (r.members.length < 2) throw new Error('至少要選兩個網路埠'); for (const x of c.ifs) if (r.members.includes(x.name)) { x.mode = x.mode6 = 'off'; x.addr = x.gateway = x.addr6 = x.gate6 = ''; } }
     if (i.kind === 'vlan') { r.parent = f.pa.value; r.vlan = +f.vl.value; r.name = r.parent.slice(0, 10) + '.' + r.vlan; }
     if (r.mode === 'static' && !r.addr.includes('/')) throw new Error('IP 後面要加網段長度，例如 /24');
@@ -112,7 +113,7 @@ export function domain(b) {
   live(b, async () => ({ d: await api('domain'), u: await api('users') }), ({ d, u }, again) => {
     if (d.kind) {
       const n = u.filter(x => x.from && !x.gone).length;
-      return [head('網域', tag(d.error ? '同步有問題' : '已加入', d.error ? 'warn' : 'ok')), h('div', { class: 'card' }, h('h3', { class: 'break' }, d.kind === 'ad' ? d.realm : d.uri), h('div', { class: 'small' }, (d.kind === 'ad' ? 'Active Directory（' + d.short + '）' : 'LDAP，' + d.base) + (d.group ? '，只有群組 ' + d.group : '') + '，' + n + ' 個帳號'), when(d.synced) && h('div', { class: 'small dim' }, '上次同步：' + when(d.synced) + '。每 15 分鐘同步一次'),
+      return [head('網域', tag(d.error ? '同步有問題' : '已加入', d.error ? 'warn' : 'ok')), h('div', { class: 'card' }, h('h3', { class: 'break' }, d.kind === 'ad' ? d.realm : d.uri), h('div', { class: 'small' }, (d.kind === 'ad' ? 'Active Directory（' + d.short + '）' : 'LDAP，' + d.base) + (d.group ? '，只有群組 ' + d.group : '') + '，' + n + ' 個帳號'), d.kind === 'ad' && h('p', { class: 'small dim' }, '從已加入網域的電腦，用 NAS 自己的帳號連線時，帳號前面要加上 NAS 名稱，例如 NAS\\bob。'), when(d.synced) && h('div', { class: 'small dim' }, '上次同步：' + when(d.synced) + '。每 15 分鐘同步一次'),
         d.error && h('p', { class: 'note bad break' }, d.error), d.skipped?.length > 0 && h('details', {}, h('summary', {}, d.skipped.length + ' 個帳號或群組沒有加入'), h('p', { class: 'small' }, '名稱和 NAS 原有的帳號相同，或有不能用的字元。'), h('div', { class: 'small break' }, d.skipped.join('、'))),
         h('div', { class: 'row' }, btn('立即同步', async () => { await api('domain/sync', {}); toast('已同步'); again(); }, 'sm'), btn('離開網域', () => dialog('離開網域', [h('p', {}, '網域帳號會從 NAS 移除，它們的資料夾權限、S3 金鑰和分享連結也會刪除。檔案會保留。'), d.kind === 'ad' && [field('網域管理員帳號（選填）', input('us', '', { autocapitalize: 'off' }), '填了會一併刪除網域裡這台 NAS 的電腦帳號'), field('密碼', input('pw', '', { type: 'password' }))]], { ok: '離開', danger: true, onok: f => api('domain/leave', { user: f.us?.value.trim() || '', pass: f.pw?.value || '' }) }).then(again), 'sm bad')))];
     }
@@ -121,5 +122,83 @@ export function domain(b) {
     const ldap = () => dialog('連接 LDAP', [field('伺服器', input('ur', '', { required: true, autocapitalize: 'off', placeholder: 'ldaps://ldap.example.com' }), '一定要加密。ldap:// 會使用 StartTLS'), field('Base DN', input('ba', '', { required: true, autocapitalize: 'off', placeholder: 'dc=example,dc=com' })), field('查詢帳號的 DN（可匿名查詢時留空）', input('bd', '', { autocapitalize: 'off', placeholder: 'cn=reader,dc=example,dc=com' })), field('查詢帳號的密碼', input('bp', '', { type: 'password' })), field('只加入這個群組的人（選填）', input('gr', '')), field('CA 憑證（選填，PEM）', h('textarea', { name: 'ca', spellcheck: 'false' }), '伺服器使用自簽憑證時才要填'),
       h('p', { class: 'note' }, 'LDAP 帳號要先登入這個網頁一次，才能用同一組密碼開啟網路資料夾（SMB）。在 LDAP 改密碼後也要再登入一次。')], { wide: true, ok: '連接', onok: f => job(api('domain/join', { kind: 'ldap', uri: f.ur.value.trim(), base: f.ba.value.trim(), bindDN: f.bd.value.trim(), bindPW: f.bp.value, group: f.gr.value.trim(), ca: f.ca.value.trim() })) });
     return [head('網域'), h('p', {}, '公司已經有網域時，可以直接用網域的帳號和群組登入 NAS，不用另外建立。'), h('div', { class: 'cards' }, h('div', { class: 'card' }, h('h3', {}, 'Active Directory'), h('p', { class: 'small' }, 'Windows Server 或 Samba 的網域。'), h('div', {}, btn('加入', ad, 'main'))), h('div', { class: 'card' }, h('h3', {}, 'LDAP'), h('p', { class: 'small' }, 'OpenLDAP、群暉 Directory Server 等。帳號要有 posixAccount。'), h('div', {}, btn('連接', ldap))))];
+  });
+}
+
+// ---- machine: what used to need the command line ----
+const days = ['日', '一', '二', '三', '四', '五', '六'], two = x => String(x).padStart(2, '0');
+const dayText = l => l.length === 7 ? '每天' : '星期' + [...l].sort().map(d => days[d]).join('、');
+export function machine(b) {
+  live(b, () => api('system'), ({ conf, memMB }, again) => {
+    const c = { ...conf, docker: conf.docker || [], power: conf.power || [], hosts: conf.hosts || [] };
+    const save = async d => { await job(api('system', { ...c, ...d })); again(); };
+    const card = (title, now, text, body, read) => h('div', { class: 'card' }, h('h3', {}, title), h('p', { class: 'small dim' }, text), h('div', { class: 'break' }, now), h('div', {}, btn('更改', () => dialog(title, body(), { ok: '儲存', onok: f => save(read(f)) }), 'sm')));
+    const rule = p => dialog(p ? '編輯定時開關機' : '新增定時開關機', [field('動作', select('ac', [['off', '關機'], ['on', '開機']], p?.act || 'off')), h('div', {}, h('span', { class: 'lab' }, '日子'), h('div', { class: 'row' }, days.map((d, i) => check('dy', d, p ? p.days.includes(i) : true, { value: i })))), field('時間', input('at', p ? two(p.hour) + ':' + two(p.min) : '23:30', { type: 'time', required: true }))],
+      { ok: '儲存', onok: f => { const [hour, min] = f.at.value.split(':').map(Number), r = { act: f.ac.value, hour, min, days: [...f.querySelectorAll('[name=dy]:checked')].map(x => +x.value) }; return save({ power: p ? c.power.map(x => x === p ? r : x) : [...c.power, r] }); } });
+    return [head('系統'), h('div', { class: 'cards' },
+      h('div', { class: 'card' }, h('h3', {}, '定時開關機'), h('p', { class: 'small dim' }, '有工作在執行時，會等它完成才關機。定時開機需要主機板支援。'),
+        c.power.map(p => h('div', { class: 'row between' }, h('span', {}, dayText(p.days) + ' ' + two(p.hour) + ':' + two(p.min) + (p.act === 'on' ? ' 開機' : ' 關機')), h('div', { class: 'row' }, btn('編輯', () => rule(p), 'sm'), btn('刪除', () => save({ power: c.power.filter(x => x !== p) }), 'sm bad')))), !c.power.length && h('div', {}, '沒有設定'), h('div', {}, btn('新增', () => rule(), 'sm'))),
+      card('硬碟休眠', c.sleep ? '閒置 ' + (c.sleep < 60 ? c.sleep + ' 分鐘' : c.sleep / 60 + ' 小時') + '後停轉' : '不休眠', '傳統硬碟沒有使用時停轉，比較安靜省電。再次使用時要等幾秒。頻繁啟停會增加磨損。',
+        () => field('閒置多久後停轉', select('sl', [[0, '不休眠'], [10, '10 分鐘'], [20, '20 分鐘'], [30, '30 分鐘'], [60, '1 小時'], [120, '2 小時'], [180, '3 小時'], [300, '5 小時']].map(x => [String(x[0]), x[1]]), String(c.sleep))), f => ({ sleep: +f.sl.value })),
+      card('ZFS 快取', c.arc ? '最多用 ' + c.arc + ' MB 記憶體' : '自動', 'ZFS 用記憶體加快讀取，其他程式需要時會讓出來。跑很多容器或虛擬機時，可以限制用量。這台有 ' + memMB + ' MB。',
+        () => field('上限（MB）', input('ar', c.arc || '', { type: 'number', min: 256, placeholder: '自動' }), '留空就是自動'), f => ({ arc: +f.ar.value || 0 })),
+      card('代理伺服器', c.proxy ? c.proxy.replace(/\/\/.*@/, '//') : '直接連線', 'NAS 要經過代理伺服器才能上網時使用。更新、Docker 下載和雲端備份都會經過它。更改後 Docker 會重新啟動。',
+        () => [field('代理伺服器', input('px', c.proxy, { placeholder: 'http://192.168.1.5:3128', autocapitalize: 'off' }), '留空就直接連線。需要帳號時寫成 http://帳號:密碼@主機:連接埠'), field('不經代理的主機', input('np', c.noProxy, { placeholder: 'example.com, 100.64.0.0/10', autocapitalize: 'off' }), '用逗號分開。區域網路一律直接連線')], f => ({ proxy: f.px.value.trim(), noProxy: f.np.value.trim() })),
+      card('Ubuntu 套件來源', c.mirror || 'Ubuntu 官方', '官方來源太慢時，可以換成附近的鏡像站。安全修補一律從官方下載。會先測試，不能用就改回來。',
+        () => field('鏡像站網址', input('mi', c.mirror, { type: 'url', placeholder: 'http://tw.archive.ubuntu.com/ubuntu' }), '留空就用官方來源'), f => ({ mirror: f.mi.value.trim() })),
+      card('Docker 映像來源', c.docker.join('、') || 'Docker Hub', '從鏡像站下載 Docker Hub 的映像檔。鏡像站沒有時，會改從 Docker Hub 下載。',
+        () => field('鏡像站網址', h('textarea', { name: 'dk', rows: 3, placeholder: 'https://mirror.gcr.io', autocapitalize: 'off' }, c.docker.join('\n')), '一行一個。只用你信任的來源'), f => ({ docker: f.dk.value.split(/\s+/).filter(Boolean) })),
+      card('主機對照表', c.hosts.length ? h('div', { class: 'num small' }, c.hosts.map(x => h('div', {}, x.ip + '　' + x.names))) : '沒有設定', '沒有 DNS 紀錄的主機，可以在這裡指定名稱對應的 IP。',
+        () => field('IP 和名稱', h('textarea', { name: 'ho', rows: 5, placeholder: '192.168.1.20 db.lan', autocapitalize: 'off' }, c.hosts.map(x => x.ip + ' ' + x.names).join('\n')), '一行一台：IP，空一格，再填名稱'), f => ({ hosts: f.ho.value.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [ip, ...n] = l.split(/\s+/); return { ip, names: n.join(' ') }; }) })),
+      card('記錄', [h('div', {}, c.syslog ? '同時送到 ' + c.syslog : '只留在這台 NAS'), h('div', { class: 'small dim' }, c.journal ? '最多保留 ' + c.journal + ' MB' : '保留量自動')], '可以把系統記錄同時送到另一台記錄伺服器（syslog）。',
+        () => [field('記錄伺服器', input('sy', c.syslog, { placeholder: 'udp://192.168.1.9:514', autocapitalize: 'off' }), '可以用 udp、tcp 或 tls。留空就不送'), field('最多保留（MB）', input('jo', c.journal || '', { type: 'number', min: 50, placeholder: '自動' }))], f => ({ syslog: f.sy.value.trim(), journal: +f.jo.value || 0 })),
+      h('div', { class: 'card' }, h('h3', {}, '診斷報告'), h('p', { class: 'small dim' }, '把硬碟、網路、服務的狀態和系統記錄打包下載，找人協助時使用。不含密碼設定，但會有檔案名稱、IP 和硬碟序號，請只給信任的人。'), h('div', {}, h('a', { class: 'btn sm', href: '/api/system/report', download: '' }, '下載'))))];
+  });
+}
+
+// ---- care of the volumes ----
+const careTag = { ok: ['資料完整', 'ok'], fixed: ['需要留意', 'warn'], bad: ['有資料損壞', 'bad'], skipped: ['沒有完成', 'warn'] };
+export function care(b, ctx) {
+  const draw = live(b, async () => { const [a, t] = await Promise.all([api('care'), api('health')]); return { ...a, t }; }, ({ conf: c, names, results, t }, again) => {
+    const wd = () => days.map((d, i) => [String(i), '星期' + d]), hr = [...Array(24).keys()].map(i => [String(i), two(i) + ':00']);
+    return [head('檢查與最佳化', btn('立即檢查全部', () => job(api('care/check', {})), 'main'), btn('立即最佳化', () => job(api('care/tidy', {})))),
+      names.length ? h('div', { class: 'cards' }, names.map(n => { const r = results[n] || {}, t = r.running ? ['檢查中', 'warn'] : careTag[r.state] || ['還沒檢查過', '']; return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, n), tag(...t)),
+        !r.running && r.msg && h('p', { class: 'small break' }, r.msg), h('div', { class: 'small dim' }, r.running ? '開始：' + when(r.start) : r.end && when(r.end) ? '上次檢查：' + when(r.end) : ''),
+        !r.running && r.files?.length > 0 && h('details', { open: true }, h('summary', {}, '損壞的檔案（' + r.files.length + '）'), h('div', { class: 'small break' }, r.files.map(f => h('div', {}, f)))),
+        r.tidied && when(r.tidied) && h('div', { class: 'small dim break' }, '上次最佳化：' + when(r.tidied) + '。' + r.tidyMsg),
+        r.running && h('div', {}, btn('停止檢查', async () => { await api('care/stop', { name: n }); toast('正在停止'); again(); }, 'sm'))); })) : empty('還沒有儲存空間。'),
+      h('div', { class: 'cards' }, h('div', { class: 'card' }, h('h3', {}, '自動檢查'), h('p', { class: 'small dim' }, '讀出全部資料，核對校驗碼和同位元，能修的自動修復。發現問題會通知你。檢查時仍可使用，只是比較慢，大容量硬碟可能要一天以上。'),
+        h('div', {}, c.noCheck ? '已關閉' : (c.every === 1 ? '每個月' : '每 ' + c.every + ' 個月') + '第一個星期' + days[c.checkDow] + ' ' + two(c.checkHour) + ':00')),
+      h('div', { class: 'card' }, h('h3', {}, '自動最佳化'), h('p', { class: 'small dim' }, '回收 SSD 的空閒區塊（TRIM）、整理 Btrfs 的空間配置、調整 RAID 快取，並為每顆硬碟做 SMART 快速檢測。不會搬動或改寫你的檔案內容。'), h('div', {}, c.noTidy ? '已關閉' : '每星期' + days[c.tidyDow] + ' ' + two(c.tidyHour) + ':00'))),
+      h('div', { class: 'card' }, h('h3', {}, '硬碟風險門檻'), h('p', { class: 'small' }, '變更硬碟或模式會大量讀寫，體質不好的硬碟容易在這時故障。所以變更前會重新讀取 SMART 並做快速檢測，達到門檻就不能開始。'),
+        h('ul', { class: 'small' }, ['有讀不出來、無法修正的磁區或讀取錯誤：1 個就不行', '壞磁區在 30 天內還在增加：不行', '已替換的壞磁區：' + t.realloc + ' 個以上不行，少於這個數會警告。新加入的硬碟 1 個都不行', '溫度：' + t.temp + '°C 警告，' + (t.temp + 10) + '°C 不行', 'SSD 壽命：用掉 ' + t.wear + '% 警告，用完就不行'].map(x => h('li', {}, x))),
+        h('p', { class: 'small dim' }, '仍有一部分硬碟會毫無預兆地故障，所以變更前一定要有備份。'), h('div', {}, btn('更改門檻', () => dialog('硬碟風險門檻', [field('已替換的壞磁區達到幾個就不准變更', input('re', t.realloc, { type: 'number', min: 1, max: 1000, required: true })), field('溫度警告（°C）', input('te', t.temp, { type: 'number', min: 40, max: 70, required: true })), field('SSD 壽命警告（%）', input('we', t.wear, { type: 'number', min: 50, max: 100, required: true }))], { ok: '儲存', onok: f => api('health', { realloc: +f.re.value, temp: +f.te.value, wear: +f.we.value }) }).then(again), 'sm'))),
+      h('div', {}, btn('更改時間', () => dialog('自動檢查與最佳化', [check('ck', '自動檢查（建議開啟）', !c.noCheck), h('div', { class: 'grid2' }, field('多久一次', select('ev', [['1', '每個月'], ['2', '每 2 個月'], ['3', '每 3 個月'], ['6', '每 6 個月']], String(c.every))), field('當月第一個', select('cd', wd(), String(c.checkDow))), field('時間', select('ch', hr, String(c.checkHour)))),
+        check('td', '自動最佳化（建議開啟）', !c.noTidy), h('div', { class: 'grid2' }, field('每週', select('tw', wd(), String(c.tidyDow))), field('時間', select('th', hr, String(c.tidyHour))))],
+        { ok: '儲存', onok: f => api('care', { noCheck: !f.ck.checked, every: +f.ev.value, checkDow: +f.cd.value, checkHour: +f.ch.value, noTidy: !f.td.checked, tidyDow: +f.tw.value, tidyHour: +f.th.value }) }).then(again)))];
+  });
+  ctx.every(5000, draw);
+}
+
+// ---- replacing broken hardware ----
+export function recovery(b) {
+  live(b, async () => { const [r, v] = await Promise.all([api('recovery'), api('volumes')]); return { ...r, any: v.length }; }, (r, again) => {
+    const vols = r.volumes || [], sh = r.shares || [];
+    const make = () => dialog(r.on ? '建立新的復原金鑰' : '建立復原金鑰', [h('p', {}, '金鑰只會顯示這一次，NAS 不會保留。請存在 NAS 以外的地方，例如隨身碟或印出來。拿到金鑰和硬碟的人，就能讀取你的資料。'),
+      r.on && h('p', { class: 'note' }, '建立後，舊的金鑰就會失效。'), r.on && sh.some(x => x.kept) && field('目前的復原金鑰（選填）', input('old', '', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' }), '不填的話，要重新輸入每個加密資料夾的密碼'),
+      field('你的登入密碼', input('pw', '', { type: 'password', required: true, autocomplete: 'current-password' }))], { ok: '建立', onok: async f => { const { key } = await api('recovery', { password: f.pw.value, old: f.old?.value || '' }); setTimeout(() => show(key)); } }).then(again);
+    const show = key => {
+      const text = 'NAS 復原金鑰\r\n\r\n' + key + '\r\n\r\n建立時間：' + new Date().toLocaleString() + '\r\nNAS：' + location.hostname + '\r\n\r\n主機或系統硬碟壞掉時，把資料硬碟接到新的 NAS，到「儲存空間」選「整台接回」，輸入這把金鑰。\r\n請存在 NAS 以外的地方，不要給別人。\r\n';
+      return dialog('請存好這把金鑰', [h('p', { class: 'note bad' }, '關閉後就看不到了。'), h('p', { class: 'num break', style: 'font-size:1.15em;user-select:all' }, key), h('div', {}, h('a', { class: 'btn', href: URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/plain' })), download: 'nas-recovery-key.txt' }, '下載成檔案')), check('ok', '我已經存在 NAS 以外的地方', false, { required: true })], { ok: '完成', onok: async () => {} });
+    };
+    const pass = (x, change) => dialog(change ? '更改「' + x.name + '」的加密密碼' : '把「' + x.name + '」納入復原金鑰', [field('目前的加密密碼', input('o', '', { type: 'password', required: true, autocomplete: 'off' })), change && field('新的加密密碼', input('n', '', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }))], { ok: '儲存', onok: f => api('shares/' + encodeURIComponent(x.name) + '/passphrase', { old: f.o.value, new: change ? f.n.value : '' }) }).then(again);
+    return [head('更換硬體', btn(r.on ? '建立新的復原金鑰' : '建立復原金鑰', make, r.on ? '' : 'main')),
+      h('p', {}, '主機板、系統硬碟或整台主機壞掉時，把資料硬碟接到新的 NAS 就能接回。資料沒有綁定這台主機，加密資料夾用原本的密碼就能解鎖。'),
+      !r.on && h('p', { class: 'note' }, '還沒有復原金鑰。現在換主機的話，檔案可以接回，但帳號、權限和設定要重新設定。忘記加密密碼時，加密資料夾也救不回來。'),
+      h('div', { class: 'cards' },
+        h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, '復原金鑰'), tag(r.on ? '已建立' : '還沒建立', r.on ? 'ok' : 'warn')), h('p', { class: 'small' }, '帳號、權限、設定、憑證和加密資料夾的密碼，會加密後存在每個儲存空間裡，只有復原金鑰能解開。'), r.on && h('div', { class: 'small dim' }, '建立時間：' + when(r.made)),
+          r.on && vols.map(x => h('div', { class: 'small' }, x.name + '：' + (when(x.at) ? '設定備份於 ' + when(x.at) : '還沒備份'))), r.on && !vols.length && h('div', { class: 'small' }, '建立儲存空間後，會自動開始備份設定。')),
+        sh.length > 0 && h('div', { class: 'card' }, h('h3', {}, '加密資料夾'), sh.map(x => h('div', { class: 'row between' }, h('span', { class: 'break' }, x.name + ' ', r.on && tag(x.kept ? '復原金鑰可解鎖' : '只能用密碼解鎖', x.kept ? 'ok' : 'warn')), h('div', { class: 'row' }, r.on && !x.kept && btn('納入', () => pass(x, false), 'sm'), btn('更改密碼', () => pass(x, true), 'sm'))))),
+        h('div', { class: 'card' }, h('h3', {}, '壞掉的是什麼？'), h('ul', { class: 'small' }, ['資料硬碟：換上新的，到「儲存空間」修復。加密的儲存空間也一樣，不用密碼。', '其中一顆系統硬碟：到「儲存空間」下方的「系統硬碟」更換。', '主機板、電源、記憶體或網路卡：換好後直接開機，不用重新安裝。', '系統硬碟全部壞掉，或換整台主機：在新硬碟安裝 NAS，接上所有資料硬碟，再到「儲存空間」選「整台接回」。'].map(x => h('li', {}, x))), h('p', { class: 'small dim' }, '換硬體不會縮短檔案上鎖的期限。硬碟同時壞掉的數量超過 RAID 能承受的範圍時，只能從備份還原。')))];
   });
 }

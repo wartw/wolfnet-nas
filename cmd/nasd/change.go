@@ -188,6 +188,8 @@ type ChangePlan struct {
 
 	opt      ChangeOpt
 	new, old []Disk // disks to add and to take out
+	part     []Disk // disks that have to live through it
+	weakPart bool   // one of them is failing, and this gets the data off it
 	n        int    // data disks afterwards
 }
 
@@ -303,23 +305,30 @@ func planChange(name string, r ChangeReq) (*ChangePlan, error) {
 	p.check(info.Progress < 0, "block", "沒有進行中的重建或檢查", "正在"+strings.TrimSuffix(info.Detail, "中")+"，請等它完成")
 	p.check(v.Goal == nil, "block", "", "上一次變更還沒完成")
 	bad, weak := []string{}, []string{}
+	// Copying away from a failing disk is what one should do with it.
+	rescue := r.ID == "move" || add > 0 && (opt.Level == "raid1" || opt.Level == "mirror")
 	for _, d := range all {
 		mine := slices.Contains(members, d.Name) && !slices.Contains(r.Drop, d.Name)
 		fresh := slices.ContainsFunc(p.new, func(x Disk) bool { return x.Name == d.Name })
 		if !mine && !fresh {
 			continue
 		}
+		p.part = append(p.part, d)
+		h := careful(d)
+		text := d.Name + "（" + strings.Join(h.Why, "，") + "）"
 		switch {
-		case d.Smart.OK != nil && !*d.Smart.OK, fresh && (d.Smart.Pending > 0 || d.Smart.Reallocated > 0):
-			bad = append(bad, d.Name)
-		case d.Smart.Pending > 0 || d.Smart.Reallocated > 0:
-			weak = append(weak, d.Name)
-		case d.Smart.OK == nil:
-			weak = append(weak, d.Name+"（讀不到 SMART）")
+		case h.Level == "ok":
+		case h.Level == "bad" && !(mine && rescue), fresh && readSmart(d, true).Reallocated > 0:
+			bad = append(bad, text)
+		case h.Level == "bad":
+			weak = append(weak, text)
+			p.weakPart = true
+		default:
+			weak = append(weak, text)
 		}
 	}
-	p.check(len(bad) == 0, "block", "要使用的硬碟沒有被 SMART 判定故障", "這些硬碟有故障或壞軌，請先更換："+strings.Join(bad, "、"))
-	p.check(len(weak) == 0, "warn", "", "這些硬碟有壞軌紀錄或無法確認健康，過程中可能故障："+strings.Join(weak, "、"))
+	p.check(len(bad) == 0, "block", "硬碟的 SMART 數值都在門檻內", "這些硬碟有故障風險，變更時的大量讀寫可能讓它們故障。請先用「更換硬碟」換掉："+strings.Join(bad, "、"))
+	p.check(len(weak) == 0, "warn", "", "這些硬碟需要留意，過程中可能故障："+strings.Join(weak, "、"))
 	if v.Kind == "md" {
 		planMD(p, *v, info)
 	} else {
@@ -466,6 +475,11 @@ func startChange(vol string, r ChangeReq) (*Job, error) {
 		}
 		if len(p.Risks) != len(o.plan.Risks) {
 			return errors.New("情況和檢查時不同，請重新檢查")
+		}
+		if p.weakPart {
+			log("有硬碟即將故障，略過檢測，直接開始複製\n")
+		} else if err := selfTest(p.part, log); err != nil {
+			return err
 		}
 		s := view()
 		v := *s.volume(vol)

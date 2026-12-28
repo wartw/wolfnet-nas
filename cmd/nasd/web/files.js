@@ -35,6 +35,7 @@ function render(body, ctx) {
       rw && !some && btn('新資料夾', () => dialog('新資料夾', field('名稱', input('n', '', { required: true })), { ok: '建立', onok: async f => { await api('files/op', { op: 'mkdir', dest: cur, name: f.n.value.trim() }); await go(cur); } })),
       rw && !some && clip && btn((clip.op === 'copy' ? '貼上 ' : '移到這裡 ') + clip.paths.length + ' 個', async () => { const c = clip; clip = null; await op(c.op, c.paths, { dest: cur }); }),
       some && h('span', {}, '已選 ' + sel.size + ' 個'),
+      !some && !found && data.versions && btn('找回刪除的檔案', () => older({ name: cur.split('/').pop(), path: cur }, true)),
       some && btn('下載', () => download(chosen())),
       some && btn('複製', () => { clip = { op: 'copy', paths: chosen() }; sel.clear(); draw(); toast('到目的資料夾按「貼上」'); }),
       some && data.rw && btn('移動', () => { clip = { op: 'move', paths: chosen() }; sel.clear(); draw(); toast('到目的資料夾按「移到這裡」'); }),
@@ -60,12 +61,22 @@ function render(body, ctx) {
     const d = (label, fn, cls) => h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: ev => { ev.target.closest('dialog').close(); act(fn)(); } }, label);
     dialog(e.name, [h('p', { class: 'dim small' }, (e.dir ? '資料夾' : bytes(e.size)) + '，' + when(e.time)), h('div', { class: 'stack' },
       e.lock && h('p', { class: 'note' }, '讀取鎖定時間…'),
-      d('下載', () => download([e.path])), e.rw && d(e.lock ? '延長上鎖' : '上鎖', () => lockAll([e.path])), d('建立分享連結', () => shareLink(e)),
+      d('下載', () => download([e.path])), !e.dir && data.versions && d('先前的版本', () => older(e)), e.rw && d(e.lock ? '延長上鎖' : '上鎖', () => lockAll([e.path])), d('建立分享連結', () => shareLink(e)),
       e.rw && !e.lock && d('重新命名', () => dialog('重新命名', field('新名稱', input('n', e.name, { required: true })), { ok: '儲存', onok: f => op('rename', [e.path], { name: f.n.value.trim() }) })),
       d('複製', () => { clip = { op: 'copy', paths: [e.path] }; draw(); toast('到目的資料夾按「貼上」'); }),
       e.rw && !e.lock && d('移動', () => { clip = { op: 'move', paths: [e.path] }; draw(); toast('到目的資料夾按「移到這裡」'); }),
       e.rw && !e.lock && d('刪除', () => removeAll([e.path]), 'bad'))]);
     if (e.lock) api('files/lockinfo?' + new URLSearchParams({ path: e.path })).then(r => { const n = document.querySelector('dialog[open] .note'); if (n) n.textContent = '已上鎖，' + span(r.left) + '後解除。在那之前任何人都不能修改、改名或刪除。'; }).catch(() => {});
+  }
+  // Earlier versions of a file, or what was deleted from a folder.
+  function older(e, gone) {
+    const box = h('div', { class: 'stack' }, h('p', { class: 'note' }, '尋找中…')), at = v => gone ? e.path + '/' + v.name : e.path;
+    const back = (v, o) => async () => { await api('files/op', { op: o, paths: [at(v)], snap: v.snap }); toast('已還原'); document.querySelector('dialog[open]')?.close(); await go(cur); };
+    dialog(gone ? '找回「' + e.name + '」裡刪除的檔案' : '「' + e.name + '」先前的版本', [h('p', { class: 'small dim' }, gone ? '列出曾經在這個資料夾裡，現在已經不在的項目。' : '還原前會先保留現在的內容，所以還可以再換回來。'), box], { wide: true });
+    api('files/versions?' + new URLSearchParams({ path: e.path, ...(gone ? { deleted: 1 } : {}) })).then(l => box.replaceChildren(...(l.length ? l.map(v => h('div', { class: 'row between' },
+      h('span', { class: 'break' }, gone && [v.name + (v.dir ? '（資料夾）' : ''), h('br')], h('span', { class: 'small dim num' }, (gone ? '最後保留於 ' + when(v.seen) : when(v.time)) + (v.dir ? '' : '，' + bytes(v.size)))),
+      h('span', { class: 'row' }, !v.dir && btn('下載', () => h('a', { href: q('get', { path: at(v), snap: v.snap, dl: 1 }), download: '' }).click(), 'sm'),
+        data.rw && !gone && btn('另存一份', back(v, 'restore-copy'), 'sm'), data.rw && !e.lock && btn('還原', back(v, 'restore'), 'sm main')))) : [h('p', { class: 'note' }, gone ? '沒有找到刪除的檔案。' : '還沒有先前的版本。檔案修改後會自動保留。')]))).catch(x => box.replaceChildren(h('p', { class: 'note' }, x.message)));
   }
   const lockAll = ps => dialog('上鎖 ' + ps.length + ' 個項目', [h('p', {}, '上鎖後，檔案不能修改、改名或刪除。時間到之前任何人都不能解除，包括管理員。'), field('上鎖天數', input('d', 30, { type: 'number', min: 1, max: 3650, required: true }), '已上鎖的檔案只能延長，不能縮短'), h('p', { class: 'small dim' }, '選資料夾時，裡面現有的檔案都會上鎖，資料夾也不能再加入新檔案。')], {
     ok: '上鎖', onok: async f => { const days = +f.d.value, c = await confirmLock(days, '選取的項目'); const r = await api('files/lock', { paths: ps, days, confirm: c }); toast('已上鎖 ' + r.count + ' 個項目'); await go(cur); } });

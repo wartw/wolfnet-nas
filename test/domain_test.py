@@ -24,7 +24,7 @@ a = as_(jane, jp); check("signs in to the page", a); check("wrong password", as_
 check("writes through the group", a.raw("PUT", f"/api/files/put?path=/{S}/f", b"from jane")[0] == 200); r = smb(jane, jp, S, "get f -"); check("SMB", "from jane" in r, r); check("SMB wrong password", "LOGON_FAILURE" in smb(jane, "bad", S)); r = smb("mike", "Mike-pass-123", S); check("others stay out", "DENIED" in r or "LOGON" in r, r)
 n("services", {**n("services"), "sftp": True, "ftp": True}); r = vm(f"echo ls | sshpass -p {jp} sftp -oStrictHostKeyChecking=no {jane}@127.0.0.1 2>&1"); check("SFTP", S in r, r)
 r = vm(f"curl -sk --ssl-reqd ftp://127.0.0.1/ -u {jane}:{jp} 2>&1"); check("FTP", S in r, r)
-check("local people still work", as_("bob", "bob-pass-123") and "blocks" in smb("bob", "bob-pass-123", "docs"))
+check("local people still work", as_("bob", "bob-pass-123") and "blocks" in vm("smbclient -W DESKTOP -U 'bob%bob-pass-123' //127.0.0.1/docs -c ls 2>&1"))  # as a computer outside the domain sends it
 check("cannot be renamed here", n(f"users/{jane}/rename", {"name": "x"}, ok=False)[0] != 200); check("no password change here", a("me/password", {"old": jp, "new": "Another-pass-1"}, ok=False)[0] != 200)
 n("users", user(jane, admin=True)); check("can be made an admin", as_(jane, jp)("hello")["user"]["admin"] and "nasadmin" in vm(f"id -nG {jane}"), vm(f"id {jane}")); n("users", user(jane, disabled=True)); check("can be disabled", as_(jane, jp) is None); r = smb(jane, jp, S); check("also for SMB", "blocks" not in r, r); n("users", user(jane))
 n("domain/sync", {}); check("sync keeps rights", as_(jane, jp))

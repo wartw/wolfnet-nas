@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+. /etc/os-release
+if [ "$ID $VERSION_ID" != "ubuntu 24.04" ] && [ "$ID $VERSION_ID" != "ubuntu 26.04" ]; then
+  [ "$NAS_FORCE" = 1 ] || { echo "錯誤：只支援 Ubuntu Server 24.04 和 26.04，這台是 $PRETTY_NAME" >&2; exit 1; }
+fi

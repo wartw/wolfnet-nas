@@ -70,6 +70,7 @@ type blockDev struct {
 	WWN      string     `json:"wwn"`
 	Rota     bool       `json:"rota"`
 	Tran     string     `json:"tran"`
+	Label    string     `json:"label"`
 	FSType   string     `json:"fstype"`
 	Mounts   []string   `json:"mountpoints"`
 	RO       bool       `json:"ro"`
@@ -78,32 +79,42 @@ type blockDev struct {
 }
 
 type Smart struct {
-	OK          *bool  `json:"ok"`
-	Temp        int    `json:"temp"`
-	Hours       int    `json:"hours"`
-	Reallocated int64  `json:"reallocated"`
-	Pending     int64  `json:"pending"`
-	Wear        int    `json:"wear"`
-	SelfTest    string `json:"selfTest"`
+	OK          *bool    `json:"ok"`
+	Temp        int      `json:"temp"`
+	Hours       int      `json:"hours"`
+	Reallocated int64    `json:"reallocated"`
+	Pending     int64    `json:"pending"`
+	Wear        int      `json:"wear"`
+	SelfTest    string   `json:"selfTest"`
+	Offline     int64    `json:"offline"`  // sectors that cannot be corrected
+	Reported    int64    `json:"reported"` // reads that could not be corrected
+	Timeouts    int64    `json:"timeouts"`
+	CRC         int64    `json:"crc"`
+	Media       int64    `json:"media"` // NVMe and SAS: uncorrected errors
+	Critical    bool     `json:"critical"`
+	TestFailed  bool     `json:"testFailed"`
+	Testing     bool     `json:"testing"`
+	Failing     []string `json:"failing"` // attributes below the maker's threshold
 	at          time.Time
 }
 
 type Disk struct {
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	ID     string `json:"id"` // stable identifier used by the API
-	Size   int64  `json:"size"`
-	Model  string `json:"model"`
-	Serial string `json:"serial"`
-	SSD    bool   `json:"ssd"`
-	Tran   string `json:"tran"`
-	Use    string `json:"use"` // free, foreign, volume, system
-	Volume string `json:"volume"`
-	Smart  Smart  `json:"smart"`
+	Name   string  `json:"name"`
+	Path   string  `json:"path"`
+	ID     string  `json:"id"` // stable identifier used by the API
+	Size   int64   `json:"size"`
+	Model  string  `json:"model"`
+	Serial string  `json:"serial"`
+	SSD    bool    `json:"ssd"`
+	Tran   string  `json:"tran"`
+	Use    string  `json:"use"` // free, foreign, volume, system
+	Volume string  `json:"volume"`
+	Smart  Smart   `json:"smart"`
+	Health Verdict `json:"health"`
 }
 
 func lsblk() ([]blockDev, error) {
-	out, err := run("lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,MOUNTPOINTS,RO,RM")
+	out, err := run("lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,LABEL,MOUNTPOINTS,RO,RM")
 	if err != nil {
 		return nil, err
 	}
@@ -179,6 +190,7 @@ func listDisks() ([]Disk, error) {
 			d.Use = "system"
 		}
 		d.Smart = smartInfo(d)
+		d.Health = judge(d.Smart, smartPast(d.ID), s.Health.orDefault())
 		out = append(out, d)
 	}
 	return out, nil
@@ -189,15 +201,27 @@ func listDisks() ([]Disk, error) {
 var smartCache = map[string]Smart{}
 var smartMu = make(chan struct{}, 1)
 
-func smartInfo(d Disk) Smart {
+func smartInfo(d Disk) Smart { return readSmart(d, true) }
+
+// readSmart asks a disk. cached: up to 10 minutes old is fine, and a sleeping
+// disk is not woken only to read its temperature.
+func readSmart(d Disk, cached bool) Smart {
 	smartMu <- struct{}{}
 	defer func() { <-smartMu }()
-	if c, ok := smartCache[d.ID]; ok && time.Since(c.at) < 10*time.Minute {
-		return c
+	a := []string{"-j", "-a", d.Path}
+	if cached {
+		if c, ok := smartCache[d.ID]; ok && time.Since(c.at) < 10*time.Minute {
+			return c
+		}
+		a = append([]string{"-n", "standby"}, a...)
 	}
-	// -n standby: never wake a sleeping disk only to read its temperature.
-	out, _ := runOpt(cmdOpt{Timeout: 20 * time.Second}, "smartctl", "-n", "standby", "-j", "-a", d.Path)
+	out, _ := runOpt(cmdOpt{Timeout: 40 * time.Second}, "smartctl", a...)
 	r := parseSmart([]byte(out))
+	if r.OK == nil && cached {
+		if c, ok := smartCache[d.ID]; ok { // asleep: what is known still counts
+			r = c
+		}
+	}
 	r.at = time.Now()
 	smartCache[d.ID] = r
 	return r
@@ -205,6 +229,7 @@ func smartInfo(d Disk) Smart {
 
 func parseSmart(b []byte) Smart {
 	var j struct {
+		Rate   int `json:"rotation_rate"`
 		Status *struct {
 			Passed bool `json:"passed"`
 		} `json:"smart_status"`
@@ -216,22 +241,44 @@ func parseSmart(b []byte) Smart {
 		} `json:"power_on_time"`
 		ATA struct {
 			Table []struct {
-				ID  int `json:"id"`
-				Raw struct {
+				ID     int    `json:"id"`
+				Name   string `json:"name"`
+				Value  int    `json:"value"`
+				Failed string `json:"when_failed"`
+				Raw    struct {
 					Value int64 `json:"value"`
 				} `json:"raw"`
 			} `json:"table"`
 		} `json:"ata_smart_attributes"`
 		NVMe struct {
-			Used int `json:"percentage_used"`
+			Used     int   `json:"percentage_used"`
+			Critical int   `json:"critical_warning"`
+			Spare    int   `json:"available_spare"`
+			Least    int   `json:"available_spare_threshold"`
+			Media    int64 `json:"media_errors"`
 		} `json:"nvme_smart_health_information_log"`
 		Data struct {
 			Self struct {
 				Status struct {
+					Value  int    `json:"value"`
 					String string `json:"string"`
 				} `json:"status"`
 			} `json:"self_test"`
 		} `json:"ata_smart_data"`
+		NVMeTest struct {
+			Now struct {
+				Value int `json:"value"`
+			} `json:"current_self_test_operation"`
+			Table []struct {
+				Result struct {
+					Value int `json:"value"`
+				} `json:"self_test_result"`
+			} `json:"table"`
+		} `json:"nvme_self_test_log"`
+		Defects int64 `json:"scsi_grown_defect_list"`
+		SCSI    map[string]struct {
+			Bad int64 `json:"total_uncorrected_errors"`
+		} `json:"scsi_error_counter_log"`
 	}
 	var s Smart
 	if json.Unmarshal(b, &j) != nil {
@@ -241,12 +288,44 @@ func parseSmart(b []byte) Smart {
 		s.OK = &j.Status.Passed
 	}
 	s.Temp, s.Hours, s.Wear, s.SelfTest = j.Temp.Current, j.Power.Hours, j.NVMe.Used, j.Data.Self.Status.String
+	// Bits 4 to 7: 15 is running, 3 to 8 are failures. 1 and 2 were stopped.
+	st := j.Data.Self.Status.Value >> 4
+	s.Testing, s.TestFailed = st == 15 || j.NVMeTest.Now.Value > 0, st >= 3 && st <= 8
+	if t := j.NVMeTest.Table; len(t) > 0 && t[0].Result.Value >= 5 && t[0].Result.Value <= 7 {
+		s.TestFailed = true
+	}
+	n := j.NVMe
+	s.Media, s.Critical = n.Media, n.Critical != 0 || n.Least > 0 && n.Spare < n.Least
+	s.Reallocated = j.Defects
+	for _, e := range j.SCSI {
+		s.Media += e.Bad
+	}
+	left := map[int]int{}
 	for _, a := range j.ATA.Table {
+		if a.Failed == "now" {
+			s.Failing = append(s.Failing, a.Name)
+		}
 		switch a.ID {
+		case 187:
+			s.Reported = a.Raw.Value
+		case 188:
+			s.Timeouts = a.Raw.Value & 0xffff // Seagate packs three counters
+		case 198:
+			s.Offline = a.Raw.Value
+		case 199:
+			s.CRC = a.Raw.Value
+		case 177, 231, 233:
+			left[a.ID] = a.Value
 		case 5:
 			s.Reallocated = a.Raw.Value
 		case 197:
 			s.Pending = a.Raw.Value
+		}
+	}
+	for _, id := range []int{231, 233, 177} { // life left of a SATA SSD
+		if v, ok := left[id]; ok && j.Rate == 0 && v > 0 && v <= 100 {
+			s.Wear = 100 - v
+			break
 		}
 	}
 	return s
@@ -473,12 +552,16 @@ func sysStr(p string) string {
 }
 
 func mdArrays(v Volume) []mdArray {
+	return arraysNamed(func(n string) bool { return strings.HasPrefix(n, v.md()) })
+}
+
+func arraysNamed(mine func(string) bool) []mdArray {
 	out := []mdArray{}
 	dirs, _ := filepath.Glob("/sys/block/md*/md")
 	for _, d := range dirs {
 		dev := filepath.Base(filepath.Dir(d))
 		n := mdName(dev)
-		if !strings.HasPrefix(n, v.md()) {
+		if !mine(n) {
 			continue
 		}
 		a := mdArray{Dev: dev, Name: n, Level: sysStr(d + "/level"), Action: sysStr(d + "/sync_action"), Progress: -1}
@@ -738,7 +821,9 @@ func createVolume(r VolumeReq) (*Job, error) {
 	if r.Kind == "md" && r.FS != "btrfs" && r.FS != "ext4" && r.FS != "xfs" {
 		return nil, errors.New("不支援的檔案系統")
 	}
-	if _, err := pickDisks(r.Disks, r.Wipe); err != nil {
+	if ds, err := pickDisks(r.Disks, r.Wipe); err != nil {
+		return nil, err
+	} else if err := refuseWeak(ds); err != nil {
 		return nil, err
 	}
 	return startJob("建立儲存空間", func(log func(string)) error {
@@ -804,7 +889,7 @@ func createZFS(log func(string), v Volume, disks []Disk) error {
 		paths = append(paths, byID(d))
 	}
 	prepareMountpoint("/" + v.Name)
-	a := []string{"zpool", "create", "-f", "-o", "ashift=12", "-o", "autoreplace=on", "-O", "acltype=posixacl", "-O", "xattr=sa",
+	a := []string{"zpool", "create", "-f", "-o", "ashift=12", "-O", "acltype=posixacl", "-O", "xattr=sa",
 		"-O", "compression=lz4", "-O", "atime=off", "-m", "/" + v.Name, v.Name}
 	return steps(log, append(a, zfsSpec(v.Level, paths)...))
 }
@@ -963,6 +1048,7 @@ func deleteVolume(name string) (*Job, error) {
 			}
 			run("systemctl", "daemon-reload")
 		}
+		careForget(name) // the name can be used again
 		run("chattr", "-i", "/"+name)
 		os.Remove("/" + name)
 		for _, d := range all {
@@ -982,31 +1068,6 @@ func deleteVolume(name string) (*Job, error) {
 			return nil
 		})
 	}), nil
-}
-
-func scrubVolume(name string) error {
-	s := view()
-	v := s.volume(name)
-	if v == nil {
-		return errors.New("找不到儲存空間")
-	}
-	if v.Kind == "zfs" {
-		_, err := run("zpool", "scrub", name)
-		return err
-	}
-	for _, a := range mdArrays(*v) {
-		if a.Level == "raid0" || a.Level == "linear" || a.Action != "idle" {
-			continue
-		}
-		if err := os.WriteFile("/sys/block/"+a.Dev+"/md/sync_action", []byte("check"), 0); err != nil {
-			return err
-		}
-	}
-	if v.FS == "btrfs" {
-		_, err := run("btrfs", "scrub", "start", "/"+name)
-		return err
-	}
-	return nil
 }
 
 type DiskOp struct {
@@ -1033,7 +1094,9 @@ func volumeDiskOp(name string, r DiskOp) (*Job, error) {
 	if len(r.Disks) != 1 {
 		return nil, errors.New("請選擇一顆硬碟")
 	}
-	if _, err := pickDisks(r.Disks, r.Wipe); err != nil {
+	if ds, err := pickDisks(r.Disks, r.Wipe); err != nil {
+		return nil, err
+	} else if err := refuseWeak(ds); err != nil {
 		return nil, err
 	}
 	title := map[string]string{"replace": "更換硬碟", "spare": "加入熱備援", "cache": "加入 SSD 快取"}[r.Action]
@@ -1248,7 +1311,7 @@ func release(vol string) {
 	busy.Unlock()
 }
 
-var errBusy = errors.New("這個儲存空間正在進行另一項硬碟操作，請等它完成")
+var errBusy = errors.New("這個儲存空間正在檢查資料或進行另一項硬碟操作，請先停止檢查或等它完成")
 
 // waitMD waits until an array is idle. The caller holds opMu.
 func waitMD(log func(string), dev string) error {

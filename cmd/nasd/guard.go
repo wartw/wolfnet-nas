@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"mime"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -96,7 +98,7 @@ func (g *guardCount) hit(now time.Time) bool {
 
 func guardLoop() {
 	for {
-		c := exec.Command("journalctl", "-f", "-n", "0", "-t", "smbd_audit", "-o", "cat")
+		c := exec.Command("journalctl", "-f", "-n", "0", "-t", "smbd_audit", "-o", "json", "--output-fields=MESSAGE,_PID")
 		out, err := c.StdoutPipe()
 		if err == nil {
 			err = c.Start()
@@ -104,9 +106,22 @@ func guardLoop() {
 		if err == nil {
 			count := map[string]*guardCount{}
 			sc := bufio.NewScanner(out)
+			sc.Buffer(nil, 1<<20)
 			for sc.Scan() {
-				e, ok := parseAudit(sc.Text())
+				var line struct {
+					M   any    `json:"MESSAGE"` // not a string when it is not text
+					Pid string `json:"_PID"`
+				}
+				json.Unmarshal(sc.Bytes(), &line)
+				msg, _ := line.M.(string)
+				e, ok := parseAudit(msg)
 				if !ok {
+					continue
+				}
+				if e.Op == "connect" {
+					if n, err := strconv.Atoi(line.Pid); err == nil && e.OK {
+						smbJoined(n, e.Share, e.User)
+					}
 					continue
 				}
 				s := view()
@@ -143,7 +158,7 @@ func guardLoop() {
 				}
 				if count[e.User].hit(time.Now()) {
 					delete(count, e.User)
-					guardBlock(e.User)
+					guardBlock(e.User, fmt.Sprintf("在一分鐘內把至少 %d 個檔案改成不明格式", guardLimit))
 				}
 			}
 			c.Process.Kill()
@@ -157,7 +172,10 @@ func globEscape(p string) string {
 	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(p)
 }
 
-func guardBlock(name string) {
+func guardBlock(name, what string) {
+	if s := view(); s.user(name) == nil || s.Guard.Blocked[name] != 0 {
+		return
+	}
 	update(func(s *State) error {
 		if s.Guard.Blocked == nil {
 			s.Guard.Blocked = map[string]int64{}
@@ -167,7 +185,10 @@ func guardBlock(name string) {
 	})
 	run("smbpasswd", "-d", name)
 	closeSMB(name)
-	event("error", fmt.Sprintf("疑似勒索軟體：%s 在一分鐘內把至少 %d 個檔案改成不明格式，已切斷這個帳號的 SMB 連線。請先檢查這個人的電腦，再到「使用者」解除", name, guardLimit))
+	run("usermod", "-L", name) // SFTP and FTP
+	run("pkill", "-KILL", "-U", name)
+	resetWorkers()
+	event("error", "疑似勒索軟體："+name+" "+what+"，已切斷這個帳號的 SMB、SFTP、FTP 和 WebDAV。請先檢查這個人的電腦，再到「使用者」解除")
 	opMu.Lock()
 	applyShares()
 	opMu.Unlock()
@@ -198,14 +219,18 @@ func guardRelease(name string) error {
 	defer opMu.Unlock()
 	s := view()
 	u := s.user(name)
-	if u == nil || s.Guard.Blocked[name] == 0 {
+	if s.Guard.Blocked[name] == 0 {
 		return fmt.Errorf("%s 沒有被封鎖", name)
 	}
 	if err := update(func(s *State) error { delete(s.Guard.Blocked, name); return nil }); err != nil {
 		return err
 	}
-	if !u.off() {
+	os.Remove(alarmFile(name))
+	if u != nil && !u.off() {
 		run("smbpasswd", "-e", name)
+		if u.From != fromDomain {
+			run("usermod", "-U", name)
+		}
 	}
 	return applyShares()
 }

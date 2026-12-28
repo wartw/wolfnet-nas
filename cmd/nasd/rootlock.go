@@ -34,6 +34,9 @@ const (
 	rootGrub   = "/etc/grub.d/09_nas"
 	rootSSH    = "/etc/ssh/sshd_config.d/00-nas-root.conf"
 	rootKernel = "/etc/default/grub.d/95-nas-root.cfg"
+
+	// With "panic" a failed start ends in a restart, not in a root shell.
+	rootKernelConf = "# Written by nasd (root lock)\nGRUB_DISABLE_RECOVERY=true\nGRUB_DISABLE_OS_PROBER=true\nGRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX panic=30\"\n"
 )
 
 var (
@@ -199,10 +202,9 @@ set superusers="nas"
 password_pbkdf2 nas ` + h + `
 EOF
 t=$(mktemp)
-trap 'rm -f "$t"' EXIT
-sed 's/^CLASS="/&--unrestricted /' ` + linux + ` > "$t"
-sh "$t"
-`
+trap 'rm -f "$t" "$t.out"' EXIT
+sed -e 's/^CLASS="/&--unrestricted /' -e "s/echo \"submenu '/echo \"submenu --unrestricted '/" ` + linux + ` > "$t"
+` + zfsRoot
 	undo := func() {
 		os.Remove(rootGrub)
 		os.Remove(rootKernel)
@@ -210,7 +212,7 @@ sh "$t"
 		os.Chmod(linux, 0o755)
 		runOpt(cmdOpt{Timeout: 5 * time.Minute}, "update-grub")
 	}
-	if err := writeFile(rootKernel, "# Written by nasd (root lock)\nGRUB_DISABLE_RECOVERY=true\nGRUB_DISABLE_OS_PROBER=true\nGRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX panic=30\"\n", 0o644); err != nil {
+	if err := writeFile(rootKernel, rootKernelConf, 0o644); err != nil {
 		return err
 	}
 	if err := writeFile(rootGrub, script, 0o700); err != nil {

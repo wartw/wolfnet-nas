@@ -1,5 +1,5 @@
 import { h, api, upload, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
-import { network, time, ddns, certs, domain } from './system.js';
+import { network, time, ddns, certs, domain, machine, care, recovery } from './system.js';
 import { firewall, gateway } from './gateway.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
@@ -28,27 +28,42 @@ function menu(body, items) {
 const health = { healthy: ['正常', 'ok'], degraded: ['已降級', 'bad'], rebuilding: ['重建中', 'warn'], changing: ['變更中', 'warn'], failed: ['無法使用', 'bad'] };
 const useName = d => ({ free: '未使用', foreign: '有舊資料', system: '系統碟', volume: d.volume }[d.use]);
 
-function storage(body, ctx) {
-  const again = live(body, async () => { const [v, d, l] = await Promise.all([api('volumes'), api('disks'), api('levels')]); return { v, d, l, f: d.some(x => x.use === 'foreign') ? await api('foreign') : [] }; }, ({ v, d, l, f }, again) => {
+function storage(body, ctx) { menu(body, [['儲存空間', b => volumes(b, ctx)], ['檢查與最佳化', b => care(b, ctx)], ['更換硬體', b => recovery(b)]]); }
+function systemDisks(y, free, again) {
+  const swap = () => {
+    if (!free.length) return dialog('更換系統硬碟', [h('p', {}, '沒有可用的硬碟。請先裝上新的硬碟，至少 ' + bytes(y.need) + '。')], { cancel: '知道了' });
+    const old = y.health === 'degraded' ? y.disks.filter(d => !d.ok) : y.disks, pick = select('disk', free.map(d => [d.id, d.name + '，' + bytes(d.size) + (d.use === 'foreign' ? '，裡面有資料' : '')]));
+    const name = input('cf', '', { required: true, autocapitalize: 'off' });
+    return dialog('更換系統硬碟', [h('p', {}, 'NAS 會把系統複製到新硬碟，過程中可以繼續使用。'), y.health === 'degraded' && !old.length ? null : field('要換掉的硬碟', select('old', [...(y.health === 'degraded' ? [['', '已經拔掉的那一顆']] : []), ...old.map(d => [d.name, d.name])])), field('新硬碟', pick), h('p', { class: 'note' }, '新硬碟會全部清空，無法復原。'), field('輸入新硬碟的名稱確認，例如 ' + free[0].name, name)],
+      { ok: '清空並更換', danger: true, onok: f => job(api('sysdisk/replace', { disk: f.disk.value, old: f.old ? f.old.value : '', confirm: f.cf.value.trim() })) }).then(again);
+  };
+  return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, y.kind === 'zfs' ? 'ZFS 鏡像' : 'RAID 1'), tag(...{ healthy: ['正常', 'ok'], rebuilding: ['重建中 ' + Math.max(0, y.progress).toFixed(0) + '%', 'warn'], degraded: ['缺少硬碟', 'bad'] }[y.health])),
+    h('div', { class: 'small' }, y.disks.map(d => d.name + (d.ok ? '' : '（故障或重建中）')).join('、') + '，應有 ' + y.want + ' 顆'), y.health === 'degraded' && h('p', { class: 'small' }, 'NAS 仍可使用，但剩下的硬碟壞掉就無法開機，請盡快更換。'),
+    y.health !== 'rebuilding' && h('div', {}, btn('更換硬碟', swap, y.health === 'degraded' ? 'main' : 'sm')));
+}
+function volumes(body, ctx) {
+  const again = live(body, async () => { const [v, d, l, y] = await Promise.all([api('volumes'), api('disks'), api('levels'), api('sysdisk')]); return { v, d, l, y, f: d.some(x => x.use === 'foreign') ? await api('foreign') : [] }; }, ({ v, d, l, y, f }, again) => {
     const free = d.filter(x => x.use === 'free' || x.use === 'foreign');
     return [
       head('儲存空間', btn('建立儲存空間', () => createVolume(free, l), 'main')),
       v.length ? h('div', { class: 'stack' }, v.map(x => volume(x, free, again))) : empty(free.length ? '還沒有儲存空間。選幾顆硬碟，建立第一個。' : '還沒有儲存空間，也沒有可用的硬碟。'),
       f.length > 0 && [h('h2', {}, '之前的儲存空間'), h('div', { class: 'stack' }, f.map(x => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, x.name), x.locked.length ? tag('有未到期的鎖定', 'warn') : tag('可以加回')), h('div', { class: 'small break' }, '硬碟：' + x.disks.join('、') + (x.shares.length ? '。資料夾：' + x.shares.join('、') : '')),
-        x.locked.length > 0 && h('p', { class: 'small' }, '「' + x.locked.join('、') + '」裡有上鎖的檔案，這些硬碟不能清空。'), x.known ? h('div', {}, btn('加回來', () => confirmBox('加回 ' + x.name + '？', '儲存空間、共享資料夾和裡面的檔案都會恢復。帳號不會恢復，請之後重新設定權限。', '加回來', () => job(api('foreign/' + x.id + '/adopt', {}))), 'main')) : h('p', { class: 'small dim' }, '不是這套系統建立的，無法加回。'))))],
+        x.locked.length > 0 && h('p', { class: 'small' }, '「' + x.locked.join('、') + '」裡有上鎖的檔案，這些硬碟不能清空。'), x.known ? h('div', {}, h('div', { class: 'stack', style: 'gap:8px' }, x.sealed && !v.length && h('p', { class: 'small' }, '這裡有舊 NAS 的設定備份（' + when(x.saved) + '）。有復原金鑰的話，帳號、權限、設定和所有儲存空間可以一次接回。'), h('div', { class: 'row' }, x.sealed && !v.length && btn('整台接回', () => dialog('接回舊 NAS', [h('p', {}, '會恢復舊 NAS 的帳號、權限、設定、應用和儲存空間，加密資料夾也會解鎖。網路設定維持這台目前的。檔案上鎖的期限不變。'), field('復原金鑰', input('k', '', { required: true, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'NAS-XXXXXXX-…' }))], { ok: '接回', onok: f => job(api('foreign/' + x.id + '/restore', { key: f.k.value })) }), 'main'),
+          btn(x.sealed && !v.length ? '只加回儲存空間' : '加回來', () => dialog('加回 ' + x.name + '？', [h('p', {}, '儲存空間、共享資料夾和裡面的檔案都會恢復。帳號不會恢復，請之後重新設定權限。'), x.sealed && !v.length && h('p', { class: 'note' }, '這樣做之後，就不能再用這份備份整台接回。'), field('復原金鑰（選填）', input('k', '', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' }), '填了會順便解鎖加密資料夾。沒有的話，之後用加密密碼解鎖')], { ok: '加回來', onok: f => job(api('foreign/' + x.id + '/adopt', { key: f.k.value })) }), x.sealed && !v.length ? '' : 'main')))) : h('p', { class: 'small dim' }, '不是這套系統建立的，無法加回。'))))],
+      y.kind && [h('h2', {}, '系統硬碟'), systemDisks(y, free, again)],
       h('h2', {}, '硬碟'),
       h('div', { class: 'bays' }, d.map(disk)),
     ];
   });
   ctx.every(10000, again);
 }
+const verdict = { ok: ['健康', 'ok'], watch: ['需要留意', 'warn'], bad: ['有故障風險', 'bad'], unknown: ['無 SMART', ''] };
 function disk(d) {
-  const bad = d.smart.ok === false || d.smart.pending > 0 || d.smart.reallocated > 0;
-  return h('div', { class: 'bay ' + (bad ? 'bad' : d.use) }, h('div', { class: 'row between' }, h('b', {}, d.name), h('span', { class: 'num' }, bytes(d.size))),
+  return h('div', { class: 'bay ' + (d.health.level === 'bad' ? 'bad' : d.use) }, h('div', { class: 'row between' }, h('b', {}, d.name), h('span', { class: 'num' }, bytes(d.size))),
     h('div', { class: 'small break' }, d.model || '未知型號'), h('div', { class: 'small dim break' }, d.serial),
     h('div', { class: 'small' }, (d.ssd ? 'SSD' : 'HDD') + (d.smart.temp ? '，' + d.smart.temp + '°C' : '')),
-    h('div', { class: 'row', style: 'margin-top:4px' }, tag(useName(d)), d.smart.ok == null ? tag('無 SMART') : bad ? tag('異常', 'bad') : tag('健康', 'ok')),
-    bad && h('div', { class: 'small' }, '壞軌：已重配置 ' + d.smart.reallocated + '，待處理 ' + d.smart.pending));
+    h('div', { class: 'row', style: 'margin-top:4px' }, tag(useName(d)), tag(...verdict[d.health.level])),
+    d.health.level !== 'unknown' && d.health.why.map(w => h('div', { class: 'small' }, w)));
 }
 function volume(v, free, again) {
   const [t, c] = health[v.health], can = a => v.actions.includes(a), p = v.size ? v.used / v.size * 100 : 0;
@@ -61,7 +76,7 @@ function volume(v, free, again) {
     h('div', { class: 'row' },
       can('replace') && op('更換硬碟', 'replace'), can('change') && btn('變更硬碟或模式', () => changeVolume(v, free).then(again), 'main'),
       can('spare') && op('加熱備援', 'spare'), can('cache') && op('加 SSD 快取', 'cache'),
-      btn('檢查資料', async () => { await api('volumes/' + v.name + '/scrub', {}); toast('已開始檢查'); again(); }),
+      btn('檢查資料', () => job(api('volumes/' + v.name + '/scrub', {}))),
       btn('刪除', () => typeToConfirm('刪除 ' + v.name + '？', '上面的資料會全部消失，無法復原。', v.name, '刪除', () => job(del('volumes/' + v.name + '?confirm=' + v.name))), 'bad')));
 }
 const diskPick = (free, multi, onchange) => free.length ? h('div', { class: 'stack', style: 'gap:8px' }, free.map(d => h('label', { class: 'c pick' }, h('input', { type: multi ? 'checkbox' : 'radio', name: 'disk', value: d.id, 'data-old': d.use === 'foreign', onchange }),
@@ -126,7 +141,7 @@ function shares(body, ctx) {
       h('div', { class: 'small dim' }, x.volume + (x.quotaGB ? '，上限 ' + x.quotaGB + ' GB' : '') + (x.nfs.length ? '，NFS' : '') + (x.timeMachine ? '，Time Machine' : '')), x.desc && h('div', { class: 'small break' }, x.desc),
       x.lock.on && h('div', { class: 'small' }, tag('檔案上鎖', 'ok'), ' ' + (x.lock.auto ? '新檔案 ' + x.lock.grace + ' 分鐘沒有變動就鎖 ' + x.lock.days + ' 天' : '手動上鎖')), x.lockLeft > 0 && h('div', { class: 'small' }, '最長的鎖定還有 ' + span(x.lockLeft)),
       h('div', { class: 'row' }, !x.locked && btn('設定', () => editShare(x, v, u, g, boss).then(again), 'sm'), boss && x.snapshot && !x.locked && btn('快照', () => snapshots(x), 'sm'), boss && x.lock.on && btn('操作記錄', () => opLog(x), 'sm'),
-        boss && x.encrypted && (x.locked ? btn('解鎖', () => dialog('解鎖「' + x.name + '」', field('加密密碼', input('p', '', { type: 'password', required: true })), { ok: '解鎖', onok: f => api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: false, passphrase: f.p.value }) }).then(again), 'sm') : btn('上鎖', async () => { await api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: true }); again(); }, 'sm')),
+        boss && x.encrypted && (x.locked ? btn('解鎖', () => dialog('解鎖「' + x.name + '」', field('加密密碼或復原金鑰', input('p', '', { type: 'password', required: true })), { ok: '解鎖', onok: f => api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: false, passphrase: f.p.value }) }).then(again), 'sm') : btn('上鎖', async () => { await api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: true }); again(); }, 'sm')),
         !x.lockLeft && btn('刪除', () => typeToConfirm('刪除「' + x.name + '」？', '裡面的檔案和快照會全部消失，無法復原。', x.name, '刪除', () => del('shares/' + encodeURIComponent(x.name) + '?confirm=' + encodeURIComponent(x.name))).then(again), 'sm bad')))))]);
 }
 function editShare(x, vols, users, groups, boss) {
@@ -135,21 +150,22 @@ function editShare(x, vols, users, groups, boss) {
   const auto = h('div', { class: 'grid2' }, field('幾分鐘沒有變動就上鎖', input('lg', L.grace, { type: 'number', min: 1, max: 10080 })), field('上鎖天數', input('ld', L.days, { type: 'number', min: 1, max: 3650 }), '從上鎖時開始算')), aBox = check('la', '新檔案自動上鎖', L.auto, { onchange: () => showLock() });
   const lockBox = h('div', { class: 'stack' }, h('p', { class: 'small dim' }, '上鎖的檔案在時間到之前不能修改、改名或刪除，管理員和系統也不能解除。這個資料夾只能用 SMB、WebDAV 和網頁開啟，每次讀取都會記錄。'), aBox, auto,
     h('div', {}, h('span', { class: 'lab' }, '誰能讀取和複製上鎖的檔案'), h('p', { class: 'small dim' }, '都不勾選時，能讀取這個資料夾的人都可以。管理員一律可以。檔案上鎖後就不能再更改。'), groups.map(g => check('lr', '群組 ' + g.name, L.readers?.includes('g:' + g.name), { value: 'g:' + g.name })), users.filter(u => !u.admin).map(u => check('lr', u.name, L.readers?.includes('u:' + u.name), { value: 'u:' + u.name }))));
-  const onBox = check('lo', '啟用檔案上鎖（防勒索、防竄改）', L.on, { onchange: () => showLock() }), snapDays = field('快照保護天數', input('ls', L.snap || 0, { type: 'number', min: 0, max: 3650 }), '新的快照在這段時間內任何人都不能刪除。0 表示不保護');
+  const onBox = check('lo', '啟用檔案上鎖（防勒索、防竄改）', L.on, { onchange: () => showLock() }), snapDays = field('快照保護天數', input('ls', L.snap || 0, { type: 'number', min: 0, max: 3650 }), '新的快照在這段時間內任何人都不能刪除。0 表示不保護。檔案變動時自動保留的版本不受這項保護');
+  const vers = field('檔案變動時保留先前的版本', select('ver', [['0', '自動'], ['1', '最快每 1 分鐘'], ['5', '最快每 5 分鐘'], ['15', '最快每 15 分鐘'], ['60', '最快每小時'], ['-1', '關閉']], String(x.versions || 0)), '用戶可以在「檔案」自己還原。兩小時內的全部保留，之後逐漸減少，最久 30 天。會占用儲存空間');
   const showLock = () => { lockBox.hidden = !onBox.querySelector('input').checked; auto.hidden = !aBox.querySelector('input').checked; }; showLock();
   const perm = (k, label, none) => tr(label, select('perm:' + k, [['', k[0] === 'u' ? '依群組' : '沒有權限'], ['rw', '可讀寫'], ['ro', '唯讀'], ...(none ? [['none', '禁止']] : [])], x.perms[k] || '', { 'aria-label': label + '的權限' }));
   const rules = h('div', { class: 'stack' }), rule = (r = { host: '', rw: true, mapUser: '' }) => { const e = h('div', { class: 'row nfs' }, input('nh', r.host, { placeholder: '192.168.1.0/24', 'aria-label': 'NFS 來源', style: 'flex:2;min-width:150px' }), select('nw', [['1', '可讀寫'], ['', '唯讀']], r.rw ? '1' : '', { 'aria-label': 'NFS 權限', style: 'flex:1;min-width:104px' }), select('nm', [['', '保留 UID'], ...users.map(u => [u.name, '視為 ' + u.name])], r.mapUser, { 'aria-label': 'NFS 身分', style: 'flex:1.4;min-width:120px' }), btn('移除', () => e.remove(), 'sm')); rules.append(e); };
   x.nfs.forEach(rule);
   const enc = isNew && h('div', { class: 'stack' }, check('encrypted', '加密這個資料夾（重新開機後要輸入密碼解鎖）', false, { onchange: e => { pass.hidden = !e.target.checked; } })), pass = field('加密密碼', input('passphrase', '', { type: 'password', autocomplete: 'new-password' }), '忘記密碼就無法救回資料');
   pass.hidden = true; if (enc) enc.append(pass);
-  const vol = isNew && select('volume', vols.map(v => [v.name, v.name + '（' + v.fs + '）']), x.volume, { onchange: () => sync() }), sync = () => { const z = vols.find(v => v.name === (vol ? vol.value : x.volume)); if (enc) enc.hidden = z.fs !== 'zfs'; quota.hidden = snapDays.hidden = !['zfs', 'btrfs'].includes(z.fs); };
+  const vol = isNew && select('volume', vols.map(v => [v.name, v.name + '（' + v.fs + '）']), x.volume, { onchange: () => sync() }), sync = () => { const z = vols.find(v => v.name === (vol ? vol.value : x.volume)); if (enc) enc.hidden = z.fs !== 'zfs'; quota.hidden = snapDays.hidden = vers.hidden = !['zfs', 'btrfs'].includes(z.fs); };
   const quota = field('容量上限（GB）', input('quota', x.quotaGB, { type: 'number', min: 0 }), '0 表示不限制');
   sync();
   return dialog(isNew ? '新增共享資料夾' : '設定「' + x.name + '」', [
     isNew && field('名稱', input('name', '', { required: true, maxlength: 60 })), isNew && field('儲存空間', vol), field('說明', input('desc', x.desc)), quota, enc,
     h('span', { class: 'lab' }, '權限'), h('p', { class: 'small dim' }, '管理員一律可讀寫。使用者的設定優先於群組。'), h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, perm('g:nasusers', '所有使用者'), groups.map(g => perm('g:' + g.name, '群組 ' + g.name)), users.filter(u => !u.admin).map(u => perm('u:' + u.name, u.name, true))))),
     h('span', { class: 'lab' }, '選項'), h('div', {}, check('recycle', '刪除的檔案先放到回收桶', x.recycle), check('hidden', '在「網路上的芳鄰」隱藏', x.hidden), check('tm', '讓 Mac 用來做 Time Machine 備份', x.timeMachine)),
-    boss && h('span', { class: 'lab' }, '防勒索'), boss ? onBox : h('div', { hidden: true }, onBox), boss ? lockBox : h('div', { hidden: true }, lockBox), h('div', { hidden: !boss }, snapDays),
+    vers, boss && h('span', { class: 'lab' }, '防勒索'), boss ? onBox : h('div', { hidden: true }, onBox), boss ? lockBox : h('div', { hidden: true }, lockBox), h('div', { hidden: !boss }, snapDays),
     h('div', { class: 'row between' }, h('span', { class: 'lab' }, 'NFS 來源'), btn('加入', () => rule(), 'sm')), rules,
   ], { wide: true, ok: isNew ? '建立' : '儲存', onok: async f => {
     const lock = { on: f.lo.checked, auto: f.lo.checked && f.la.checked, grace: +f.lg.value || 0, days: +f.ld.value || 0, snap: snapDays.hidden ? 0 : +f.ls.value || 0, readers: [...f.querySelectorAll('[name=lr]:checked')].map(i => i.value) };
@@ -157,18 +173,18 @@ function editShare(x, vols, users, groups, boss) {
     if (lock.auto && !(x.lock.auto && x.lock.days === lock.days)) ok = await confirmLock(lock.days, '之後放進這個資料夾的每個檔案，');
     if (lock.snap > (x.lock.snap || 0)) ok = await confirmLock(lock.snap, '之後的每份快照') || ok;
     const perms = {}; for (const s of f.querySelectorAll('[name^="perm:"]')) if (s.value) perms[s.name.slice(5)] = s.value;
-    return api('shares', { lock, confirm: ok, create: isNew, name: isNew ? f.elements.namedItem('name').value.trim() : x.name, volume: vol ? vol.value : x.volume, desc: f.desc.value, perms, recycle: f.recycle.checked, hidden: f.elements.namedItem('hidden').checked, timeMachine: f.tm.checked, quotaGB: +f.quota.value || 0,
+    return api('shares', { lock, confirm: ok, create: isNew, name: isNew ? f.elements.namedItem('name').value.trim() : x.name, volume: vol ? vol.value : x.volume, desc: f.desc.value, perms, recycle: f.recycle.checked, hidden: f.elements.namedItem('hidden').checked, timeMachine: f.tm.checked, quotaGB: +f.quota.value || 0, versions: +f.ver.value,
       encrypted: !!(enc && !enc.hidden && f.encrypted.checked), passphrase: f.passphrase?.value || '', nfs: [...f.querySelectorAll('.nfs')].map(r => ({ host: r.querySelector('[name=nh]').value.trim(), rw: !!r.querySelector('[name=nw]').value, mapUser: r.querySelector('[name=nm]').value })).filter(r => r.host) });
   } });
 }
 function snapshots(x) {
   const box = h('div', { class: 'stack' }), p = 'shares/' + encodeURIComponent(x.name) + '/snapshots';
   live(box, () => api(p), (l, again) => [btn('立即建立快照', async () => { await api(p, {}); again(); }, 'main'),
-    l.length ? table(['時間', '占用', ''], l.map(s => tr([when(s.time), ' ', s.auto && tag('自動'), s.left > 0 && [' ', tag('受保護 ' + span(s.left), 'ok')]], bytes(s.size), { act: [btn('還原', () => confirmBox('還原到 ' + when(s.time) + '？', '整個資料夾會回到當時的內容。還原前會先為現在的狀態建立快照。' + (x.lock.on ? '這個資料夾有檔案上鎖，所以會還原到新的「還原-日期」資料夾。' : ''), '還原', () => job(api(p + '/' + s.name + '/restore', {}))), 'sm'), ' ', !(s.left > 0) && btn('刪除', async () => { await del(p + '/' + s.name); again(); }, 'sm bad')] }))) : empty('還沒有快照。要定時建立，請到「備份與排程」。')]);
+    l.length ? table(['時間', '占用', ''], l.map(s => tr([when(s.time), ' ', s.auto && tag('自動'), s.ver && tag('檔案變動'), s.left > 0 && [' ', tag('受保護 ' + span(s.left), 'ok')]], bytes(s.size), { act: [btn('還原', () => confirmBox('還原到 ' + when(s.time) + '？', '整個資料夾會回到當時的內容。還原前會先為現在的狀態建立快照。' + (x.lock.on ? '這個資料夾有檔案上鎖，所以會還原到新的「還原-日期」資料夾。' : ''), '還原', () => job(api(p + '/' + s.name + '/restore', {}))), 'sm'), ' ', !(s.left > 0) && btn('刪除', async () => { await del(p + '/' + s.name); again(); }, 'sm bad')] }))) : empty('還沒有快照。要定時建立，請到「備份與排程」。')]);
   return dialog('「' + x.name + '」的快照', [h('p', { class: 'small dim' }, 'Windows 使用者也能在資料夾按右鍵，從「以前的版本」打開快照。'), box], { wide: true });
 }
 
-const opName = { read: '讀取／複製', write: '寫入', delete: '刪除', rename: '改名／移動', mkdir: '新增資料夾', lock: '上鎖', unlock: '到期解除' };
+const opName = { read: '讀取／複製', write: '寫入', delete: '刪除', rename: '改名／移動', mkdir: '新增資料夾', lock: '上鎖', unlock: '到期解除', restore: '還原先前的版本', 'restore-copy': '另存先前的版本' };
 function opLog(x) {
   const box = h('div', { class: 'stack' }), q = input('q', '', { type: 'search', placeholder: '搜尋檔名、帳號或 IP', 'aria-label': '搜尋操作記錄' });
   const load = async () => { const l = await api('shares/' + encodeURIComponent(x.name) + '/log?' + new URLSearchParams({ q: q.value.trim() }));
@@ -180,8 +196,8 @@ function opLog(x) {
 // ---- users ----
 function blocked(b) {
   live(b, () => api('guard'), (g, again) => { const l = Object.entries(g.blocked || {}); return [
-    l.map(([n, t]) => h('div', { class: 'note bad' }, h('p', {}, n + ' 在 ' + when(t) + ' 因疑似勒索軟體被切斷 SMB 連線。舊快照已停止自動清除。請先檢查這個人的電腦，再解除。'), h('div', { style: 'margin-top:8px' }, btn('解除封鎖', () => confirmBox('解除 ' + n + ' 的封鎖？', '請先確認這個人的電腦已經清除惡意程式。', '解除', () => api('guard/release/' + n, {})).then(again), 'sm')))),
-    h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, '勒索軟體偵測'), tag(g.off ? '已關閉' : '運作中', g.off ? 'warn' : 'ok')), h('p', { class: 'small' }, '有人經 SMB 在一分鐘內把 20 個以上的檔案改成不明格式時，會切斷這個帳號、為他能寫入的資料夾建立受保護的快照，並通知你。'), h('div', {}, btn(g.off ? '開啟' : '關閉', async () => { await api('guard', { off: !g.off }); again(); }, 'sm')))]; });
+    l.map(([n, t]) => h('div', { class: 'note bad' }, h('p', {}, n[0] === '@' ? '共享資料夾「' + n.slice(1) + '」在 ' + when(t) + ' 疑似被勒索軟體加密。請看事件記錄，處理完再解除。舊快照已停止自動清除。' : n + ' 在 ' + when(t) + ' 因疑似勒索軟體被切斷檔案連線。舊快照已停止自動清除。請先檢查這個人的電腦，再解除。'), g.files?.[n] && h('details', {}, h('summary', {}, '受影響的檔案（' + g.files[n].length + ' 個以上）'), h('div', { class: 'small break' }, g.files[n].slice(0, 200).map(x => h('div', {}, x))), h('p', { class: 'small' }, '請到「共享資料夾」的快照還原這些檔案。')), h('div', { style: 'margin-top:8px' }, btn('解除封鎖', () => confirmBox('解除 ' + n.replace('@', '') + ' 的封鎖？', '請先確認惡意程式已經清除。', '解除', () => api('guard/release/' + encodeURIComponent(n), {})).then(again), 'sm')))),
+    h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, '勒索軟體偵測'), tag(g.off ? '已關閉' : '運作中', g.off ? 'warn' : 'ok')), h('p', { class: 'small' }, '符合下面任一種情況時，會切斷這個帳號或暫停容器、建立受保護的快照，並通知你：'), h('ul', { class: 'small' }, h('li', {}, '一分鐘內有 20 個檔案被改成不明的副檔名'), h('li', {}, '十分鐘內有 10 個檔案的內容變成亂碼，檔名沒變也算')), h('p', { class: 'small dim' }, '每個檔案都有 SHA-256 和格式的記錄，寫入後會重新比對，每天和每週日再全部檢查。' + (g.pass ? '上次檢查：' + when(g.pass) : '還沒做過第一次檢查')), h('div', { class: 'row' }, !g.off && btn('立即檢查全部檔案', async () => { await api('guard/check', {}); toast('已開始，在背景慢慢檢查'); }, 'sm'), btn(g.off ? '開啟' : '關閉', async () => { await api('guard', { off: !g.off }); again(); }, 'sm')))]; });
 }
 function users(body, ctx) {
   const boss = ctx.me.admin, tabs = [['使用者', b => live(b, async () => ({ u: await api('users'), g: await api('groups') }), ({ u, g }, again) => [head('使用者', btn('新增', () => editUser(null, g, boss).then(again), 'main')),
@@ -280,7 +296,7 @@ const dows = ['日', '一', '二', '三', '四', '五', '六'];
 const plan = s => { const t = String(s.hour).padStart(2, '0') + ':' + String(s.min).padStart(2, '0'); return { manual: '手動', hourly: '每小時 ' + s.min + ' 分', daily: '每天 ' + t, weekly: '每週' + dows[s.dow] + ' ' + t, monthly: '每月 ' + s.dom + ' 日 ' + t }[s.every]; };
 function backup(body) {
   menu(body, [['工作', b => live(b, async () => { const [t, r, s, v] = await Promise.all(['tasks', 'remotes', 'shares', 'volumes'].map(p => api(p))); return { t, r, s, v }; }, (d, again) => [
-    head('備份與排程', btn('新增', () => dialog('要新增哪一種工作？', h('div', { class: 'stack' }, [['snapshot', '同一台 NAS 上保留舊版本，誤刪時幾秒就能還原'], ['backup', '加密並去除重複後存到雲端或另一台機器，保留多個版本'], ['sync', '資料夾和雲端保持一致，在雲端看到的就是原檔'], ['scrub', '讀過所有資料，找出並修復損壞'], ['smart', '讓每顆硬碟做一次短檢測'], ['script', '以 root 執行自訂指令']].map(([k, t]) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); editTask({ type: k, name: taskTypes[k], enabled: true, schedule: { every: 'daily', hour: 3, min: 0, dow: 0, dom: 1 }, shares: [], keep: 14, dir: 'up', mode: 'copy' }, d).then(again); } }, h('b', {}, taskTypes[k]), h('div', { class: 'small dim' }, t))))), 'main')),
+    head('備份與排程', btn('新增', () => dialog('要新增哪一種工作？', h('div', { class: 'stack' }, [['snapshot', '同一台 NAS 上保留舊版本，誤刪時幾秒就能還原'], ['backup', '加密並去除重複後存到雲端或另一台機器，保留多個版本'], ['sync', '資料夾和雲端保持一致，在雲端看到的就是原檔'], ['scrub', '讀過所有資料，找出並修復損壞'], ['smart', '讓每顆硬碟做一次短檢測'], ['script', '執行自訂指令。鎖定 root 後，會用建立者的身分執行']].map(([k, t]) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); editTask({ type: k, name: taskTypes[k], enabled: true, schedule: { every: 'daily', hour: 3, min: 0, dow: 0, dom: 1 }, shares: [], keep: 14, dir: 'up', mode: 'copy' }, d).then(again); } }, h('b', {}, taskTypes[k]), h('div', { class: 'small dim' }, t))))), 'main')),
     d.t.length ? h('div', { class: 'cards' }, d.t.map(t => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, t.name), !t.enabled && tag('已停用')), h('div', { class: 'small' }, taskTypes[t.type] + '，' + plan(t.schedule)), h('div', { class: 'small dim break' }, [t.shares?.join('、'), t.remote && (d.r.remotes.find(r => r.id === t.remote)?.name + ' ' + t.path), t.volume].filter(Boolean).join('；')),
       when(t.lastRun) ? h('div', { class: 'small break' }, tag(t.lastOK ? '成功' : '失敗', t.lastOK ? 'ok' : 'bad'), ' ' + when(t.lastRun), !t.lastOK && h('div', {}, t.lastMsg.slice(0, 300))) : h('div', { class: 'small dim' }, '還沒執行過'),
       h('div', { class: 'row' }, btn('立即執行', () => job(api('tasks/' + t.id + '/run', {})), 'sm'), btn('編輯', () => editTask(t, d).then(again), 'sm'), t.type === 'backup' && btn('還原', () => restore(t, d.s), 'sm'), btn('刪除', () => confirmBox('刪除「' + t.name + '」？', '已備份的資料不會刪除。' + (t.type === 'backup' ? '請先記下備份密碼，沒有密碼就無法打開那些備份。' : ''), '刪除', () => del('tasks/' + t.id)).then(again), 'sm bad'))))) : empty('還沒有工作。建議先為重要的資料夾新增每天的快照，再加一份雲端備份。')])],
@@ -320,7 +336,7 @@ function appCenter(body) {
 async function containers(b) {
   const vols = () => api('volumes'), stats = {};
   const again = live(b, () => api('containers'), (l, again) => [head('容器', btn('新增容器', async () => newContainer(await vols(), await api('shares')).then(again), 'main')), l.length ? table(['名稱', '狀態', '處理器／記憶體', ''], l.map(c => { const p = /com\.docker\.compose\.project=nas-([a-z0-9_-]+)/.exec(c.labels || '')?.[1], run = c.state === 'running', s = h('span', { class: 'small num' }, stats[c.id] || ''); s.dataset.id = c.id;
-    return tr([h('b', { class: 'break' }, c.name), h('div', { class: 'small dim break' }, c.image)], [tag(run ? '執行中' : c.state === 'exited' ? '已停止' : c.state, run ? 'ok' : c.state === 'restarting' ? 'bad' : ''), h('div', { class: 'small dim' }, c.ports)], s, { act: [p && btn('編輯部署', () => editCompose(p), 'sm'), ' ', btn('記錄', async () => { const r = await api('containers/' + c.id + '/logs', {}); dialog(c.name, h('pre', {}, r.text || '沒有記錄'), { wide: true }); }, 'sm'), ' ', btn(run ? '停止' : '啟動', async () => { await api('containers/' + c.id + '/' + (run ? 'stop' : 'start'), {}); again(); }, 'sm'), ' ', run && btn('重新啟動', async () => { await api('containers/' + c.id + '/restart', {}); again(); }, 'sm'), !run && !p && btn('刪除', () => confirmBox('刪除容器 ' + c.name + '？', '容器內沒有存到資料夾的內容會消失。', '刪除', () => api('containers/' + c.id + '/remove', {})).then(again), 'sm bad')] }); })) : empty('沒有容器。')]);
+    return tr([h('b', { class: 'break' }, c.name), h('div', { class: 'small dim break' }, c.image)], [tag(run ? '執行中' : c.state === 'exited' ? '已停止' : c.state, run ? 'ok' : c.state === 'restarting' ? 'bad' : ''), h('div', { class: 'small dim' }, c.ports)], s, { act: [p && btn('編輯部署', () => editCompose(p), 'sm'), ' ', btn('記錄', async () => { const r = await api('containers/' + c.id + '/logs', {}); dialog(c.name, h('pre', {}, r.text || '沒有記錄'), { wide: true }); }, 'sm'), ' ', run && btn('執行指令', () => execIn(c), 'sm'), ' ', btn(run ? '停止' : '啟動', async () => { await api('containers/' + c.id + '/' + (run ? 'stop' : 'start'), {}); again(); }, 'sm'), ' ', run && btn('重新啟動', async () => { await api('containers/' + c.id + '/restart', {}); again(); }, 'sm'), !run && !p && btn('刪除', () => confirmBox('刪除容器 ' + c.name + '？', '容器內沒有存到資料夾的內容會消失。', '刪除', () => api('containers/' + c.id + '/remove', {})).then(again), 'sm bad')] }); })) : empty('沒有容器。')]);
   const load = async () => { try { for (const x of await api('containers/stats')) { stats[x.ID] = x.CPUPerc + '／' + x.MemUsage.split(' / ')[0]; const e = b.querySelector('[data-id="' + x.ID + '"]'); if (e) e.textContent = stats[x.ID]; } } catch {} if (b.isConnected && b.contains(box)) setTimeout(load, 8000); }, box = b.firstChild;
   setTimeout(load, 500);
 }
@@ -339,6 +355,13 @@ function newContainer(vols, sh) {
   return dialog('新增容器', [h('div', { class: 'grid2' }, field('名稱', input('nm', '', { required: true, autocapitalize: 'off' })), field('映像檔', input('im', '', { required: true, autocapitalize: 'off', placeholder: 'nginx:latest' }))), h('div', { class: 'grid2' }, field('設定存放在', select('v', vols.map(x => [x.name, x.name]))), field('重新啟動', select('re', [['unless-stopped', '除非手動停止'], ['always', '一律'], ['on-failure', '失敗時'], ['no', '不要']], 'unless-stopped'))),
     h('span', { class: 'lab' }, '連接埠'), ports, h('span', { class: 'lab' }, '資料夾'), mounts, h('span', { class: 'lab' }, '環境變數'), env, h('details', {}, h('summary', {}, '進階'), h('div', { class: 'stack', style: 'margin-top:10px' }, check('hn', '直接使用 NAS 的網路（不用設定連接埠）', false), h('div', { class: 'grid2' }, field('記憶體上限（MB）', input('mm', '', { type: 'number', min: 6 })), field('處理器上限（核心）', input('cp', '', { placeholder: '1.5' }))), field('啟動指令', input('cm', ''))))],
   { wide: true, ok: '部署', onok: f => job(api('containers', { name: f.nm.value.trim(), image: f.im.value.trim(), volume: f.v.value, restart: f.re.value, hostNet: f.hn.checked, memMB: +f.mm.value || 0, cpus: f.cp.value.trim(), command: f.cm.value, ports: get(ports[0], q => ({ host: +q('ph').value, container: +q('pc').value, proto: q('pp').value })), mounts: get(mounts[0], q => ({ share: q('ms').value, path: q('mp').value.trim(), ro: q('mr').checked })), env: get(env[0], q => ({ key: q('ek').value.trim(), val: q('ev').value })) })) });
+}
+// Commands run inside the container only, one at a time.
+function execIn(c) {
+  const out = h('pre', { style: 'min-height:8em' }, ''), i = input('cmd', '', { autocapitalize: 'off', autocomplete: 'off', placeholder: 'ls /', 'aria-label': '指令' });
+  const go = act(async () => { const q = i.value; if (!q.trim()) return; out.textContent += '$ ' + q + '\n'; i.value = ''; const r = await api('containers/' + c.id + '/exec', { cmd: q }); out.textContent += r.text + (r.text && !r.text.endsWith('\n') ? '\n' : ''); out.scrollTop = 1e9; });
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+  return dialog('在 ' + c.name + ' 執行指令', [h('p', { class: 'small dim' }, '只在容器內執行，影響不到 NAS 系統。每個指令最多 2 分鐘，不能執行需要互動的程式。'), out, h('div', { class: 'row' }, i, btn('執行', go, 'main'))], { wide: true });
 }
 const images = b => live(b, () => api('images'), (l, again) => [head('映像檔', btn('下載', () => dialog('下載映像檔', field('名稱', input('i', '', { required: true, autocapitalize: 'off', placeholder: 'nginx:latest' })), { ok: '下載', onok: f => job(api('images', { image: f.i.value })) }), 'main'), btn('清除沒用到的', () => confirmBox('清除沒用到的映像檔？', '沒有任何容器使用的映像檔會刪除，需要時會再下載。', '清除', async () => { const r = await api('images/prune', {}); toast(r.text || '已清除'); }).then(again))),
   l.length ? table(['名稱', '大小', ''], l.map(i => tr([h('b', { class: 'break' }, i.Repository), ' ', h('span', { class: 'dim' }, i.Tag), h('div', { class: 'small dim' }, i.CreatedSince)], i.Size, { act: btn('刪除', async () => { await del('images/' + i.ID); again(); }, 'sm bad') }))) : empty('沒有映像檔。')]);
@@ -377,12 +400,12 @@ function settings(body, ctx) {
   };
   if (!ctx.me.admin) return mine(body);
   menu(body, [['我的帳號', mine], ['通知', b => live(b, () => api('notify'), n => { const send = test => api('notify', { webhook: f.wh.value.trim(), smtpHost: f.sh.value.trim(), smtpPort: +f.sp.value || 587, smtpUser: f.su.value.trim(), smtpPass: f.pw.value, from: f.fr.value.trim(), to: f.to.value.trim(), test }); const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, h('p', {}, '硬碟異常、RAID 降級、空間不足或備份失敗時通知你。'), field('Webhook 網址', input('wh', n.webhook, { type: 'url', placeholder: 'https://…' }), '可用 Discord、Slack 或自己的服務'), h('h3', {}, '電子郵件'), h('div', { class: 'grid2' }, field('SMTP 主機', input('sh', n.smtpHost)), field('連接埠', input('sp', n.smtpPort || 587, { type: 'number' })), field('帳號', input('su', n.smtpUser)), field('密碼', input('pw', '', { type: 'password', autocomplete: 'new-password' }), '不改請留空'), field('寄件人', input('fr', n.from)), field('收件人', input('to', n.to))), h('div', { class: 'row' }, h('button', { class: 'btn main', type: 'button', onclick: act(() => send(false), '已儲存') }, '儲存'), h('button', { class: 'btn', type: 'button', onclick: act(() => send(true), '已送出測試通知') }, '儲存並測試'))); return f; })],
-    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['root 鎖定', b => rootLock(b, ctx)], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
+    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['系統', machine], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['root 鎖定', b => rootLock(b, ctx)], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
 function updatesView(b, ctx) {
-  ctx.every(15000, live(b, () => api('updates'), ({ conf: c, status: s, versions: v, now }, again) => {
-    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone、憑證 lego）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('sf', 'NAS 主程式（要先填更新來源）', !c.noSelf), field('NAS 主程式的更新來源', input('src', c.source, { type: 'url', placeholder: 'https://…/nas-amd64.nas' }), '放新版 .nas 檔的固定網址。只會安裝簽章正確的檔案'), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), check('rl', 'Ubuntu 大版本（例如 24.04 升 26.04）。推出 7 天後，在下面的時間自動升級並重新開機', !c.noRelease), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
+  ctx.every(15000, live(b, () => api('updates'), ({ conf: c, status: s, versions: v, now, previous: pv }, again) => {
+    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone、憑證 lego）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('sf', 'NAS 主程式', !c.noSelf), field('NAS 主程式的更新來源', input('src', c.source, { type: 'url', placeholder: '留空就用官方來源（GitHub）' }), '一般不用填。只會安裝簽章正確的檔案'), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), check('rl', 'Ubuntu 大版本（例如 24.04 升 26.04）。推出 7 天後，在下面的時間自動升級並重新開機', !c.noRelease), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
       h('div', {}, btn('儲存', async () => { await api('updates', { noSystem: !f.sys.checked, noTools: !f.tools.checked, noApps: !f.ap.checked, noReboot: !f.rb.checked, noRelease: !f.rl.checked, noSelf: !f.sf.checked, source: f.src.value.trim(), hour: +f.hr.value, day: +f.dy.value }); toast('已儲存'); again(); }, 'main')));
     if (b.contains(document.activeElement) && document.activeElement.closest('form')) return [...b.lastChild.childNodes];
     return [head('更新', s.running ? tag('檢查中', 'warn') : s.reboot ? tag('等待重新開機', 'warn') : s.error ? tag('有項目沒檢查成功', 'warn') : tag(when(s.checked) ? '已是最新' : '尚未檢查', when(s.checked) ? 'ok' : ''), btn('立即檢查', () => job(api('updates/check', {})), 'main')),
@@ -390,8 +413,9 @@ function updatesView(b, ctx) {
       s.error && s.error.split('\n').map(e => h('p', { class: 'note bad break' }, e)), s.waiting?.length > 0 && h('p', { class: 'note warn break' }, '有新版但沒有自動安裝：' + s.waiting.join('、')),
       s.open?.length > 0 && h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、'))))),
       s.release.from ? h('p', { class: 'note warn' }, '正在升級到 Ubuntu ' + s.release.name + '。完成後會重新開機，期間請不要關機。') : s.release.found && h('div', { class: 'card' }, h('h3', {}, 'Ubuntu ' + s.release.name), h('p', { class: 'small' }, s.release.error || '有新的 Ubuntu 大版本。升級約需 1 小時，完成後會重新開機，期間服務會中斷。'), h('div', {}, btn('檢查並升級', () => upgradeRelease(s.release).then(again)))),
-      h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。'),
-      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('選擇更新檔', () => pickUpdate(v.nasd), 'main'), c.source && btn('從更新來源安裝', () => job(api('updates/self', {}))))),
+      h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。', h('a', { href: 'https://github.com/wartw/wolfnet-nas', target: '_blank', rel: 'noopener' }, '原始碼（AGPL-3.0）')),
+      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('上傳更新檔', () => pickUpdate(v.nasd), 'main'), btn('從 USB 隨身碟更新', () => usbUpdate(v.nasd)), btn('從更新來源安裝', () => job(api('updates/self', {}))), pv.version && !pv.blocked && btn('改回上一版 ' + pv.version, () => confirmBox('改回 ' + pv.version + '？', '用在新版有問題時。資料和設定會保留，但新版才有的功能會停用。網頁會中斷約 1 分鐘。之後不會自動再裝回 ' + v.nasd + '。', '改回', async () => { await api('updates/back', {}); toast('開始改回上一版'); waitVersion(v.nasd); }))), pv.blocked && h('p', { class: 'small dim' }, pv.blocked)),
+      h('div', { class: 'card' }, h('h3', {}, '救援模式'), h('p', { class: 'small' }, '系統無法正常啟動時使用。可以改回上一版、從 USB 安裝更新檔、修復系統硬碟和開機選單、重設網路或管理員密碼。不能讀取檔案，也不能解除檔案鎖定。'), h('ul', { class: 'small' }, h('li', {}, '開機時在選單選「NAS Rescue」。Linux 或 NAS 主程式無法啟動時會自動進入。'), h('li', {}, '系統硬碟開不了機時，用救援 USB 開機。請趁系統正常時先做一支。')), h('div', {}, btn('製作救援 USB', () => makeStick()))),
       h('h2', {}, '更新記錄'), s.history?.length ? table(['時間', '項目', '版本'], [...s.history].reverse().slice(0, 100).map(i => tr(h('span', { class: 'small num' }, when(i.time)), [h('b', { class: 'break' }, i.name), i.cve?.length > 0 && h('div', { class: 'small break' }, '修補 ' + i.cve.join('、')), i.error && h('div', { class: 'small break' }, tag('失敗，維持舊版', 'bad'), ' ' + i.error)], h('span', { class: 'small break' }, i.from + ' → ' + i.to)))) : empty('還沒有更新記錄。')];
   }));
 }
@@ -401,12 +425,25 @@ function pickUpdate(from) {
       const f = i.files[0]; if (!f) return ok();
       try {
         if (!await confirmBox('安裝 ' + f.name + '？', '會先檢查簽章。安裝時網頁和檔案服務會短暫中斷。', '安裝', () => true)) return ok();
-        toast('上傳中，請不要關閉網頁'); await upload('updates/upload', f); toast('檔案檢查通過，開始更新'); ok();
-        for (const end = Date.now() + 15 * 6e4; Date.now() < end;) { await new Promise(r => setTimeout(r, 5000)); try { const v = (await api('updates')).versions.nasd; if (v !== from) { location.reload(); return; } } catch {} }
+        toast('上傳中，請不要關閉網頁'); await upload('updates/upload', f); toast('檔案檢查通過，開始更新'); ok(); waitVersion(from);
       } catch (e) { no(e); }
     } });
     i.addEventListener('cancel', () => ok()); i.click();
   });
+}
+// The page reloads once the other version answers.
+async function waitVersion(from) {
+  for (const end = Date.now() + 15 * 6e4; Date.now() < end;) { await new Promise(r => setTimeout(r, 5000)); try { if ((await api('updates')).versions.nasd !== from) { location.reload(); return; } } catch {} }
+}
+async function usbUpdate(from) {
+  const l = await api('updates/usb');
+  if (!l.length) return confirmBox('找不到更新檔', '把 .nas 更新檔放在 USB 隨身碟的最上層，插到 NAS，再試一次。', '知道了', () => true);
+  await dialog('從 USB 隨身碟更新', [h('p', { class: 'small' }, '會先檢查簽章。安裝時網頁和檔案服務會短暫中斷，更新失敗會自動改回舊版。'), h('div', { class: 'stack' }, l.map((u, i) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'f', value: String(i), required: true, disabled: !!u.error }), h('span', { class: 'break' }, (u.name || u.dev) + (u.error ? '：' + u.error : '（' + u.version + '）')))))], { ok: '安裝', onok: async f => { const u = l[+f.f.value]; await api('updates/usb', { dev: u.dev, name: u.name }); toast('檔案檢查通過，開始更新'); waitVersion(from); } });
+}
+async function makeStick() {
+  const { sticks } = await api('rescue');
+  if (!sticks.length) return confirmBox('找不到 USB 隨身碟', '請插上 1 GB 以上的隨身碟，再試一次。', '知道了', () => true);
+  await dialog('製作救援 USB', [h('p', { class: 'note bad' }, '隨身碟上的所有資料都會清除，無法復原。'), field('隨身碟', select('d', sticks.map(d => [d.id, d.name + '　' + (d.model || 'USB') + '　' + bytes(d.size)]))), field('請輸入隨身碟的代號（例如 ' + sticks[0].name + '）', input('w', '', { required: true, autocomplete: 'off' }))], { ok: '清除並製作', danger: true, onok: f => job(api('rescue/stick', { disk: f.d.value, confirm: f.w.value.trim() })) });
 }
 function rootLock(b, ctx) {
   live(b, () => api('root'), (d, again) => when(d.at) ? [h('div', { class: 'row between' }, h('h2', {}, 'root 鎖定'), tag('已鎖定', 'ok')), h('p', {}, '從 ' + when(d.at) + ' 開始，只有 NAS 系統能使用 root。每小時會再檢查一次。'), h('p', { class: 'small' }, '忘記管理員密碼或連不上網路時，請在 NAS 接上螢幕和鍵盤，畫面上有重設選單。更新都在「更新」頁面進行。')]
