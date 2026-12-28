@@ -214,12 +214,7 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 		if _, err := run("wipefs", "-a", d); err != nil {
 			return err
 		}
-		if _, err := runOpt(cmdOpt{Stdin: `label: gpt
-size=1MiB, type=21686148-6449-6E6F-744E-656564454649
-size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
-size=2GiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
-type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
-`}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d); err != nil {
+		if _, err := runOpt(cmdOpt{Stdin: sysLayout}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d); err != nil {
 			return err
 		}
 	}

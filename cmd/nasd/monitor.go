@@ -350,6 +350,7 @@ func healthLoop() {
 			}
 			alert("full:"+v.Name, full, "warn", m)
 		}
+		watchSystem()
 		if ds, err := listDisks(); err == nil {
 			rememberSmart(ds)
 			for _, d := range ds {

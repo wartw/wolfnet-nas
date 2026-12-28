@@ -28,14 +28,27 @@ const health = { healthy: ['正常', 'ok'], degraded: ['已降級', 'bad'], rebu
 const useName = d => ({ free: '未使用', foreign: '有舊資料', system: '系統碟', volume: d.volume }[d.use]);
 
 function storage(body, ctx) { menu(body, [['儲存空間', b => volumes(b, ctx)], ['檢查與最佳化', b => care(b, ctx)]]); }
+function systemDisks(y, free, again) {
+  const swap = () => {
+    if (!free.length) return dialog('更換系統硬碟', [h('p', {}, '沒有可用的硬碟。請先裝上新的硬碟，至少 ' + bytes(y.need) + '。')], { cancel: '知道了' });
+    const old = y.health === 'degraded' ? y.disks.filter(d => !d.ok) : y.disks, pick = select('disk', free.map(d => [d.id, d.name + '，' + bytes(d.size) + (d.use === 'foreign' ? '，裡面有資料' : '')]));
+    const name = input('cf', '', { required: true, autocapitalize: 'off' });
+    return dialog('更換系統硬碟', [h('p', {}, 'NAS 會把系統複製到新硬碟，過程中可以繼續使用。'), y.health === 'degraded' && !old.length ? null : field('要換掉的硬碟', select('old', [...(y.health === 'degraded' ? [['', '已經拔掉的那一顆']] : []), ...old.map(d => [d.name, d.name])])), field('新硬碟', pick), h('p', { class: 'note' }, '新硬碟會全部清空，無法復原。'), field('輸入新硬碟的名稱確認，例如 ' + free[0].name, name)],
+      { ok: '清空並更換', danger: true, onok: f => job(api('sysdisk/replace', { disk: f.disk.value, old: f.old ? f.old.value : '', confirm: f.cf.value.trim() })) }).then(again);
+  };
+  return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, y.kind === 'zfs' ? 'ZFS 鏡像' : 'RAID 1'), tag(...{ healthy: ['正常', 'ok'], rebuilding: ['重建中 ' + Math.max(0, y.progress).toFixed(0) + '%', 'warn'], degraded: ['缺少硬碟', 'bad'] }[y.health])),
+    h('div', { class: 'small' }, y.disks.map(d => d.name + (d.ok ? '' : '（故障或重建中）')).join('、') + '，應有 ' + y.want + ' 顆'), y.health === 'degraded' && h('p', { class: 'small' }, 'NAS 仍可使用，但剩下的硬碟壞掉就無法開機，請盡快更換。'),
+    y.health !== 'rebuilding' && h('div', {}, btn('更換硬碟', swap, y.health === 'degraded' ? 'main' : 'sm')));
+}
 function volumes(body, ctx) {
-  const again = live(body, async () => { const [v, d, l] = await Promise.all([api('volumes'), api('disks'), api('levels')]); return { v, d, l, f: d.some(x => x.use === 'foreign') ? await api('foreign') : [] }; }, ({ v, d, l, f }, again) => {
+  const again = live(body, async () => { const [v, d, l, y] = await Promise.all([api('volumes'), api('disks'), api('levels'), api('sysdisk')]); return { v, d, l, y, f: d.some(x => x.use === 'foreign') ? await api('foreign') : [] }; }, ({ v, d, l, y, f }, again) => {
     const free = d.filter(x => x.use === 'free' || x.use === 'foreign');
     return [
       head('儲存空間', btn('建立儲存空間', () => createVolume(free, l), 'main')),
       v.length ? h('div', { class: 'stack' }, v.map(x => volume(x, free, again))) : empty(free.length ? '還沒有儲存空間。選幾顆硬碟，建立第一個。' : '還沒有儲存空間，也沒有可用的硬碟。'),
       f.length > 0 && [h('h2', {}, '之前的儲存空間'), h('div', { class: 'stack' }, f.map(x => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, x.name), x.locked.length ? tag('有未到期的鎖定', 'warn') : tag('可以加回')), h('div', { class: 'small break' }, '硬碟：' + x.disks.join('、') + (x.shares.length ? '。資料夾：' + x.shares.join('、') : '')),
         x.locked.length > 0 && h('p', { class: 'small' }, '「' + x.locked.join('、') + '」裡有上鎖的檔案，這些硬碟不能清空。'), x.known ? h('div', {}, btn('加回來', () => confirmBox('加回 ' + x.name + '？', '儲存空間、共享資料夾和裡面的檔案都會恢復。帳號不會恢復，請之後重新設定權限。', '加回來', () => job(api('foreign/' + x.id + '/adopt', {}))), 'main')) : h('p', { class: 'small dim' }, '不是這套系統建立的，無法加回。'))))],
+      y.kind && [h('h2', {}, '系統硬碟'), systemDisks(y, free, again)],
       h('h2', {}, '硬碟'),
       h('div', { class: 'bays' }, d.map(disk)),
     ];

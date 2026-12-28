@@ -426,6 +426,15 @@ func routes() http.Handler {
 		audit(c, "變更自動檢查與最佳化的設定")
 		return done(update(func(s *State) error { s.Care = q; return nil }))
 	})
+	get("sysdisk", true, func(*call) (any, error) { return systemMirror(), nil })
+	post("sysdisk/replace", true, func(c *call) (any, error) {
+		var q sysReplace
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "更換系統硬碟")
+		return replaceSystemDisk(q)
+	})
 	get("health", true, func(*call) (any, error) { return view().Health.orDefault(), nil })
 	post("health", true, func(c *call) (any, error) {
 		var q HealthConf

@@ -1,0 +1,343 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+/*
+The mirror that the NAS itself starts from, as the installer made it: on each
+disk a part for BIOS, one for UEFI, one half of the /boot mirror and one half
+of the system (md or ZFS). Nobody can log in to repair it, so the page has to
+tell when a disk is gone and put a new one in.
+*/
+
+const sysLayout = `label: gpt
+size=1MiB, type=21686148-6449-6E6F-744E-656564454649
+size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+size=2GiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
+type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
+`
+
+const sysBefore = 2562 << 20 // bytes in front of the last part
+
+type sysDisk struct {
+	Name string `json:"name"`
+	OK   bool   `json:"ok"`
+}
+
+type sysMirror struct {
+	Kind     string    `json:"kind"` // raid1, zfs, or empty when there is no mirror
+	Want     int       `json:"want"`
+	Disks    []sysDisk `json:"disks"`
+	Health   string    `json:"health"` // healthy, degraded, rebuilding
+	Progress float64   `json:"progress"`
+	Need     int64     `json:"need"` // bytes a new disk must have
+}
+
+type zleaf struct{ Name, State string }
+
+// mirrorLeaves lists the devices under "mirror" in the output of zpool
+// status. While one is replaced, both sides are listed.
+func mirrorLeaves(out string) []zleaf {
+	l, in := []zleaf{}, false
+	for _, s := range strings.Split(out, "\n") {
+		f := strings.Fields(s)
+		switch {
+		case len(f) < 2 || strings.HasPrefix(s, "errors:"):
+			in = false
+		case strings.HasPrefix(f[0], "mirror-"):
+			in = true
+		case in && strings.HasPrefix(f[0], "replacing-"), in && strings.HasPrefix(f[0], "spare-"):
+		case in:
+			l = append(l, zleaf{f[0], f[1]})
+		}
+	}
+	return l
+}
+
+func systemMirror() sysMirror {
+	m := sysMirror{Health: "healthy", Progress: -1, Disks: []sysDisk{}}
+	state := map[string]bool{}
+	see := func(disk string, ok bool) {
+		if old, known := state[disk]; disk != "" {
+			state[disk] = ok && (old || !known)
+		}
+	}
+	as := sysArrays()
+	if len(as) == 0 {
+		return m
+	}
+	for _, a := range as {
+		n, _ := strconv.Atoi(sysStr("/sys/block/" + a.Dev + "/md/raid_disks"))
+		m.Want = max(m.Want, n)
+		for _, x := range a.Members {
+			see(x.Disk, strings.Contains(x.State, "in_sync"))
+		}
+		if a.Degraded > 0 {
+			m.Health = "degraded"
+		}
+		if a.Degraded > 0 && a.Action == "recover" {
+			m.Progress = max(m.Progress, a.Progress, 0)
+		}
+		if a.Name == "nas-root" {
+			m.Kind = "raid1"
+			k, _ := strconv.ParseInt(sysStr("/sys/block/"+a.Dev+"/md/component_size"), 10, 64)
+			m.Need = k<<10 + sysBefore + 256<<20
+		}
+	}
+	if m.Kind == "" {
+		out, err := run("zpool", "status", "-PL", sysPool)
+		if err != nil {
+			return m
+		}
+		m.Kind = "zfs"
+		z := parseZpool(out, sysPool)
+		for _, x := range mirrorLeaves(out) {
+			d := ""
+			if strings.HasPrefix(x.Name, "/dev/") {
+				d = baseDisk(filepath.Base(x.Name))
+			}
+			see(d, x.State == "ONLINE")
+			if n, _ := strconv.ParseInt(sysStr("/sys/class/block/"+filepath.Base(x.Name)+"/size"), 10, 64); n > 0 && (m.Need == 0 || n*512+sysBefore < m.Need) {
+				m.Need = n*512 + sysBefore
+			}
+		}
+		if z.Health != "healthy" {
+			m.Health = "degraded"
+		}
+		if z.Progress >= 0 && strings.Contains(out, "resilver in progress") {
+			m.Progress = z.Progress
+		}
+	}
+	if m.Progress >= 0 {
+		m.Health = "rebuilding"
+	}
+	for d, ok := range state {
+		m.Disks = append(m.Disks, sysDisk{d, ok})
+	}
+	slices.SortFunc(m.Disks, func(a, b sysDisk) int { return strings.Compare(a.Name, b.Name) })
+	return m
+}
+
+func bootEFI(d string) string { return partOf("/dev/"+d, 2) }
+
+// bootFiles makes one disk of the mirror able to start the NAS alone.
+func bootFiles(d string) error {
+	dir, err := os.MkdirTemp("/run", "nas-efi-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dir)
+	if _, err := run("mount", "-t", "vfat", bootEFI(d), dir); err != nil {
+		return err
+	}
+	defer run("umount", dir)
+	_, err = run("grub-install", "--target=x86_64-efi", "--efi-directory="+dir, "--removable", "--no-nvram")
+	_, err2 := run("grub-install", "--target=i386-pc", "/dev/"+d)
+	return errors.Join(err, err2)
+}
+
+// refreshBoot renews the boot files of every system disk. A package update
+// only renews those of one.
+func refreshBoot() error {
+	m := systemMirror()
+	errs := []error{}
+	for _, d := range m.Disks {
+		if m.Kind != "" && d.OK {
+			errs = append(errs, bootFiles(d.Name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+var reEFI = regexp.MustCompile(`(?m)^\S+(\s+/boot/efi\s)`)
+
+// useEFI has the part for UEFI of this disk mounted from now on.
+func useEFI(d string) error {
+	b, err := os.ReadFile("/etc/fstab")
+	if err != nil {
+		return err
+	}
+	id, err := run("blkid", "-o", "value", "-s", "UUID", bootEFI(d))
+	if err != nil {
+		return err
+	}
+	run("umount", "/boot/efi")
+	if err := writeFile("/etc/fstab", reEFI.ReplaceAllString(string(b), "UUID="+strings.TrimSpace(id)+"${1}"), 0o644); err != nil {
+		return err
+	}
+	run("systemctl", "daemon-reload")
+	_, err = run("mount", "/boot/efi")
+	return err
+}
+
+type sysReplace struct {
+	Disk    string `json:"disk"` // id of the new one
+	Old     string `json:"old"`  // kernel name, empty when it is gone already
+	Confirm string `json:"confirm"`
+}
+
+func replaceSystemDisk(r sysReplace) (*Job, error) {
+	m := systemMirror()
+	if m.Kind == "" {
+		return nil, errors.New("系統不是裝在鏡像上，不能更換硬碟")
+	}
+	if m.Health == "rebuilding" {
+		return nil, errors.New("系統硬碟正在重建，請等它完成")
+	}
+	i := slices.IndexFunc(m.Disks, func(d sysDisk) bool { return d.Name == r.Old })
+	switch {
+	case r.Old != "" && i < 0:
+		return nil, errors.New("找不到要更換的系統硬碟")
+	case r.Old == "" && m.Health == "healthy":
+		return nil, errors.New("系統硬碟都正常。要更換時，請選擇舊的硬碟")
+	case r.Old != "" && m.Disks[i].OK && !slices.ContainsFunc(m.Disks, func(d sysDisk) bool { return d.OK && d.Name != r.Old }):
+		// It is the only good one: the new disk has to be added next to it.
+		return nil, errors.New("這是唯一正常的系統硬碟，請先補上缺少的那一顆")
+	}
+	ds, err := pickDisks([]string{r.Disk}, true)
+	if err != nil {
+		return nil, err
+	}
+	if r.Confirm != ds[0].Name {
+		return nil, errors.New("請輸入新硬碟的名稱確認")
+	}
+	if ds[0].Size < m.Need {
+		return nil, fmt.Errorf("%s 太小，至少要 %d GB", ds[0].Name, (m.Need+999999999)/1000000000)
+	}
+	if err := refuseWeak(ds); err != nil {
+		return nil, err
+	}
+	return startJob("更換系統硬碟", func(log func(string)) error {
+		if !claim(systemCare) {
+			return errBusy
+		}
+		defer release(systemCare)
+		opMu.Lock()
+		defer opMu.Unlock()
+		ds, err := pickDisks([]string{r.Disk}, true)
+		if err != nil {
+			return err
+		}
+		return m.replace(ds[0], r.Old, log)
+	}), nil
+}
+
+func (m sysMirror) replace(d Disk, old string, log func(string)) error {
+	if err := cleanDisk(log, d); err != nil {
+		return err
+	}
+	if _, err := runOpt(cmdOpt{Stdin: sysLayout}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d.Path); err != nil {
+		return err
+	}
+	run("udevadm", "settle", "--timeout=30")
+	if _, err := run("mkfs.vfat", "-F", "32", "-n", "NASEFI", bootEFI(d.Name)); err != nil {
+		return err
+	}
+	for _, a := range sysArrays() {
+		dev, n := "/dev/"+a.Dev, 3
+		if a.Name == "nas-root" {
+			n = 4
+		}
+		part := partOf(d.Path, n)
+		run("mdadm", dev, "--remove", "failed")
+		run("mdadm", dev, "--remove", "detached")
+		if _, err := run("mdadm", dev, "--add", part); err != nil {
+			return err
+		}
+		for _, x := range a.Members {
+			if x.Disk == old && strings.Contains(x.State, "in_sync") {
+				if _, err := run("mdadm", dev, "--replace", "/dev/"+x.Part, "--with", part); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if m.Kind == "zfs" {
+		real, err := run("zpool", "status", "-PL", sysPool)
+		if err != nil {
+			return err
+		}
+		raw, err := run("zpool", "status", "-P", sysPool)
+		if err != nil {
+			return err
+		}
+		from := ""
+		names := mirrorLeaves(raw)
+		for i, x := range mirrorLeaves(real) {
+			mine := old != "" && strings.HasPrefix(x.Name, "/dev/") && baseDisk(filepath.Base(x.Name)) == old
+			if i < len(names) && (mine || old == "" && x.State != "ONLINE") {
+				from = names[i].Name
+			}
+		}
+		if from == "" {
+			return errors.New("找不到要更換的系統硬碟")
+		}
+		if err := steps(log, []string{"zpool", "replace", "-f", sysPool, from, stablePart(d, 4)}); err != nil {
+			return err
+		}
+	}
+	log("複製系統到新硬碟\n")
+	for last := -10.0; ; time.Sleep(5 * time.Second) {
+		now := systemMirror()
+		// md calls it "recover" also while it replaces a working disk.
+		busy := slices.ContainsFunc(sysArrays(), func(a mdArray) bool { return a.Action == "recover" || a.Action == "resync" })
+		if now.Progress >= last+10 {
+			log(fmt.Sprintf("已完成 %.0f%%\n", now.Progress))
+			last = now.Progress
+		}
+		if now.Health == "healthy" && !busy {
+			break
+		}
+		if now.Health == "degraded" && !busy {
+			time.Sleep(5 * time.Second) // the next array may be about to start
+			if x := systemMirror(); x.Health == "degraded" {
+				return errors.New("新硬碟沒有加入成功，系統仍然只有一顆正常的硬碟")
+			}
+		}
+	}
+	for _, a := range sysArrays() {
+		run("mdadm", "/dev/"+a.Dev, "--remove", "failed")
+	}
+	log("安裝開機程式\n")
+	if err := bootFiles(d.Name); err != nil {
+		return err
+	}
+	if err := useEFI(d.Name); err != nil {
+		return err
+	}
+	if old != "" {
+		log("舊硬碟 " + old + " 可以拔掉了\n")
+	}
+	event("info", "系統硬碟已更換，鏡像恢復正常")
+	return nil
+}
+
+func stablePart(d Disk, n int) string {
+	if id := byID(d); strings.HasPrefix(id, "/dev/disk/") {
+		if p := fmt.Sprintf("%s-part%d", id, n); exists(p) {
+			return p
+		}
+	}
+	return partOf(d.Path, n)
+}
+
+func watchSystem() {
+	switch m := systemMirror(); {
+	case m.Kind == "":
+	case m.Health == "degraded":
+		alert("sysdisk", "degraded", "error", "系統硬碟少了一顆，NAS 仍可使用，但剩下的那顆壞掉就無法開機。請到「儲存空間」更換")
+	default:
+		alert("sysdisk", "", "", "")
+	}
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }

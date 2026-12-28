@@ -535,6 +535,9 @@ func tidyAll(log func(string)) error {
 			errs = append(errs, fmt.Errorf("%s：%w", t.Name, err))
 		}
 	}
+	if err := refreshBoot(); err != nil {
+		errs = append(errs, fmt.Errorf("系統硬碟的開機程式：%w", err))
+	}
 	ds, _ := listDisks()
 	for _, d := range ds {
 		if d.Smart.OK != nil {
