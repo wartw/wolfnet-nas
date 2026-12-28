@@ -670,6 +670,11 @@ func routes() http.Handler {
 		for _, h := range view().PCs {
 			i := info{PC: h}
 			i.Token, i.Password = "", ""
+			if h.Site != nil {
+				x := *h.Site
+				x.Key = ""
+				i.Site = &x
+			}
 			h.live(func(l *pcLive) bool { i.Live, i.Busy = *l, l.busy; return false })
 			out = append(out, i)
 		}
@@ -688,6 +693,25 @@ func routes() http.Handler {
 		audit(c, "重新產生備份電腦的代碼")
 		code, err := newCode(c.PathValue("id"), c.Host)
 		return map[string]string{"code": code}, err
+	})
+	post("pcs/{id}/look", true, func(c *call) (any, error) {
+		var q struct{ Accept string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return siteLook(c.PathValue("id"), q.Accept)
+	})
+	post("pcs/{id}/versions/{ver}/disks", true, func(c *call) (any, error) {
+		var q struct{ Share string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		h, err := pcVersion(c.PathValue("id"), c.PathValue("ver"))
+		if err != nil {
+			return nil, err
+		}
+		audit(c, "還原「"+h.Name+"」的磁碟檔")
+		return h.partTo(c.PathValue("ver"), q.Share)
 	})
 	post("pcs/{id}/run", true, func(c *call) (any, error) { return done(runPC(c.PathValue("id"))) })
 	post("pcs/{id}/stop", true, func(c *call) (any, error) { return done(stopPC(c.PathValue("id"))) })

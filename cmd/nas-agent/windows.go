@@ -446,7 +446,7 @@ func (j *job) work() error {
 		}
 		spans[v.disk] = append(spans[v.disk], sp)
 	}
-	run := fmt.Sprintf("set-%d", time.Now().UnixNano())
+	run := fmt.Sprint(time.Now().UnixNano())
 	for _, d := range ds {
 		h, err := open(fmt.Sprintf(`\\.\PhysicalDrive%d`, d.n))
 		if err != nil {
@@ -454,7 +454,7 @@ func (j *job) work() error {
 		}
 		img, err := newImage(raw{h}, d.size, spans[d.n])
 		if err == nil {
-			err = j.image(img, float64(done)/float64(all), float64(d.size)/float64(all), d.size, fmt.Sprintf("disk%d.img", d.n), "image", run, "boot-"+bootMode())
+			err = j.image(img, float64(done)/float64(all), float64(d.size)/float64(all), d.size, fmt.Sprintf("disk%d.img", d.n), "image", "part:"+run, "boot-"+bootMode())
 		}
 		windows.CloseHandle(h)
 		if err != nil {
@@ -462,5 +462,5 @@ func (j *job) work() error {
 		}
 		done += d.size
 	}
-	return nil
+	return j.image(strings.NewReader("ok\n"), 1, 0, 0, "done", "image", "set:"+run, "boot-"+bootMode())
 }

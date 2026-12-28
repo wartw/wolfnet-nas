@@ -45,6 +45,7 @@ type PC struct {
 	Schedule Schedule  `json:"schedule"`
 	Plan     link.Plan `json:"plan"`
 	Keep     KeepRule  `json:"keep"`
+	Site     *Site     `json:"site,omitempty"` // a host with virtual machines; no agent
 	Created  time.Time `json:"created"`
 }
 
@@ -72,6 +73,7 @@ type pcLive struct {
 	Tested time.Time   `json:"tested"`
 	Size   int64       `json:"size"` // on the NAS
 	busy   bool        // the NAS works on the repository
+	cancel context.CancelFunc
 }
 
 const agentDir = "/opt/nas/agent"
@@ -146,6 +148,9 @@ func checkPC(s State, h *PC) error {
 	if k.Last < 1 || k.Last > 1000 || min(k.Days, k.Weeks, k.Months) < 0 || max(k.Days, k.Weeks, k.Months) > 1000 {
 		return errors.New("保留份數請用 1 到 1000")
 	}
+	if h.Site != nil {
+		return h.Site.check()
+	}
 	p := &h.Plan
 	switch p.What {
 	case "all":
@@ -180,6 +185,12 @@ func savePC(h PC, addr string) (code string, err error) {
 		if err := checkPC(view(), &h); err != nil {
 			return "", err
 		}
+		if h.Site != nil {
+			h.Token, h.Site.HostKey = "", ""
+			if h.Site.Key, h.Site.Pub, err = siteKey(); err != nil {
+				return "", err
+			}
+		}
 		if err := h.store().make(); err != nil {
 			return "", err
 		}
@@ -197,11 +208,26 @@ func savePC(h PC, addr string) (code string, err error) {
 			return errors.New("找不到這台電腦")
 		}
 		h.Volume, h.Token, h.Password, h.Created = o.Volume, o.Token, o.Password, o.Created
+		if (h.Site == nil) != (o.Site == nil) {
+			return errors.New("不能更改備份方式")
+		}
+		if h.Site != nil {
+			// Another host has to be accepted anew.
+			if h.Site.Kind != o.Site.Kind {
+				return errors.New("不能更改平台")
+			}
+			h.Site.Key, h.Site.Pub = o.Site.Key, o.Site.Pub
+			if h.Site.Addr == o.Site.Addr {
+				h.Site.HostKey = o.Site.HostKey
+			} else {
+				h.Site.HostKey = ""
+			}
+		}
 		*o = h
 		return nil
 	})
-	if err != nil || !fresh {
-		return "", err
+	if err != nil || !fresh || h.Site != nil {
+		return h.ID, err
 	}
 	return linkCode(h.ID, tok, addr)
 }
@@ -215,6 +241,9 @@ func newCode(id, addr string) (string, error) {
 		h := s.pc(id)
 		if h == nil {
 			return errors.New("找不到這台電腦")
+		}
+		if h.Site != nil {
+			return errors.New("虛擬化平台不用代碼")
 		}
 		h.Token = tokenHash(tok)
 		return nil
@@ -395,7 +424,7 @@ func pcAuth(fn func(http.ResponseWriter, *http.Request, PC)) http.HandlerFunc {
 		id, tok, _ := r.BasicAuth()
 		s := view()
 		h := s.pc(id)
-		if h == nil || subtle.ConstantTimeCompare([]byte(tokenHash(tok)), []byte(h.Token)) != 1 {
+		if h == nil || h.Site != nil || subtle.ConstantTimeCompare([]byte(tokenHash(tok)), []byte(h.Token)) != 1 {
 			failed(key, "連接備份")
 			http.Error(w, "the code is no longer valid", http.StatusUnauthorized)
 			return
@@ -510,6 +539,9 @@ func runPC(id string) error {
 	if h == nil {
 		return errors.New("找不到這台電腦")
 	}
+	if h.Site != nil {
+		return h.startSite()
+	}
 	h.live(func(l *pcLive) bool {
 		if l.Want != "" {
 			return false
@@ -529,6 +561,9 @@ func stopPC(id string) error {
 	h.live(func(l *pcLive) bool {
 		if r := l.Report.Run; r != nil && r.State == "running" {
 			l.Stop = r.ID
+			if l.cancel != nil {
+				l.cancel()
+			}
 		}
 		l.Want = ""
 		return true
@@ -579,6 +614,8 @@ func (h PC) resticOut(args ...string) ([]byte, error) {
 	return out, nil
 }
 
+// PCVersion is one backup. That of a computer with several disks, or of a
+// virtual machine, has parts.
 type PCVersion struct {
 	ID    string    `json:"id"`
 	Time  time.Time `json:"time"` // of the computer
@@ -586,44 +623,121 @@ type PCVersion struct {
 	Paths []string  `json:"paths"`
 	Tags  []string  `json:"tags"`
 	Size  int64     `json:"size"`
+	VM    string    `json:"vm"`
+	Name  string    `json:"name"` // of the virtual machine
+	Parts []PCPart  `json:"parts"`
 }
 
-func (h PC) versions() ([]PCVersion, error) {
+type PCPart struct {
+	ID   string `json:"id"`
+	File string `json:"file"`
+	Size int64  `json:"size"`
+}
+
+type rawVersion struct {
+	ID      string    `json:"id"`
+	Time    time.Time `json:"time"`
+	Paths   []string  `json:"paths"`
+	Tags    []string  `json:"tags"`
+	Summary struct {
+		Bytes int64 `json:"total_bytes_processed"`
+	} `json:"summary"`
+	came time.Time
+}
+
+func (r rawVersion) tag(k string) string {
+	for _, t := range r.Tags {
+		if v, ok := strings.CutPrefix(t, k+":"); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// allVersions also gives the parts of versions that never became whole.
+func (h PC) allVersions() (vs []PCVersion, loose []rawVersion, err error) {
 	if _, err := os.Stat(h.store().dir + "/config"); err != nil {
-		return []PCVersion{}, nil // no backup yet
+		return []PCVersion{}, nil, nil // no backup yet
 	}
 	out, err := h.resticOut("snapshots", "--json", "--no-lock")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var raw []struct {
-		ID      string    `json:"id"`
-		Time    time.Time `json:"time"`
-		Paths   []string  `json:"paths"`
-		Tags    []string  `json:"tags"`
-		Summary struct {
-			Bytes int64 `json:"total_bytes_processed"`
-		} `json:"summary"`
-	}
+	var raw []rawVersion
 	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	r := []PCVersion{}
-	for _, x := range raw {
-		v := PCVersion{x.ID, x.Time, x.Time, x.Paths, x.Tags, x.Summary.Bytes}
-		if fi, err := os.Stat(h.store().where("snapshots", x.ID)); err == nil {
-			v.Came = fi.ModTime()
+	for i := range raw {
+		raw[i].came = raw[i].Time
+		if fi, err := os.Stat(h.store().where("snapshots", raw[i].ID)); err == nil {
+			raw[i].came = fi.ModTime()
 		}
-		r = append(r, v)
 	}
-	slices.SortFunc(r, func(a, b PCVersion) int { return b.Came.Compare(a.Came) })
-	return r, nil
+	vs, loose = group(raw)
+	return vs, loose, nil
 }
 
-// expired picks what the rule lets go; vs is sorted, newest first. It counts
-// by the time of arrival: a computer that was broken into could give its
-// backups any date to push the good ones out.
+func group(raw []rawVersion) (vs []PCVersion, loose []rawVersion) {
+	parts := map[string][]rawVersion{}
+	for _, x := range raw {
+		if p := x.tag("part"); p != "" {
+			parts[p] = append(parts[p], x)
+		}
+	}
+	vs = []PCVersion{}
+	for _, x := range raw {
+		if x.tag("part") != "" {
+			continue
+		}
+		v := PCVersion{ID: x.ID, Time: x.Time, Came: x.came, Paths: x.Paths, Tags: x.Tags, Size: x.Summary.Bytes, VM: x.tag("vm"), Name: x.tag("name"), Parts: []PCPart{}}
+		if set := x.tag("set"); set != "" {
+			v.Size = 0
+			for _, p := range parts[set] {
+				f := ""
+				if len(p.Paths) > 0 {
+					f = path.Base(p.Paths[0])
+				}
+				v.Parts = append(v.Parts, PCPart{p.ID, f, p.Summary.Bytes})
+				v.Size += p.Summary.Bytes
+				v.Time = p.Time
+			}
+			delete(parts, set)
+		}
+		vs = append(vs, v)
+	}
+	for _, l := range parts {
+		loose = append(loose, l...)
+	}
+	slices.SortFunc(vs, func(a, b PCVersion) int { return b.Came.Compare(a.Came) })
+	return vs, loose
+}
+
+func (h PC) versions() ([]PCVersion, error) {
+	vs, _, err := h.allVersions()
+	return vs, err
+}
+
+// expired picks what the rule lets go; vs is sorted, newest first. Every
+// virtual machine counts for itself. It goes by the time of arrival: a
+// computer that was broken into could give its backups any date to push the
+// good ones out.
 func (k KeepRule) expired(vs []PCVersion) (ids []string) {
+	of := map[string][]PCVersion{}
+	for _, v := range vs {
+		of[v.VM] = append(of[v.VM], v)
+	}
+	for _, l := range of {
+		for _, v := range k.old(l) {
+			ids = append(ids, v.ID)
+			for _, p := range v.Parts {
+				ids = append(ids, p.ID)
+			}
+		}
+	}
+	return ids
+}
+
+func (k KeepRule) old(vs []PCVersion) (r []PCVersion) {
 	keep := make([]bool, len(vs))
 	for i := range vs {
 		keep[i] = i < max(k.Last, 1)
@@ -646,10 +760,10 @@ func (k KeepRule) expired(vs []PCVersion) (ids []string) {
 	}
 	for i, v := range vs {
 		if !keep[i] {
-			ids = append(ids, v.ID)
+			r = append(r, v)
 		}
 	}
-	return ids
+	return r
 }
 
 // tidy removes old versions after a backup, and tests the store once a month.
@@ -659,11 +773,17 @@ func (h PC) tidy() {
 	}
 	defer h.release()
 	err := func() error {
-		vs, err := h.versions()
+		vs, loose, err := h.allVersions()
 		if err != nil {
 			return err
 		}
-		if old := h.Keep.expired(vs); len(old) > 0 {
+		old := h.Keep.expired(vs)
+		for _, x := range loose {
+			if time.Since(x.came) > 8*24*time.Hour { // longer than any run takes
+				old = append(old, x.ID)
+			}
+		}
+		if len(old) > 0 {
 			// A lock that the agent left behind would stop the work.
 			h.resticOut("unlock")
 			if _, err := h.resticOut(append([]string{"forget"}, old...)...); err != nil {
@@ -820,12 +940,7 @@ func (h PC) restoreTo(ver, p, share string) (*Job, error) {
 	if sh == nil || shareLocked(*sh) {
 		return nil, errors.New("請選擇目的資料夾")
 	}
-	dst := filepath.Join(sh.path(), "還原-"+strings.Map(func(r rune) rune {
-		if strings.ContainsRune(`/\:*?"<>|`, r) {
-			return '_'
-		}
-		return r
-	}, h.Name)+"-"+time.Now().Format("20060102-150405"))
+	dst := filepath.Join(sh.path(), "還原-"+safeName(h.Name)+"-"+time.Now().Format("20060102-150405"))
 	return startJob("還原電腦「"+h.Name+"」的檔案", func(log func(string)) error {
 		a := []string{"restore", ver + ":" + path.Dir(p), "--no-lock", "--target", dst, "--include", "/" + path.Base(p)}
 		if p == "/" {
@@ -848,4 +963,17 @@ func (h PC) restoreTo(ver, p, share string) (*Job, error) {
 		_, err := runOpt(cmdOpt{Timeout: 6 * time.Hour}, "setfacl", "-R", "-P", "--set", aclSpec(*sh), dst)
 		return err
 	}), nil
+}
+
+func safeName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < ' ' || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, s)
+	if strings.Trim(s, ". ") == "" {
+		return "_"
+	}
+	return s
 }
