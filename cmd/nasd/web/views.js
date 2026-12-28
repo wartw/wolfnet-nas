@@ -1,4 +1,4 @@
-import { h, api, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
+import { h, api, upload, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
 import { network, time, ddns, certs, domain } from './system.js';
 import { firewall, gateway } from './gateway.js';
 import { machines, devices } from './vm.js';
@@ -378,22 +378,46 @@ function settings(body, ctx) {
   };
   if (!ctx.me.admin) return mine(body);
   menu(body, [['我的帳號', mine], ['通知', b => live(b, () => api('notify'), n => { const send = test => api('notify', { webhook: f.wh.value.trim(), smtpHost: f.sh.value.trim(), smtpPort: +f.sp.value || 587, smtpUser: f.su.value.trim(), smtpPass: f.pw.value, from: f.fr.value.trim(), to: f.to.value.trim(), test }); const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, h('p', {}, '硬碟異常、RAID 降級、空間不足或備份失敗時通知你。'), field('Webhook 網址', input('wh', n.webhook, { type: 'url', placeholder: 'https://…' }), '可用 Discord、Slack 或自己的服務'), h('h3', {}, '電子郵件'), h('div', { class: 'grid2' }, field('SMTP 主機', input('sh', n.smtpHost)), field('連接埠', input('sp', n.smtpPort || 587, { type: 'number' })), field('帳號', input('su', n.smtpUser)), field('密碼', input('pw', '', { type: 'password', autocomplete: 'new-password' }), '不改請留空'), field('寄件人', input('fr', n.from)), field('收件人', input('to', n.to))), h('div', { class: 'row' }, h('button', { class: 'btn main', type: 'button', onclick: act(() => send(false), '已儲存') }, '儲存'), h('button', { class: 'btn', type: 'button', onclick: act(() => send(true), '已送出測試通知') }, '儲存並測試'))); return f; })],
-    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['顯示卡', devices], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
+    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['顯示卡', devices], ['root 鎖定', b => rootLock(b, ctx)], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
 function updatesView(b, ctx) {
   ctx.every(15000, live(b, () => api('updates'), ({ conf: c, status: s, versions: v, now }, again) => {
-    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone、憑證 lego）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), check('rl', 'Ubuntu 大版本（例如 24.04 升 26.04）。推出 7 天後，在下面的時間自動升級並重新開機', !c.noRelease), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
-      h('div', {}, btn('儲存', async () => { await api('updates', { noSystem: !f.sys.checked, noTools: !f.tools.checked, noApps: !f.ap.checked, noReboot: !f.rb.checked, noRelease: !f.rl.checked, hour: +f.hr.value, day: +f.dy.value }); toast('已儲存'); again(); }, 'main')));
+    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone、憑證 lego）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('sf', 'NAS 主程式（要先填更新來源）', !c.noSelf), field('NAS 主程式的更新來源', input('src', c.source, { type: 'url', placeholder: 'https://…/nas-amd64.nas' }), '放新版 .nas 檔的固定網址。只會安裝簽章正確的檔案'), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), check('rl', 'Ubuntu 大版本（例如 24.04 升 26.04）。推出 7 天後，在下面的時間自動升級並重新開機', !c.noRelease), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
+      h('div', {}, btn('儲存', async () => { await api('updates', { noSystem: !f.sys.checked, noTools: !f.tools.checked, noApps: !f.ap.checked, noReboot: !f.rb.checked, noRelease: !f.rl.checked, noSelf: !f.sf.checked, source: f.src.value.trim(), hour: +f.hr.value, day: +f.dy.value }); toast('已儲存'); again(); }, 'main')));
     if (b.contains(document.activeElement) && document.activeElement.closest('form')) return [...b.lastChild.childNodes];
     return [head('更新', s.running ? tag('檢查中', 'warn') : s.reboot ? tag('等待重新開機', 'warn') : s.error ? tag('有項目沒檢查成功', 'warn') : tag(when(s.checked) ? '已是最新' : '尚未檢查', when(s.checked) ? 'ok' : ''), btn('立即檢查', () => job(api('updates/check', {})), 'main')),
       h('p', { class: 'small' }, '每小時檢查一次，應用程式每 4 小時一次。' + (when(s.checked) ? '上次檢查：' + when(s.checked) + '。' : '') + 'Ubuntu 的安全修補一律自動安裝，不能關閉。元件或應用程式的新版無法執行時，會自動改回舊版。'),
       s.error && s.error.split('\n').map(e => h('p', { class: 'note bad break' }, e)), s.waiting?.length > 0 && h('p', { class: 'note warn break' }, '有新版但沒有自動安裝：' + s.waiting.join('、')),
       s.open?.length > 0 && h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、'))))),
       s.release.from ? h('p', { class: 'note warn' }, '正在升級到 Ubuntu ' + s.release.name + '。完成後會重新開機，期間請不要關機。') : s.release.found && h('div', { class: 'card' }, h('h3', {}, 'Ubuntu ' + s.release.name), h('p', { class: 'small' }, s.release.error || '有新的 Ubuntu 大版本。升級約需 1 小時，完成後會重新開機，期間服務會中斷。'), h('div', {}, btn('檢查並升級', () => upgradeRelease(s.release).then(again)))),
-      h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。NAS 主程式要手動更新。'),
+      h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。'),
+      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('選擇更新檔', () => pickUpdate(v.nasd), 'main'), c.source && btn('從更新來源安裝', () => job(api('updates/self', {}))))),
       h('h2', {}, '更新記錄'), s.history?.length ? table(['時間', '項目', '版本'], [...s.history].reverse().slice(0, 100).map(i => tr(h('span', { class: 'small num' }, when(i.time)), [h('b', { class: 'break' }, i.name), i.cve?.length > 0 && h('div', { class: 'small break' }, '修補 ' + i.cve.join('、')), i.error && h('div', { class: 'small break' }, tag('失敗，維持舊版', 'bad'), ' ' + i.error)], h('span', { class: 'small break' }, i.from + ' → ' + i.to)))) : empty('還沒有更新記錄。')];
   }));
+}
+function pickUpdate(from) {
+  return new Promise((ok, no) => {
+    const i = h('input', { type: 'file', onchange: async () => {
+      const f = i.files[0]; if (!f) return ok();
+      try {
+        if (!await confirmBox('安裝 ' + f.name + '？', '會先檢查簽章。安裝時網頁和檔案服務會短暫中斷。', '安裝', () => true)) return ok();
+        toast('上傳中，請不要關閉網頁'); await upload('updates/upload', f); toast('檔案檢查通過，開始更新'); ok();
+        for (const end = Date.now() + 15 * 6e4; Date.now() < end;) { await new Promise(r => setTimeout(r, 5000)); try { const v = (await api('updates')).versions.nasd; if (v !== from) { location.reload(); return; } } catch {} }
+      } catch (e) { no(e); }
+    } });
+    i.addEventListener('cancel', () => ok()); i.click();
+  });
+}
+function rootLock(b, ctx) {
+  live(b, () => api('root'), (d, again) => when(d.at) ? [h('div', { class: 'row between' }, h('h2', {}, 'root 鎖定'), tag('已鎖定', 'ok')), h('p', {}, '從 ' + when(d.at) + ' 開始，只有 NAS 系統能使用 root。每小時會再檢查一次。'), h('p', { class: 'small' }, '忘記管理員密碼或連不上網路時，請在 NAS 接上螢幕和鍵盤，畫面上有重設選單。更新都在「更新」頁面進行。')]
+    : [h('div', { class: 'row between' }, h('h2', {}, 'root 鎖定'), tag('未鎖定', 'warn')), h('p', {}, '鎖定後，任何人都不能取得 root，包括管理員。只有 NAS 系統本身能用。勒索軟體即使拿到管理員帳號，也不能解除檔案鎖定或清空硬碟。'),
+      h('ul', { class: 'small' }, ['不能再用 SSH 或螢幕登入 Ubuntu，sudo 也會失效', '安裝 Ubuntu 時建立的帳號會停用', '開機選單會上鎖，不能修改開機參數', '指令排程改用儲存者的身分執行', '需要主機最高權限的 Docker 容器不能部署', '系統和 NAS 的更新只能在網頁進行'].map(x => h('li', {}, x))),
+      d.blocks.length > 0 && h('div', { class: 'note warn' }, h('p', {}, '要先處理：'), d.blocks.map(x => h('p', { class: 'small break' }, x))),
+      h('div', {}, btn('鎖定 root', async () => {
+        if (!await dialog('無法復原', [h('p', {}, '鎖定後沒有解除的方法，只能重新安裝 Ubuntu。儲存空間裡的資料不受影響。'), check('a', '我知道之後不能再登入這台主機的 Ubuntu', false, { required: true }), check('b', '我知道只能重新安裝系統才能解除', false, { required: true }), check('c', '我有另外備份重要資料', false, { required: true })], { ok: '下一步', onok: () => true })) return;
+        await dialog('最後確認', [field('請輸入「鎖定 root」', input('w', '', { required: true })), field('你的 NAS 密碼', input('p', '', { type: 'password', required: true, autocomplete: 'current-password' }))], { ok: '鎖定', danger: true, onok: f => job(api('root/lock', { confirm: f.w.value.trim(), password: f.p.value, accept: true })) }); again();
+      }, 'main'))]);
 }
 async function upgradeRelease(r) {
   const x = await api('updates/release');

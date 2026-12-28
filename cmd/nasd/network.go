@@ -461,6 +461,37 @@ func wakeNet() {
 	}
 }
 
+func netReset() string { return filepath.Join(stateDir, "net-reset") }
+
+// resetNet does what someone asked for at the screen of the NAS.
+func resetNet() {
+	if _, err := os.Stat(netReset()); err != nil {
+		return
+	}
+	os.Remove(netReset())
+	c := NetConf{On: true}
+	for _, p := range ports() {
+		c.Ifs = append(c.Ifs, NetIf{Name: p, Kind: "port", Mode: "dhcp", Mode6: "auto"})
+	}
+	if len(c.Ifs) == 0 {
+		return
+	}
+	old, _ := filepath.Glob(netplanDir + "/*.yaml")
+	for _, f := range old {
+		os.Remove(f)
+	}
+	err := writeFile(netplanFile, c.plan(), 0o600)
+	if err == nil {
+		err = update(func(s *State) error { s.Net = c; return nil })
+	}
+	if err == nil {
+		_, err = runOpt(cmdOpt{Timeout: time.Minute}, "netplan", "apply")
+	}
+	if err != nil {
+		event("error", "把網路改回自動取得失敗："+err.Error())
+	}
+}
+
 // ---- time ----
 
 type TimeConf struct {
@@ -472,11 +503,20 @@ type TimeConf struct {
 var reServer = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?$`)
 
 func timeInfo() map[string]any {
-	get := func(k string) string {
-		out, _ := run("timedatectl", "show", "-P", k)
-		return strings.TrimSpace(out)
+	// The time service restarts itself now and then and does not answer meanwhile.
+	m := map[string]string{}
+	for range 4 {
+		out, err := run("timedatectl", "show")
+		if err == nil {
+			for _, l := range strings.Split(out, "\n") {
+				k, v, _ := strings.Cut(l, "=")
+				m[k] = strings.TrimSpace(v)
+			}
+			break
+		}
+		time.Sleep(time.Second)
 	}
-	return map[string]any{"zone": get("Timezone"), "ntp": get("NTP") == "yes", "synced": get("NTPSynchronized") == "yes",
+	return map[string]any{"zone": m["Timezone"], "ntp": m["NTP"] == "yes", "synced": m["NTPSynchronized"] == "yes",
 		"servers": append([]string{}, view().NTP...), "now": time.Now().Format("2006-01-02T15:04:05")}
 }
 

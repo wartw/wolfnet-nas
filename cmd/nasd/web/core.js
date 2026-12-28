@@ -30,6 +30,13 @@ export async function api(path, body, method) {
   }
   return j;
 }
+export async function upload(path, file) {
+  let r;
+  try { r = await fetch('/api/' + path, { method: 'POST', headers: { 'X-NAS': '1', 'Content-Type': 'application/octet-stream' }, body: file }); } catch { throw new ApiError('上傳中斷，請再試一次', 0); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError(j.error || '發生錯誤（' + r.status + '）', r.status);
+  return j;
+}
 export const del = p => api(p, undefined, 'DELETE');
 
 export function toast(msg, bad) {

@@ -290,6 +290,9 @@ func saveGroup(g Group, create bool) error {
 			return errors.New("群組名稱只能用小寫英文、數字、_ 和 -，並以英文開頭")
 		}
 		if _, err := user.LookupGroup(g.Name); err == nil {
+			if v := view(); v.group(g.Name) == nil {
+				return errors.New("這個名稱是系統保留的，請換一個")
+			}
 			return errors.New("群組名稱已被使用")
 		}
 		if _, err := run("groupadd", g.Name); err != nil {

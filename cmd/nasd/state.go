@@ -111,6 +111,7 @@ type Task struct {
 	Keep     int       `json:"keep"`
 	Script   string    `json:"script"`
 	Password string    `json:"password,omitempty"`
+	Owner    string    `json:"owner"` // who saved it; scripts run as this account
 	LastRun  time.Time `json:"lastRun"`
 	LastOK   bool      `json:"lastOK"`
 	LastMsg  string    `json:"lastMsg"`
@@ -182,6 +183,7 @@ type State struct {
 	Shares    []Share           `json:"shares"`
 	Remotes   []Remote          `json:"remotes"`
 	Tasks     []Task            `json:"tasks"`
+	RootLock  time.Time         `json:"rootLock"` // nobody but nasd gets root since then
 	Links     []Link            `json:"links"`
 	S3        S3Conf            `json:"s3"`
 	Services  Services          `json:"services"`

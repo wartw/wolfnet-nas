@@ -48,6 +48,10 @@ func main() {
 		fmt.Println(version)
 	} else if len(os.Args) > 2 && os.Args[1] == "reset-password" {
 		err = resetPassword(os.Args[2])
+	} else if len(os.Args) > 1 && os.Args[1] == "console" {
+		err = consoleMain()
+	} else if len(os.Args) > 4 && os.Args[1] == "apply-update" {
+		err = applyUpdate(os.Args[2], os.Args[3], os.Args[4])
 	} else {
 		err = serve()
 	}
@@ -425,6 +429,9 @@ func routes() http.Handler {
 		if q.Hour < 0 || q.Hour > 23 || q.Day < 0 || q.Day > 7 {
 			return nil, errors.New("時間不正確")
 		}
+		if u, err := url.Parse(q.Source); q.Source != "" && (err != nil || u.Scheme != "https" || u.Host == "" || oneLine("網址", q.Source) != nil) {
+			return nil, errors.New("更新來源要是 https:// 開頭的網址")
+		}
 		audit(c, "變更自動更新設定")
 		return done(update(func(s *State) error { q.Bad = s.Updates.Bad; s.Updates = q; return nil }))
 	})
@@ -446,7 +453,45 @@ func routes() http.Handler {
 		if len(updates.busy) > 0 {
 			return nil, errors.New("正在檢查更新")
 		}
-		return startJob("檢查更新", func(log func(string)) error { return checkUpdates(true, log) }), nil
+		return startJob("檢查更新", func(log func(string)) error {
+			return errors.Join(checkUpdates(true, log), selfRound(log, false))
+		}), nil
+	})
+	post("updates/self", true, func(c *call) (any, error) {
+		audit(c, "從更新來源安裝 NAS 主程式")
+		return startJob("更新 NAS 主程式", func(log func(string)) error { return selfRound(log, true) }), nil
+	})
+	post("updates/upload", true, func(c *call) (any, error) {
+		if err := cleanUpdate(); err != nil {
+			return nil, err
+		}
+		audit(c, "上傳 NAS 主程式更新檔")
+		return done(putUpdate(http.MaxBytesReader(c.w, c.Body, updMax)))
+	})
+	get("root", true, func(*call) (any, error) {
+		return map[string]any{"at": view().RootLock, "blocks": rootBlocks()}, nil
+	})
+	post("root/lock", true, func(c *call) (any, error) {
+		var q struct {
+			Confirm, Password string
+			Accept            bool
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if q.Confirm != "鎖定 root" || !q.Accept {
+			return nil, errors.New("請先確認所有說明")
+		}
+		key := "帳號 " + c.u.Name
+		if blocked(key) {
+			return nil, errors.New("嘗試次數太多，請稍後再試")
+		}
+		if verify(c.u.Name, q.Password) == nil {
+			failed(key, "驗證密碼")
+			return nil, errors.New("密碼不正確")
+		}
+		audit(c, "鎖定 root")
+		return startRootLock(c.u.Name)
 	})
 	get("guard", true, func(*call) (any, error) { return view().Guard, nil })
 	post("guard", true, func(c *call) (any, error) {
@@ -987,7 +1032,7 @@ func routes() http.Handler {
 			return nil, err
 		}
 		audit(c, "儲存排程 "+q.Name)
-		return done(saveTask(q))
+		return done(saveTask(q, c.u.Name))
 	})
 	post("tasks/{id}/run", true, func(c *call) (any, error) { return runTask(c.PathValue("id")) })
 	get("tasks/{id}/password", true, func(c *call) (any, error) {
@@ -1425,7 +1470,10 @@ func setup(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, errors.New("系統已經設定過了"))
 		return
 	}
-	var q struct{ Name, Password string }
+	var q struct {
+		Name, Password string
+		RootLock       bool
+	}
 	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil {
 		fail(w, 400, errors.New("送出的資料格式不正確"))
 		return
@@ -1442,6 +1490,11 @@ func setup(w http.ResponseWriter, r *http.Request) {
 	}
 	newSession(w, q.Name)
 	event("info", "建立第一個管理員 "+q.Name)
+	if q.RootLock {
+		if _, err := startRootLock(q.Name); err != nil {
+			event("error", "沒有鎖定 root："+err.Error())
+		}
+	}
 	wjson(w, map[string]bool{"ok": true})
 }
 
@@ -1593,6 +1646,7 @@ func serve() error {
 		return err
 	}
 	wakeNet()
+	resetNet()
 	lvmFilter()
 	os.RemoveAll(runDir)
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
@@ -1630,6 +1684,8 @@ func serve() error {
 	go lockLoop()
 	go guardLoop()
 	go updateLoop()
+	go rootLoop()
+	followUpdate()
 	go upsLoop()
 	go ddnsLoop()
 	go certLoop()
