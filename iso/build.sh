@@ -16,7 +16,7 @@ done
 W=${WORK:-$(mktemp -d /var/tmp/nas-iso-XXXXXX)}; R=$W/root I=$W/iso
 clean() { for m in dev/pts dev proc sys; do umount -l "$R/$m" 2>/dev/null || true; done; [ -n "${WORK:-}" ] || rm -rf "$W"; }
 trap clean EXIT
-rm -rf "$I"; mkdir -p "$I/nas" "$I/boot/grub/i386-pc" "$I/EFI/boot"
+chmod 755 "$W"; rm -rf "$I"; mkdir -p "$I/nas" "$I/boot/grub/i386-pc" "$I/EFI/boot"
 
 echo "== Ubuntu"
 # 沒有任何可以登入的帳號。相依套件的服務在這裡不能啟動
@@ -30,7 +30,8 @@ mmdebstrap --variant=minbase --components=main,restricted,universe \
 
 echo "== NAS"
 cp "$DEB" "$R/root/nas.deb"
-mount --bind /dev "$R/dev"; mount -t devpts devpts "$R/dev/pts"; mount -t proc proc "$R/proc"; mount -t sysfs sysfs "$R/sys"
+mount --bind /dev "$R/dev"; mount -t devpts devpts "$R/dev/pts"
+for m in proc sys; do mountpoint -q "$R/$m" || mount -t ${m/sys/sysfs} $m "$R/$m"; done # mmdebstrap 可能留著 /sys
 rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"
 if [ -n "${APT_PROXY:-}" ]; then echo "Acquire::https::Proxy \"$APT_PROXY\";" > "$R/etc/apt/apt.conf.d/00build"; fi
 inroot() { chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive "$@"; }

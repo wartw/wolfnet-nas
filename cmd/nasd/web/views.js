@@ -1,5 +1,5 @@
 import { h, api, upload, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
-import { network, time, ddns, certs, domain } from './system.js';
+import { network, time, ddns, certs, domain, machine, care } from './system.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
@@ -27,7 +27,8 @@ function menu(body, items) {
 const health = { healthy: ['正常', 'ok'], degraded: ['已降級', 'bad'], rebuilding: ['重建中', 'warn'], changing: ['變更中', 'warn'], failed: ['無法使用', 'bad'] };
 const useName = d => ({ free: '未使用', foreign: '有舊資料', system: '系統碟', volume: d.volume }[d.use]);
 
-function storage(body, ctx) {
+function storage(body, ctx) { menu(body, [['儲存空間', b => volumes(b, ctx)], ['檢查與最佳化', b => care(b, ctx)]]); }
+function volumes(body, ctx) {
   const again = live(body, async () => { const [v, d, l] = await Promise.all([api('volumes'), api('disks'), api('levels')]); return { v, d, l, f: d.some(x => x.use === 'foreign') ? await api('foreign') : [] }; }, ({ v, d, l, f }, again) => {
     const free = d.filter(x => x.use === 'free' || x.use === 'foreign');
     return [
@@ -60,7 +61,7 @@ function volume(v, free, again) {
     h('div', { class: 'row' },
       can('replace') && op('更換硬碟', 'replace'), can('change') && btn('變更硬碟或模式', () => changeVolume(v, free).then(again), 'main'),
       can('spare') && op('加熱備援', 'spare'), can('cache') && op('加 SSD 快取', 'cache'),
-      btn('檢查資料', async () => { await api('volumes/' + v.name + '/scrub', {}); toast('已開始檢查'); again(); }),
+      btn('檢查資料', () => job(api('volumes/' + v.name + '/scrub', {}))),
       btn('刪除', () => typeToConfirm('刪除 ' + v.name + '？', '上面的資料會全部消失，無法復原。', v.name, '刪除', () => job(del('volumes/' + v.name + '?confirm=' + v.name))), 'bad')));
 }
 const diskPick = (free, multi, onchange) => free.length ? h('div', { class: 'stack', style: 'gap:8px' }, free.map(d => h('label', { class: 'c pick' }, h('input', { type: multi ? 'checkbox' : 'radio', name: 'disk', value: d.id, 'data-old': d.use === 'foreign', onchange }),
@@ -319,7 +320,7 @@ function appCenter(body) {
 async function containers(b) {
   const vols = () => api('volumes'), stats = {};
   const again = live(b, () => api('containers'), (l, again) => [head('容器', btn('新增容器', async () => newContainer(await vols(), await api('shares')).then(again), 'main')), l.length ? table(['名稱', '狀態', '處理器／記憶體', ''], l.map(c => { const p = /com\.docker\.compose\.project=nas-([a-z0-9_-]+)/.exec(c.labels || '')?.[1], run = c.state === 'running', s = h('span', { class: 'small num' }, stats[c.id] || ''); s.dataset.id = c.id;
-    return tr([h('b', { class: 'break' }, c.name), h('div', { class: 'small dim break' }, c.image)], [tag(run ? '執行中' : c.state === 'exited' ? '已停止' : c.state, run ? 'ok' : c.state === 'restarting' ? 'bad' : ''), h('div', { class: 'small dim' }, c.ports)], s, { act: [p && btn('編輯部署', () => editCompose(p), 'sm'), ' ', btn('記錄', async () => { const r = await api('containers/' + c.id + '/logs', {}); dialog(c.name, h('pre', {}, r.text || '沒有記錄'), { wide: true }); }, 'sm'), ' ', btn(run ? '停止' : '啟動', async () => { await api('containers/' + c.id + '/' + (run ? 'stop' : 'start'), {}); again(); }, 'sm'), ' ', run && btn('重新啟動', async () => { await api('containers/' + c.id + '/restart', {}); again(); }, 'sm'), !run && !p && btn('刪除', () => confirmBox('刪除容器 ' + c.name + '？', '容器內沒有存到資料夾的內容會消失。', '刪除', () => api('containers/' + c.id + '/remove', {})).then(again), 'sm bad')] }); })) : empty('沒有容器。')]);
+    return tr([h('b', { class: 'break' }, c.name), h('div', { class: 'small dim break' }, c.image)], [tag(run ? '執行中' : c.state === 'exited' ? '已停止' : c.state, run ? 'ok' : c.state === 'restarting' ? 'bad' : ''), h('div', { class: 'small dim' }, c.ports)], s, { act: [p && btn('編輯部署', () => editCompose(p), 'sm'), ' ', btn('記錄', async () => { const r = await api('containers/' + c.id + '/logs', {}); dialog(c.name, h('pre', {}, r.text || '沒有記錄'), { wide: true }); }, 'sm'), ' ', run && btn('執行指令', () => execIn(c), 'sm'), ' ', btn(run ? '停止' : '啟動', async () => { await api('containers/' + c.id + '/' + (run ? 'stop' : 'start'), {}); again(); }, 'sm'), ' ', run && btn('重新啟動', async () => { await api('containers/' + c.id + '/restart', {}); again(); }, 'sm'), !run && !p && btn('刪除', () => confirmBox('刪除容器 ' + c.name + '？', '容器內沒有存到資料夾的內容會消失。', '刪除', () => api('containers/' + c.id + '/remove', {})).then(again), 'sm bad')] }); })) : empty('沒有容器。')]);
   const load = async () => { try { for (const x of await api('containers/stats')) { stats[x.ID] = x.CPUPerc + '／' + x.MemUsage.split(' / ')[0]; const e = b.querySelector('[data-id="' + x.ID + '"]'); if (e) e.textContent = stats[x.ID]; } } catch {} if (b.isConnected && b.contains(box)) setTimeout(load, 8000); }, box = b.firstChild;
   setTimeout(load, 500);
 }
@@ -338,6 +339,13 @@ function newContainer(vols, sh) {
   return dialog('新增容器', [h('div', { class: 'grid2' }, field('名稱', input('nm', '', { required: true, autocapitalize: 'off' })), field('映像檔', input('im', '', { required: true, autocapitalize: 'off', placeholder: 'nginx:latest' }))), h('div', { class: 'grid2' }, field('設定存放在', select('v', vols.map(x => [x.name, x.name]))), field('重新啟動', select('re', [['unless-stopped', '除非手動停止'], ['always', '一律'], ['on-failure', '失敗時'], ['no', '不要']], 'unless-stopped'))),
     h('span', { class: 'lab' }, '連接埠'), ports, h('span', { class: 'lab' }, '資料夾'), mounts, h('span', { class: 'lab' }, '環境變數'), env, h('details', {}, h('summary', {}, '進階'), h('div', { class: 'stack', style: 'margin-top:10px' }, check('hn', '直接使用 NAS 的網路（不用設定連接埠）', false), h('div', { class: 'grid2' }, field('記憶體上限（MB）', input('mm', '', { type: 'number', min: 6 })), field('處理器上限（核心）', input('cp', '', { placeholder: '1.5' }))), field('啟動指令', input('cm', ''))))],
   { wide: true, ok: '部署', onok: f => job(api('containers', { name: f.nm.value.trim(), image: f.im.value.trim(), volume: f.v.value, restart: f.re.value, hostNet: f.hn.checked, memMB: +f.mm.value || 0, cpus: f.cp.value.trim(), command: f.cm.value, ports: get(ports[0], q => ({ host: +q('ph').value, container: +q('pc').value, proto: q('pp').value })), mounts: get(mounts[0], q => ({ share: q('ms').value, path: q('mp').value.trim(), ro: q('mr').checked })), env: get(env[0], q => ({ key: q('ek').value.trim(), val: q('ev').value })) })) });
+}
+// Commands run inside the container only, one at a time.
+function execIn(c) {
+  const out = h('pre', { style: 'min-height:8em' }, ''), i = input('cmd', '', { autocapitalize: 'off', autocomplete: 'off', placeholder: 'ls /', 'aria-label': '指令' });
+  const go = act(async () => { const q = i.value; if (!q.trim()) return; out.textContent += '$ ' + q + '\n'; i.value = ''; const r = await api('containers/' + c.id + '/exec', { cmd: q }); out.textContent += r.text + (r.text && !r.text.endsWith('\n') ? '\n' : ''); out.scrollTop = 1e9; });
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+  return dialog('在 ' + c.name + ' 執行指令', [h('p', { class: 'small dim' }, '只在容器內執行，影響不到 NAS 系統。每個指令最多 2 分鐘，不能執行需要互動的程式。'), out, h('div', { class: 'row' }, i, btn('執行', go, 'main'))], { wide: true });
 }
 const images = b => live(b, () => api('images'), (l, again) => [head('映像檔', btn('下載', () => dialog('下載映像檔', field('名稱', input('i', '', { required: true, autocapitalize: 'off', placeholder: 'nginx:latest' })), { ok: '下載', onok: f => job(api('images', { image: f.i.value })) }), 'main'), btn('清除沒用到的', () => confirmBox('清除沒用到的映像檔？', '沒有任何容器使用的映像檔會刪除，需要時會再下載。', '清除', async () => { const r = await api('images/prune', {}); toast(r.text || '已清除'); }).then(again))),
   l.length ? table(['名稱', '大小', ''], l.map(i => tr([h('b', { class: 'break' }, i.Repository), ' ', h('span', { class: 'dim' }, i.Tag), h('div', { class: 'small dim' }, i.CreatedSince)], i.Size, { act: btn('刪除', async () => { await del('images/' + i.ID); again(); }, 'sm bad') }))) : empty('沒有映像檔。')]);
@@ -376,7 +384,7 @@ function settings(body, ctx) {
   };
   if (!ctx.me.admin) return mine(body);
   menu(body, [['我的帳號', mine], ['通知', b => live(b, () => api('notify'), n => { const send = test => api('notify', { webhook: f.wh.value.trim(), smtpHost: f.sh.value.trim(), smtpPort: +f.sp.value || 587, smtpUser: f.su.value.trim(), smtpPass: f.pw.value, from: f.fr.value.trim(), to: f.to.value.trim(), test }); const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, h('p', {}, '硬碟異常、RAID 降級、空間不足或備份失敗時通知你。'), field('Webhook 網址', input('wh', n.webhook, { type: 'url', placeholder: 'https://…' }), '可用 Discord、Slack 或自己的服務'), h('h3', {}, '電子郵件'), h('div', { class: 'grid2' }, field('SMTP 主機', input('sh', n.smtpHost)), field('連接埠', input('sp', n.smtpPort || 587, { type: 'number' })), field('帳號', input('su', n.smtpUser)), field('密碼', input('pw', '', { type: 'password', autocomplete: 'new-password' }), '不改請留空'), field('寄件人', input('fr', n.from)), field('收件人', input('to', n.to))), h('div', { class: 'row' }, h('button', { class: 'btn main', type: 'button', onclick: act(() => send(false), '已儲存') }, '儲存'), h('button', { class: 'btn', type: 'button', onclick: act(() => send(true), '已送出測試通知') }, '儲存並測試'))); return f; })],
-    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['root 鎖定', b => rootLock(b, ctx)], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
+    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['系統', machine], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['root 鎖定', b => rootLock(b, ctx)], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
 function updatesView(b, ctx) {
