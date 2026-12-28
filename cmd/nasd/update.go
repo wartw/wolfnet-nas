@@ -534,7 +534,7 @@ var reVer = regexp.MustCompile(`v?(\d+\.\d+\.\d+)`)
 
 func toolVersion(bin string) string {
 	arg := "--version"
-	if strings.Contains(bin, "rclone") {
+	if strings.HasSuffix(bin, "rclone") || strings.HasSuffix(bin, "nasd") {
 		arg = "version"
 	}
 	out, err := runOpt(cmdOpt{Timeout: 20 * time.Second}, bin, arg)

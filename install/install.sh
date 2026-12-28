@@ -21,6 +21,7 @@ apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends \
   mdadm lvm2 gdisk parted xfsprogs btrfs-progs zfsutils-linux zfs-zed smartmontools \
   samba samba-vfs-modules smbclient wsdd-server avahi-daemon nfs-kernel-server vsftpd openssh-server \
   acl attr rsync restic openssl curl ca-certificates docker.io docker-compose-v2 \
+  dosfstools fdisk initramfs-tools grub-common grub2-common grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed \
   targetcli-fb nut-server nut-client nut-snmp "linux-modules-extra-$(uname -r)"
 
 echo "== 安裝程式"

@@ -39,14 +39,30 @@ func main() {
 	var err error
 	if len(os.Args) > 1 && os.Args[1] == "worker" {
 		err = workerMain()
-	} else if len(os.Args) > 1 && os.Args[1] == "version" {
+	} else if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
 		fmt.Println(version)
 	} else if len(os.Args) > 2 && os.Args[1] == "reset-password" {
-		err = resetPassword(os.Args[2])
+		if err = loadState(); err == nil {
+			var p string
+			if p, err = newPassword(os.Args[2]); err == nil {
+				run("systemctl", "restart", "nasd")
+				fmt.Println("新密碼：", p)
+			}
+		}
 	} else if len(os.Args) > 1 && os.Args[1] == "console" {
 		err = consoleMain()
 	} else if len(os.Args) > 4 && os.Args[1] == "apply-update" {
 		err = applyUpdate(os.Args[2], os.Args[3], os.Args[4])
+	} else if len(os.Args) > 2 && os.Args[1] == "go-back" {
+		err = goBackMain(os.Args[2])
+	} else if len(os.Args) > 1 && os.Args[1] == "fallback" {
+		err = fallback()
+	} else if len(os.Args) > 1 && os.Args[1] == "rescue" {
+		err = rescueMain(len(os.Args) > 2 && os.Args[2] == "--usb")
+	} else if len(os.Args) > 1 && os.Args[1] == "rescue-do" {
+		err = rescueDo(os.Args[2:])
+	} else if len(os.Args) > 2 && os.Args[1] == "rescue-image" {
+		err = makeRescue(os.Args[2], func(s string) { fmt.Print(s) })
 	} else {
 		err = serve()
 	}
@@ -56,28 +72,20 @@ func main() {
 	}
 }
 
-// resetPassword is the way back in for someone with console access.
-func resetPassword(name string) error {
-	if err := loadState(); err != nil {
-		return err
-	}
+// newPassword is the way back in for someone with console access.
+func newPassword(name string) (string, error) {
 	s := view()
 	u := s.user(name)
 	if u == nil {
-		return errors.New("找不到帳號")
+		return "", errors.New("找不到帳號")
 	}
 	p := randID(10)
 	r := UserReq{User: *u, Password: p}
 	r.Disabled = false
 	if err := saveUser(r, false); err != nil {
-		return err
+		return "", err
 	}
-	if err := update(func(s *State) error { s.user(name).TOTP = ""; return nil }); err != nil {
-		return err
-	}
-	run("systemctl", "restart", "nasd")
-	fmt.Println("新密碼：", p)
-	return nil
+	return p, update(func(s *State) error { s.user(name).TOTP = ""; return nil })
 }
 
 func ids(name string) (string, string, error) {
@@ -413,7 +421,7 @@ func routes() http.Handler {
 		for _, t := range tools {
 			vs[t.Name] = t.Version("/opt/nas/bin/" + t.Name)
 		}
-		return map[string]any{"conf": view().Updates, "status": updateStatus(), "now": time.Now().Format("2006/01/02 15:04 MST"), "versions": vs}, nil
+		return map[string]any{"conf": view().Updates, "status": updateStatus(), "now": time.Now().Format("2006/01/02 15:04 MST"), "versions": vs, "previous": previousInfo()}, nil
 	})
 	post("updates", true, func(c *call) (any, error) {
 		var q UpdateConf
@@ -461,6 +469,35 @@ func routes() http.Handler {
 		}
 		audit(c, "上傳 NAS 主程式更新檔")
 		return done(putUpdate(http.MaxBytesReader(c.w, c.Body, updMax)))
+	})
+	get("updates/usb", true, func(*call) (any, error) { return usbUpdates() })
+	post("updates/usb", true, func(c *call) (any, error) {
+		var q screenWish
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "從 USB 隨身碟更新 NAS 主程式："+q.Name)
+		return done(updateFromUSB(q.Dev, q.Name))
+	})
+	post("updates/back", true, func(c *call) (any, error) {
+		audit(c, "改回上一版 NAS 主程式")
+		return done(goBack(c.u.Name))
+	})
+	get("rescue", true, func(*call) (any, error) {
+		ds, err := listDisks()
+		if err != nil {
+			return nil, err
+		}
+		ds = slices.DeleteFunc(ds, func(d Disk) bool { return d.Tran != "usb" || d.Use == "volume" || d.Use == "system" })
+		return map[string]any{"sticks": ds}, nil
+	})
+	post("rescue/stick", true, func(c *call) (any, error) {
+		var q struct{ Disk, Confirm string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "製作救援 USB："+q.Disk)
+		return rescueStick(q.Disk, q.Confirm)
 	})
 	get("root", true, func(*call) (any, error) {
 		return map[string]any{"at": view().RootLock, "blocks": rootBlocks()}, nil
@@ -1418,6 +1455,14 @@ func serve() error {
 	go updateLoop()
 	go rootLoop()
 	followUpdate()
+	os.WriteFile(versionFile(), []byte(version+"\n"), 0o644)
+	go func() {
+		if err := setupRescue(); err != nil {
+			event("error", "救援模式沒有設定完成："+err.Error())
+		}
+	}()
+	go screenLoop()
+	go finishInstall()
 	go upsLoop()
 	go ddnsLoop()
 	go certLoop()

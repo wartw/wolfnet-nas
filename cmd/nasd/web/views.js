@@ -380,8 +380,8 @@ function settings(body, ctx) {
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
 function updatesView(b, ctx) {
-  ctx.every(15000, live(b, () => api('updates'), ({ conf: c, status: s, versions: v, now }, again) => {
-    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone、憑證 lego）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('sf', 'NAS 主程式（要先填更新來源）', !c.noSelf), field('NAS 主程式的更新來源', input('src', c.source, { type: 'url', placeholder: 'https://…/nas-amd64.nas' }), '放新版 .nas 檔的固定網址。只會安裝簽章正確的檔案'), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), check('rl', 'Ubuntu 大版本（例如 24.04 升 26.04）。推出 7 天後，在下面的時間自動升級並重新開機', !c.noRelease), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
+  ctx.every(15000, live(b, () => api('updates'), ({ conf: c, status: s, versions: v, now, previous: pv }, again) => {
+    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone、憑證 lego）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('sf', 'NAS 主程式', !c.noSelf), field('NAS 主程式的更新來源', input('src', c.source, { type: 'url', placeholder: '留空就用官方來源（GitHub）' }), '一般不用填。只會安裝簽章正確的檔案'), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), check('rl', 'Ubuntu 大版本（例如 24.04 升 26.04）。推出 7 天後，在下面的時間自動升級並重新開機', !c.noRelease), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
       h('div', {}, btn('儲存', async () => { await api('updates', { noSystem: !f.sys.checked, noTools: !f.tools.checked, noApps: !f.ap.checked, noReboot: !f.rb.checked, noRelease: !f.rl.checked, noSelf: !f.sf.checked, source: f.src.value.trim(), hour: +f.hr.value, day: +f.dy.value }); toast('已儲存'); again(); }, 'main')));
     if (b.contains(document.activeElement) && document.activeElement.closest('form')) return [...b.lastChild.childNodes];
     return [head('更新', s.running ? tag('檢查中', 'warn') : s.reboot ? tag('等待重新開機', 'warn') : s.error ? tag('有項目沒檢查成功', 'warn') : tag(when(s.checked) ? '已是最新' : '尚未檢查', when(s.checked) ? 'ok' : ''), btn('立即檢查', () => job(api('updates/check', {})), 'main')),
@@ -390,7 +390,8 @@ function updatesView(b, ctx) {
       s.open?.length > 0 && h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、'))))),
       s.release.from ? h('p', { class: 'note warn' }, '正在升級到 Ubuntu ' + s.release.name + '。完成後會重新開機，期間請不要關機。') : s.release.found && h('div', { class: 'card' }, h('h3', {}, 'Ubuntu ' + s.release.name), h('p', { class: 'small' }, s.release.error || '有新的 Ubuntu 大版本。升級約需 1 小時，完成後會重新開機，期間服務會中斷。'), h('div', {}, btn('檢查並升級', () => upgradeRelease(s.release).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。'),
-      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('選擇更新檔', () => pickUpdate(v.nasd), 'main'), c.source && btn('從更新來源安裝', () => job(api('updates/self', {}))))),
+      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('上傳更新檔', () => pickUpdate(v.nasd), 'main'), btn('從 USB 隨身碟更新', () => usbUpdate(v.nasd)), btn('從更新來源安裝', () => job(api('updates/self', {}))), pv.version && !pv.blocked && btn('改回上一版 ' + pv.version, () => confirmBox('改回 ' + pv.version + '？', '用在新版有問題時。資料和設定會保留，但新版才有的功能會停用。網頁會中斷約 1 分鐘。之後不會自動再裝回 ' + v.nasd + '。', '改回', async () => { await api('updates/back', {}); toast('開始改回上一版'); waitVersion(v.nasd); }))), pv.blocked && h('p', { class: 'small dim' }, pv.blocked)),
+      h('div', { class: 'card' }, h('h3', {}, '救援模式'), h('p', { class: 'small' }, '系統無法正常啟動時使用。可以改回上一版、從 USB 安裝更新檔、修復系統硬碟和開機選單、重設網路或管理員密碼。不能讀取檔案，也不能解除檔案鎖定。'), h('ul', { class: 'small' }, h('li', {}, '開機時在選單選「NAS Rescue」。Linux 或 NAS 主程式無法啟動時會自動進入。'), h('li', {}, '系統硬碟開不了機時，用救援 USB 開機。請趁系統正常時先做一支。')), h('div', {}, btn('製作救援 USB', () => makeStick()))),
       h('h2', {}, '更新記錄'), s.history?.length ? table(['時間', '項目', '版本'], [...s.history].reverse().slice(0, 100).map(i => tr(h('span', { class: 'small num' }, when(i.time)), [h('b', { class: 'break' }, i.name), i.cve?.length > 0 && h('div', { class: 'small break' }, '修補 ' + i.cve.join('、')), i.error && h('div', { class: 'small break' }, tag('失敗，維持舊版', 'bad'), ' ' + i.error)], h('span', { class: 'small break' }, i.from + ' → ' + i.to)))) : empty('還沒有更新記錄。')];
   }));
 }
@@ -400,12 +401,25 @@ function pickUpdate(from) {
       const f = i.files[0]; if (!f) return ok();
       try {
         if (!await confirmBox('安裝 ' + f.name + '？', '會先檢查簽章。安裝時網頁和檔案服務會短暫中斷。', '安裝', () => true)) return ok();
-        toast('上傳中，請不要關閉網頁'); await upload('updates/upload', f); toast('檔案檢查通過，開始更新'); ok();
-        for (const end = Date.now() + 15 * 6e4; Date.now() < end;) { await new Promise(r => setTimeout(r, 5000)); try { const v = (await api('updates')).versions.nasd; if (v !== from) { location.reload(); return; } } catch {} }
+        toast('上傳中，請不要關閉網頁'); await upload('updates/upload', f); toast('檔案檢查通過，開始更新'); ok(); waitVersion(from);
       } catch (e) { no(e); }
     } });
     i.addEventListener('cancel', () => ok()); i.click();
   });
+}
+// The page reloads once the other version answers.
+async function waitVersion(from) {
+  for (const end = Date.now() + 15 * 6e4; Date.now() < end;) { await new Promise(r => setTimeout(r, 5000)); try { if ((await api('updates')).versions.nasd !== from) { location.reload(); return; } } catch {} }
+}
+async function usbUpdate(from) {
+  const l = await api('updates/usb');
+  if (!l.length) return confirmBox('找不到更新檔', '把 .nas 更新檔放在 USB 隨身碟的最上層，插到 NAS，再試一次。', '知道了', () => true);
+  await dialog('從 USB 隨身碟更新', [h('p', { class: 'small' }, '會先檢查簽章。安裝時網頁和檔案服務會短暫中斷，更新失敗會自動改回舊版。'), h('div', { class: 'stack' }, l.map((u, i) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'f', value: String(i), required: true, disabled: !!u.error }), h('span', { class: 'break' }, (u.name || u.dev) + (u.error ? '：' + u.error : '（' + u.version + '）')))))], { ok: '安裝', onok: async f => { const u = l[+f.f.value]; await api('updates/usb', { dev: u.dev, name: u.name }); toast('檔案檢查通過，開始更新'); waitVersion(from); } });
+}
+async function makeStick() {
+  const { sticks } = await api('rescue');
+  if (!sticks.length) return confirmBox('找不到 USB 隨身碟', '請插上 1 GB 以上的隨身碟，再試一次。', '知道了', () => true);
+  await dialog('製作救援 USB', [h('p', { class: 'note bad' }, '隨身碟上的所有資料都會清除，無法復原。'), field('隨身碟', select('d', sticks.map(d => [d.id, d.name + '　' + (d.model || 'USB') + '　' + bytes(d.size)]))), field('請輸入隨身碟的代號（例如 ' + sticks[0].name + '）', input('w', '', { required: true, autocomplete: 'off' }))], { ok: '清除並製作', danger: true, onok: f => job(api('rescue/stick', { disk: f.d.value, confirm: f.w.value.trim() })) });
 }
 function rootLock(b, ctx) {
   live(b, () => api('root'), (d, again) => when(d.at) ? [h('div', { class: 'row between' }, h('h2', {}, 'root 鎖定'), tag('已鎖定', 'ok')), h('p', {}, '從 ' + when(d.at) + ' 開始，只有 NAS 系統能使用 root。每小時會再檢查一次。'), h('p', { class: 'small' }, '忘記管理員密碼或連不上網路時，請在 NAS 接上螢幕和鍵盤，畫面上有重設選單。更新都在「更新」頁面進行。')]

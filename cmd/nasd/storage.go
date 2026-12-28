@@ -70,6 +70,7 @@ type blockDev struct {
 	WWN      string     `json:"wwn"`
 	Rota     bool       `json:"rota"`
 	Tran     string     `json:"tran"`
+	Label    string     `json:"label"`
 	FSType   string     `json:"fstype"`
 	Mounts   []string   `json:"mountpoints"`
 	RO       bool       `json:"ro"`
@@ -103,7 +104,7 @@ type Disk struct {
 }
 
 func lsblk() ([]blockDev, error) {
-	out, err := run("lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,MOUNTPOINTS,RO,RM")
+	out, err := run("lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,LABEL,MOUNTPOINTS,RO,RM")
 	if err != nil {
 		return nil, err
 	}

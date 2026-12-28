@@ -33,6 +33,8 @@ const (
 	updKey   = "7HRMfGq65YFOU6W63JsbW1qMLYMhaIWuwhsM9FYW3MM="
 	updDir   = "/opt/nas/update"
 	updMax   = 2 << 30
+	// Where new versions come out, unless the administrator set another place.
+	updSource = "https://github.com/wartw/wolfnet-nas/releases/latest/download/nas-amd64.nas"
 )
 
 type updHead struct {
@@ -68,14 +70,14 @@ func pubKey() ed25519.PublicKey {
 }
 
 // takeUpdate stores the archive of a signed update that is not older.
-func takeUpdate(r io.Reader, to string) (updHead, error) {
+func takeUpdate(r io.Reader, to, now string) (updHead, error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	h, err := readHead(br, pubKey())
 	if err != nil {
 		return h, err
 	}
-	if h.Version != version && !newer(h.Version, version) {
-		return h, fmt.Errorf("這是舊版 %s，目前是 %s。不能裝回舊版", h.Version, version)
+	if h.Version != now && !newer(h.Version, now) {
+		return h, fmt.Errorf("這是舊版 %s，目前是 %s。不能裝回舊版", h.Version, now)
 	}
 	f, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -134,14 +136,18 @@ func updResult() string { return filepath.Join(stateDir, "selfupdate.json") }
 // applyUpdate runs as its own process, from the old program. When the new one
 // does not answer, the old one and its settings come back.
 func applyUpdate(dir, from, to string) error {
-	keep := []string{"nasd", "versitygw", "rclone", "lego"}
-	const bin = "/opt/nas/bin/"
 	old := updDir + "/old"
 	if err := os.MkdirAll(old, 0o700); err != nil {
 		return err
 	}
-	for _, b := range keep {
-		if _, err := run("cp", "-a", bin+b, old+"/"+b); err != nil {
+	// Installing the same version again must not lose the older one.
+	if from != to {
+		if err := keepPrevious(from); err != nil {
+			return err
+		}
+	}
+	for _, b := range nasBins {
+		if _, err := run("cp", "-a", binDir+"/"+b, old+"/"+b); err != nil {
 			return err
 		}
 	}
@@ -149,10 +155,10 @@ func applyUpdate(dir, from, to string) error {
 	if _, err := run("cp", "-a", state, old+"/state.json"); err != nil {
 		return err
 	}
-	units := []string{"nasd.service", "nas-target.service"}
-	for _, u := range units {
-		run("cp", "-a", "/etc/systemd/system/"+u, old+"/"+u)
+	for _, u := range nasUnits {
+		run("cp", "-a", unitDir+"/"+u, old+"/"+u)
 	}
+	os.Remove(fallbackMark())
 	out, err := runOpt(cmdOpt{Timeout: 2 * time.Hour}, "/bin/bash", dir+"/install.sh")
 	if err == nil {
 		err = answers(to)
@@ -161,18 +167,13 @@ func applyUpdate(dir, from, to string) error {
 	if err != nil {
 		r.Err = firstOf(lastLineOf(out), err.Error())
 		run("systemctl", "stop", "nasd")
-		for _, b := range keep {
-			run("cp", "-a", old+"/"+b, bin+"."+b)
-			os.Rename(bin+"."+b, bin+b)
+		if e := putFiles(old, unitDir); e != nil {
+			r.Err += "；改回舊版時：" + e.Error()
 		}
 		run("cp", "-a", old+"/state.json", state)
-		for _, u := range units {
-			run("cp", "-a", old+"/"+u, "/etc/systemd/system/"+u)
-		}
 		run("systemctl", "daemon-reload")
 	}
-	b, _ := json.Marshal(r)
-	os.WriteFile(updResult(), b, 0o600)
+	putResult(r)
 	if err != nil {
 		run("systemctl", "reset-failed", "nasd")
 		run("systemctl", "start", "nasd")
@@ -227,7 +228,7 @@ func followUpdate() {
 // version that waits because automatic updates are off.
 func checkSelf(c UpdateConf, log func(string), force bool) (string, error) {
 	if c.Source == "" {
-		return "", nil
+		c.Source = updSource
 	}
 	hc := &http.Client{Timeout: 30 * time.Minute}
 	resp, err := hc.Get(c.Source)
@@ -235,6 +236,9 @@ func checkSelf(c UpdateConf, log func(string), force bool) (string, error) {
 		return "", errors.New("連不上 NAS 主程式的更新來源")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 404 && c.Source == updSource {
+		return "", nil // nothing published yet
+	}
 	if resp.StatusCode != 200 {
 		return "", fmt.Errorf("NAS 主程式的更新來源回應 %s", resp.Status)
 	}
@@ -259,7 +263,7 @@ func checkSelf(c UpdateConf, log func(string), force bool) (string, error) {
 
 // putUpdate stores and starts an update; cleanUpdate came before.
 func putUpdate(r io.Reader) error {
-	h, err := takeUpdate(r, updDir+"/pkg")
+	h, err := takeUpdate(r, updDir+"/pkg", version)
 	if err == nil {
 		err = installUpdate(h)
 	}

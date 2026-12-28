@@ -200,7 +200,7 @@ password_pbkdf2 nas ` + h + `
 EOF
 t=$(mktemp)
 trap 'rm -f "$t"' EXIT
-sed 's/^CLASS="/&--unrestricted /' ` + linux + ` > "$t"
+sed -e 's/^CLASS="/&--unrestricted /' -e "s/echo \"submenu '/echo \"submenu --unrestricted '/" ` + linux + ` > "$t"
 sh "$t"
 `
 	undo := func() {
