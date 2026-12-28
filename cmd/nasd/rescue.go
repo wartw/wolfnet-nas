@@ -44,6 +44,9 @@ type rescue struct {
 	root string // where the system disk is mounted; "" for the running system
 	dev  string // its device, only with usb
 	bad  string // why it could not be mounted
+	inst bool   // started as the installer
+	done bool   // installed
+	addr string // of the new system, if fixed
 
 	mu   sync.Mutex // one task at a time
 	lmu  sync.Mutex
@@ -85,24 +88,28 @@ func (r *rescue) say(s string) {
 
 // do runs a task and keeps its output for the page.
 func (r *rescue) do(t rescueTask, arg string, out func(string)) error {
+	return r.job(t.ZH, out, func(log func(string)) error { return r.task(t.Key, arg, log) })
+}
+
+func (r *rescue) job(name string, out func(string), fn func(func(string)) error) error {
 	if !r.mu.TryLock() {
 		return errors.New("busy: another task is still running")
 	}
 	defer r.mu.Unlock()
 	r.lmu.Lock()
 	r.log.Reset()
-	r.busy, r.last = t.ZH, ""
+	r.busy, r.last = name, ""
 	r.lmu.Unlock()
 	log := func(s string) { r.say(s); out(s) }
-	err := r.task(t.Key, arg, log)
+	err := fn(log)
 	if err != nil {
 		log(err.Error() + "\n")
 	}
 	run("sync")
 	r.lmu.Lock()
-	r.busy, r.last = "", t.ZH+"：完成"
+	r.busy, r.last = "", name+"：完成"
 	if err != nil {
-		r.last = t.ZH + "：失敗，原因在下面的記錄"
+		r.last = name + "：失敗，原因在下面的記錄"
 	}
 	r.lmu.Unlock()
 	return err
@@ -370,7 +377,13 @@ func rescueMain(usb bool) error {
 		os.Setenv("PATH", "/nas/bin:/opt/nas/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 		stateDir = "/run/nas-rescue/state"
 		r.network()
-		r.mount()
+		b, _ := os.ReadFile("/proc/cmdline")
+		r.inst = slices.Contains(strings.Fields(string(b)), "nas=install")
+		if r.inst {
+			run("udevadm", "settle", "--timeout=30")
+		} else {
+			r.mount()
+		}
 	} else {
 		os.Setenv("PATH", "/opt/nas/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 		run("mount", "-o", "remount,rw", "/")
@@ -388,7 +401,11 @@ func rescueMain(usb bool) error {
 		return strings.TrimSpace(l)
 	}
 	for {
-		r.screen(ask)
+		if r.inst {
+			r.installScreen(ask)
+		} else {
+			r.screen(ask)
+		}
 	}
 }
 
@@ -528,8 +545,10 @@ func (r *rescue) power(again bool) {
 
 // ---- page ----
 
+const rescueCSS = `body{font:16px/1.6 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#1d2530;background:#f5f6f8}h1{font-size:22px}.c{background:#fff;border:1px solid #d9dee5;border-radius:10px;padding:14px 16px;margin:12px 0}b{display:block}p{margin:4px 0 10px;color:#4a5563}button{font:inherit;padding:8px 16px;border-radius:8px;border:1px solid #1f5fbf;background:#1f5fbf;color:#fff;min-height:44px}input,select{font:inherit;padding:8px;width:100%;box-sizing:border-box;margin:4px 0 12px;border:1px solid #aab3bf;border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0}.k{display:flex;gap:10px;padding:8px 0;align-items:flex-start}.k input,input[type=radio],input[type=checkbox]{width:22px;height:22px;margin:2px 0;flex:none}.f{display:none}form:has(input[value=fixed]:checked) .f{display:block}small{color:#6a7482}button.s{background:none;color:inherit;border-color:#aab3bf}.w{border-color:#c77d00;background:#fff8ea}@media(prefers-color-scheme:dark){body{background:#14181e;color:#e6eaf0}.c{background:#1d232b;border-color:#38424f}p{color:#aeb8c5}input,select{background:#14181e;color:inherit}.w{background:#33280f}}`
+
 var rescuePage = template.Must(template.New("").Parse(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NAS 救援模式</title>
-<style>body{font:16px/1.6 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#1d2530;background:#f5f6f8}h1{font-size:22px}.c{background:#fff;border:1px solid #d9dee5;border-radius:10px;padding:14px 16px;margin:12px 0}b{display:block}p{margin:4px 0 10px;color:#4a5563}button{font:inherit;padding:8px 16px;border-radius:8px;border:1px solid #1f5fbf;background:#1f5fbf;color:#fff;min-height:44px}input,select{font:inherit;padding:8px;width:100%;box-sizing:border-box;margin:4px 0 12px;border:1px solid #aab3bf;border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0}.w{border-color:#c77d00;background:#fff8ea}@media(prefers-color-scheme:dark){body{background:#14181e;color:#e6eaf0}.c{background:#1d232b;border-color:#38424f}p{color:#aeb8c5}input,select{background:#14181e;color:inherit}.w{background:#33280f}}</style>
+<style>` + rescueCSS + `</style>
 <h1>NAS 救援模式</h1>
 {{if .Msg}}<div class="c w" role="alert">{{.Msg}}</div>{{end}}
 {{if not .Ready}}<div class="c w">{{if .Dev}}系統硬碟 {{.Dev}} 損壞，讀不到設定，無法在網頁登入。請在 NAS 接上螢幕和鍵盤，先執行「Check and repair the system disk」。{{else}}找不到裝有 NAS 系統的硬碟。如果硬碟壞了，請換一顆新的，重新安裝 Ubuntu 和 NAS。儲存空間裡的資料會保留。{{end}}</div>
@@ -575,12 +594,7 @@ func (r *rescue) handler() http.Handler {
 				d["Files"] = slices.DeleteFunc(l, func(u USBUpdate) bool { return u.Error != "" })
 			}
 		}
-		h := w.Header()
-		h.Set("Content-Type", "text/html; charset=utf-8")
-		h.Set("Cache-Control", "no-store")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		rescueHeaders(w)
 		rescuePage.Execute(w, d)
 	}
 	m := http.NewServeMux()
@@ -636,7 +650,22 @@ func (r *rescue) handler() http.Handler {
 		time.Sleep(300 * time.Millisecond)
 		http.Redirect(w, q, "/", http.StatusSeeOther)
 	})
-	return m
+	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if r.inst {
+			r.installHandler(w, q)
+		} else {
+			m.ServeHTTP(w, q)
+		}
+	})
+}
+
+func rescueHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
 }
 
 func tail(s string, n int) string {
@@ -800,6 +829,9 @@ func (r *rescue) mount() {
 		r.bad = err.Error()
 		return
 	}
+	if r.mountZFS() {
+		return
+	}
 	damaged := ""
 	for _, b := range rootCandidates(devs) {
 		if _, err := run("mount", "-t", b.FSType, "-o", "ro", b.Path, mnt); err != nil {
@@ -825,6 +857,22 @@ func (r *rescue) mount() {
 		run("umount", mnt)
 	}
 	r.dev = damaged
+}
+
+// mountZFS opens a system that the installer put on a ZFS mirror.
+func (r *rescue) mountZFS() bool {
+	run("modprobe", "zfs")
+	if _, err := run("zpool", "import", "-f", "-N", "-R", mnt, "-d", "/dev", sysPool); err != nil {
+		return false
+	}
+	if _, err := run("zfs", "mount", sysPool+"/ROOT/nas"); err != nil {
+		r.bad = err.Error()
+		run("zpool", "export", sysPool)
+		return false
+	}
+	r.root, r.dev = mnt, sysPool
+	stateDir = mnt + "/var/lib/nasd"
+	return true
 }
 
 // rootCandidates are file systems that can hold Ubuntu. Members of RAID or ZFS
@@ -903,11 +951,16 @@ func (r *rescue) umount() {
 			run("umount", "-R", "-l", mnt)
 		}
 	}
+	run("zpool", "export", sysPool)
 }
 
 func (r *rescue) fsck(log func(string)) error {
 	if r.dev == "" {
 		return errors.New("找不到系統硬碟")
+	}
+	if r.dev == sysPool {
+		_, err := runOpt(cmdOpt{Timeout: 3 * time.Hour, Log: log}, "zpool", "scrub", "-w", sysPool)
+		return err
 	}
 	fs, err := run("blkid", "-o", "value", "-s", "TYPE", r.dev)
 	if err != nil {

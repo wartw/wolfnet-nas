@@ -22,11 +22,13 @@ case "$1" in prereqs) exit 0;; esac
 . /usr/share/initramfs-tools/hook-functions
 mkdir -p "$DESTDIR/nas/bin" "$DESTDIR/mnt"
 copy_exec /opt/nas/bin/nasd /nas/bin/nasd
-for b in mount umount findmnt lsblk blkid findfs chroot cp tar gzip rm sync e2fsck xfs_repair btrfs journalctl lvm udevadm; do
+for b in mount umount findmnt lsblk blkid findfs chroot cp mkdir tar gzip rm sync e2fsck xfs_repair btrfs journalctl lvm dmsetup udevadm modprobe wipefs sfdisk mke2fs mkfs.vfat mdadm zpool zfs unsquashfs; do
   p=$(command -v "$b") || continue
   copy_exec "$(readlink -f "$p")" "/nas/bin/$b"
 done
-manual_add_modules ext4 xfs btrfs vfat exfat ntfs3 nls_iso8859-1 nls_cp437 nls_utf8 usb-storage uas sr_mod dm-mod hid-generic usbhid xhci-pci ehci-pci
+ln -s mke2fs "$DESTDIR/nas/bin/mkfs.ext4"
+cp /etc/mke2fs.conf "$DESTDIR/etc/" 2>/dev/null || true
+manual_add_modules zfs raid1 squashfs isofs loop ext4 xfs btrfs vfat exfat ntfs3 nls_iso8859-1 nls_cp437 nls_utf8 usb-storage uas sr_mod dm-mod hid-generic usbhid xhci-pci ehci-pci
 `
 
 const rescueScript = `# Boot script of the NAS rescue stick. It never goes on to a normal start.
@@ -60,24 +62,8 @@ func makeRescue(target string, log func(string)) error {
 	}
 	defer os.RemoveAll(tmp)
 	log("建立救援系統，約需 3 分鐘\n")
-	conf := tmp + "/conf"
-	if _, err := run("cp", "-a", "/etc/initramfs-tools", conf); err != nil {
-		return err
-	}
 	id := "nas-rescue-" + randHex(8)
-	for _, f := range []struct {
-		p, s string
-		m    os.FileMode
-	}{
-		{"conf.d/zz-nas", "MODULES=most\nBOOT=nas\nCOMPRESS=zstd\nRESUME=none\n", 0o644},
-		{"hooks/nas-rescue", rescueHook, 0o755},
-		{"scripts/nas", rescueScript, 0o644},
-	} {
-		if err := errors.Join(os.MkdirAll(filepath.Dir(conf+"/"+f.p), 0o755), os.WriteFile(conf+"/"+f.p, []byte(f.s), f.m), os.Chmod(conf+"/"+f.p, f.m)); err != nil {
-			return err
-		}
-	}
-	if _, err := runOpt(cmdOpt{Timeout: 30 * time.Minute, Log: log}, "mkinitramfs", "-d", conf, "-o", tmp+"/initrd", rel); err != nil {
+	if err := makeInitrd(rel, tmp+"/initrd", tmp+"/conf", log); err != nil {
 		return err
 	}
 
@@ -156,6 +142,28 @@ menuentry "NAS Rescue" {
 	if _, e := run("umount", dir); e != nil && err == nil {
 		err = e
 	}
+	return err
+}
+
+// makeInitrd builds the small system that rescue mode and the installer run in.
+// conf is a folder for its settings that does not exist yet.
+func makeInitrd(rel, out, conf string, log func(string)) error {
+	if _, err := run("cp", "-a", "/etc/initramfs-tools", conf); err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		p, s string
+		m    os.FileMode
+	}{
+		{"conf.d/zz-nas", "MODULES=most\nBOOT=nas\nCOMPRESS=zstd\nRESUME=none\n", 0o644},
+		{"hooks/nas-rescue", rescueHook, 0o755},
+		{"scripts/nas", rescueScript, 0o644},
+	} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(conf+"/"+f.p), 0o755), os.WriteFile(conf+"/"+f.p, []byte(f.s), f.m), os.Chmod(conf+"/"+f.p, f.m)); err != nil {
+			return err
+		}
+	}
+	_, err := runOpt(cmdOpt{Timeout: 30 * time.Minute, Log: log}, "mkinitramfs", "-d", conf, "-o", out, rel)
 	return err
 }
 
