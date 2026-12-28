@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,8 +11,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,35 +142,8 @@ func exe() string {
 
 func resticFile() string { return filepath.Join(stateDir, "restic"+exe()) }
 
-// repo opens a door on this computer only: restic can't check a key by its
-// hash, so the agent carries its requests to the NAS.
 func (n *nas) repo() (string, func(), error) {
-	b := make([]byte, 24)
-	rand.Read(b)
-	secret := "/" + hex.EncodeToString(b)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", nil, err
-	}
-	p := &httputil.ReverseProxy{Transport: n.transport(), FlushInterval: -1, Rewrite: func(r *httputil.ProxyRequest) {
-		r.SetURL(&url.URL{Scheme: "https", Host: n.addr()})
-		r.Out.Host = n.addr()
-		r.Out.SetBasicAuth(n.code.ID, n.code.Token)
-	}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-		n.next()
-		http.Error(w, "NAS not reached", http.StatusBadGateway)
-	}}
-	s := &http.Server{ReadHeaderTimeout: 15 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rest, ok := strings.CutPrefix(r.URL.Path, secret+"/")
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		r.URL.Path, r.URL.RawPath = "/repo/"+rest, ""
-		p.ServeHTTP(w, r)
-	})}
-	go s.Serve(l)
-	return "rest:http://" + l.Addr().String() + secret + "/", func() { s.Close() }, nil
+	return link.Door(n.code, n.transport(), n.addr, n.next)
 }
 
 // ---- the service ----

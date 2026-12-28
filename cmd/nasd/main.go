@@ -669,7 +669,7 @@ func routes() http.Handler {
 		out := []info{}
 		for _, h := range view().PCs {
 			i := info{PC: h}
-			i.Token, i.Password = "", ""
+			i.Token, i.Password, i.Back = "", "", ""
 			if i.Hook != "" {
 				i.Hook = "on"
 			}
@@ -696,6 +696,11 @@ func routes() http.Handler {
 		audit(c, "重新產生備份電腦的代碼")
 		code, err := newCode(c.PathValue("id"), c.Host)
 		return pcAnswer(c.PathValue("id"), code), err
+	})
+	post("pcs/{id}/back", true, func(c *call) (any, error) {
+		audit(c, "產生還原整台電腦的代碼")
+		code, err := backCode(c.PathValue("id"), c.Host)
+		return map[string]string{"code": code}, err
 	})
 	post("pcs/{id}/hook", true, func(c *call) (any, error) {
 		var q struct{ Off bool }

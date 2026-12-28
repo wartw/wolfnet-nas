@@ -42,6 +42,8 @@ type PC struct {
 	Token    string    `json:"token,omitempty"`    // hash
 	Password string    `json:"password,omitempty"` // of the repository
 	Hook     string    `json:"hook,omitempty"`     // hash of the key of the start address
+	Back     string    `json:"back,omitempty"`     // hash of the code that restores the whole computer
+	BackEnd  time.Time `json:"backEnd"`
 	Enabled  bool      `json:"enabled"`
 	Schedule Schedule  `json:"schedule"`
 	Plan     link.Plan `json:"plan"`
@@ -208,7 +210,7 @@ func savePC(h PC, addr string) (id, code string, err error) {
 		if o == nil {
 			return errors.New("找不到這台電腦")
 		}
-		h.Volume, h.Token, h.Password, h.Hook, h.Created = o.Volume, o.Token, o.Password, o.Hook, o.Created
+		h.Volume, h.Token, h.Password, h.Hook, h.Back, h.BackEnd, h.Created = o.Volume, o.Token, o.Password, o.Hook, o.Back, o.BackEnd, o.Created
 		if (h.Site == nil) != (o.Site == nil) {
 			return errors.New("不能更改備份方式")
 		}
@@ -253,6 +255,44 @@ func newCode(id, addr string) (string, error) {
 		return "", err
 	}
 	return linkCode(id, tok, addr)
+}
+
+// backCode is for the installation stick: it reads the backups of one computer
+// for a day, and changes nothing.
+func backCode(id, addr string) (string, error) {
+	tok := randID(25)
+	if err := update(func(s *State) error {
+		h := s.pc(id)
+		if h == nil || h.Site != nil {
+			return errors.New("找不到這台電腦")
+		}
+		h.Back, h.BackEnd = tokenHash(tok), time.Now().Add(24*time.Hour)
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	return linkCode(id, tok, addr)
+}
+
+// offer lists the versions that hold a whole computer.
+func (h PC) offer() (link.Offer, error) {
+	o := link.Offer{Name: h.Name, Password: h.Password, Versions: []link.Version{}}
+	vs, err := h.versions()
+	for _, v := range vs {
+		x := link.Version{ID: v.ID, Time: v.Time, Size: v.Size}
+		for _, p := range v.Parts {
+			x.Parts = append(x.Parts, link.Part(p))
+		}
+		for _, t := range v.Tags {
+			if b, ok := strings.CutPrefix(t, "boot-"); ok {
+				x.Boot = b
+			}
+		}
+		if len(x.Parts) > 0 || slices.Contains(v.Tags, "whole") {
+			o.Versions = append(o.Versions, x)
+		}
+	}
+	return o, err
 }
 
 // newHook gives the address that starts a backup, and its key for curl. The
@@ -467,6 +507,15 @@ func pcRoutes() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(h.call(rep, clientIP(r)))
 	}))
+	m.HandleFunc("GET /offer", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) {
+		o, err := h.offer()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(o)
+	}))
 	m.HandleFunc("/repo/", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) {
 		http.StripPrefix("/repo", h.store()).ServeHTTP(w, r)
 	}))
@@ -483,7 +532,11 @@ func pcAuth(fn func(http.ResponseWriter, *http.Request, PC)) http.HandlerFunc {
 		id, tok, _ := r.BasicAuth()
 		s := view()
 		h := s.pc(id)
-		if h == nil || h.Site != nil || subtle.ConstantTimeCompare([]byte(tokenHash(tok)), []byte(h.Token)) != 1 {
+		ok := h != nil && h.Site == nil && subtle.ConstantTimeCompare([]byte(tokenHash(tok)), []byte(h.Token)) == 1
+		if !ok && h != nil && h.Back != "" && time.Now().Before(h.BackEnd) && (r.Method == "GET" || r.Method == "HEAD") && (r.URL.Path == "/offer" || strings.HasPrefix(r.URL.Path, "/repo/")) {
+			ok = subtle.ConstantTimeCompare([]byte(tokenHash(tok)), []byte(h.Back)) == 1
+		}
+		if !ok {
 			failed(key, "連接備份")
 			http.Error(w, "the code is no longer valid", http.StatusUnauthorized)
 			return
