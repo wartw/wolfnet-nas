@@ -63,6 +63,15 @@ func mirrorLeaves(out string) []zleaf {
 	return l
 }
 
+// needs lowers the size a new disk must have to that of the disk with this
+// part, so that one of the same size always fits.
+func (m *sysMirror) needs(part string) {
+	n, _ := strconv.ParseInt(sysStr("/sys/class/block/"+part+"/size"), 10, 64)
+	if n > 0 && (m.Need == 0 || n*512+sysBefore < m.Need) {
+		m.Need = n*512 + sysBefore
+	}
+}
+
 func systemMirror() sysMirror {
 	m := sysMirror{Health: "healthy", Progress: -1, Disks: []sysDisk{}}
 	state := map[string]bool{}
@@ -92,8 +101,9 @@ func systemMirror() sysMirror {
 		}
 		if a.Name == "nas-root" {
 			m.Kind = "raid1"
-			k, _ := strconv.ParseInt(sysStr("/sys/block/"+a.Dev+"/md/component_size"), 10, 64)
-			m.Need = k<<10 + sysBefore + 256<<20
+			for _, x := range a.Members {
+				m.needs(x.Part)
+			}
 		}
 	}
 	if m.Kind == "" {
@@ -109,9 +119,7 @@ func systemMirror() sysMirror {
 				d = baseDisk(filepath.Base(x.Name))
 			}
 			see(d, x.State == "ONLINE")
-			if n, _ := strconv.ParseInt(sysStr("/sys/class/block/"+filepath.Base(x.Name)+"/size"), 10, 64); n > 0 && (m.Need == 0 || n*512+sysBefore < m.Need) {
-				m.Need = n*512 + sysBefore
-			}
+			m.needs(filepath.Base(x.Name))
 		}
 		if z.Health != "healthy" {
 			m.Health = "degraded"
@@ -144,8 +152,13 @@ func bootFiles(d string) error {
 	}
 	defer run("umount", dir)
 	_, err = run("grub-install", "--target=x86_64-efi", "--efi-directory="+dir, "--removable", "--no-nvram")
-	_, err2 := run("grub-install", "--target=i386-pc", "/dev/"+d)
-	return errors.Join(err, err2)
+	// The signed GRUB reads its settings from this folder only, wherever it was started from.
+	_, err2 := run("grub-install", "--target=x86_64-efi", "--efi-directory="+dir, "--bootloader-id=ubuntu", "--no-nvram")
+	if _, e := os.Stat(dir + "/EFI/ubuntu/grub.cfg"); err == nil && err2 == nil && e != nil {
+		err2 = errors.New("UEFI 開機設定沒有寫入新硬碟")
+	}
+	_, err3 := run("grub-install", "--target=i386-pc", "/dev/"+d)
+	return errors.Join(err, err2, err3)
 }
 
 // refreshBoot renews the boot files of every system disk. A package update

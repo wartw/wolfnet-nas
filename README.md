@@ -61,7 +61,7 @@ sudo apt install ./wolfnet-nas_0.4.0_amd64.deb
 | 混合 RAID，不同容量硬碟混用 | SHR | 已測試（單碟容錯） |
 | 硬碟健康 SMART、變更前的風險評估 | Storage Manager | 用模擬的壞硬碟測過，沒有用過實體硬碟 |
 | RAID、ZFS 排程檢查並修復，自動最佳化 | 資料清理、SSD TRIM | 故意弄壞 RAID 5 和 ZFS 鏡像的資料，都能發現並修復 |
-| 系統硬碟鏡像，壞一顆仍能開機，在網頁更換 | DSM 系統分割區 | @SYS@ |
+| 系統硬碟鏡像，壞一顆仍能開機，在網頁更換 | DSM 系統分割區 | RAID 1、ZFS 鏡像都已測試：少任何一顆能開機，在網頁換上新硬碟後只靠新硬碟也能開機 |
 | 使用者、權限組、資料夾權限、改名、容量上限、資源回收筒 | 控制台 | 已測試 |
 | Active Directory、LDAP 網域帳號 | 網域／LDAP | 用 Samba 網域控制站和 OpenLDAP 測過，未用 Windows Server 測 |
 | 網路：IP、DNS、網卡綁定、VLAN、路由 | 控制台 | IP 和自動還原已測試；綁定、VLAN 未測試 |
