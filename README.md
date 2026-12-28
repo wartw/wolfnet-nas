@@ -1,4 +1,4 @@
-# NAS 系統 0.4.0
+# NAS 系統 0.5.0
 
 以 Ubuntu Server 24.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,7 +12,7 @@
 
 ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.4.0-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.5.0-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會顯示網址。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。
@@ -23,16 +23,16 @@ ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用
 
 ### 裝在現有的 Ubuntu Server 24.04
 
-下載 `wolfnet-nas_0.4.0_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.5.0_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.4.0_amd64.deb
+sudo apt install ./wolfnet-nas_0.5.0_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
 
-從 0.3.0 以前的版本升級，也是用這個方法，資料和設定會保留。0.4.0 以後可以在網頁上更新。
+從 0.3.1 以前的版本升級，也是用這個方法，資料和設定會保留。0.4.0 以後會自動更新，也可以在網頁上手動更新。
 
 ### 裝好之後
 
@@ -95,6 +95,10 @@ sudo apt install ./wolfnet-nas_0.4.0_amd64.deb
 | UPS：網路卡（SNMP v1、v2c、v3） | 控制台 | v2c、v3 用模擬 UPS 測過 |
 | UPS：跟隨另一台 NAS 或 NUT 伺服器 | 控制台 | 未測試 |
 | Docker：應用中心、自訂容器、Compose 編輯、映像檔、記錄 | Container Manager | 部署流程已測試；應用中心的 11 個範本未逐一安裝 |
+| 防火牆：依來源 IP、國家、服務、連接埠允許或封鎖，也管制 Docker 容器 | 控制台「安全性」 | IP、國家、連接埠、Docker 已測試；依網路介面未測試 |
+| 自動封鎖猜密碼的 IP（網頁、SSH、SMB、FTP）與手動封鎖 | 自動封鎖 | SSH、SMB、FTP 和手動封鎖已測試 |
+| HTTPS 反向代理：用網域名稱連到 NAS 網頁、Docker 容器或其他主機，支援 WebSocket | 反向代理伺服器 | 已測試 |
+| TCP／UDP 轉發到 Docker 容器或其他主機，可以轉一段範圍 | （DSM 只在路由器設定） | 已測試 |
 | 系統監控、記錄、Email 與 Webhook 通知 | 資源監控、通知 | 監控和記錄已測試，通知未測試 |
 
 應用中心：Immich（照片）、Jellyfin（影音）、Navidrome（音樂）、Nextcloud（文件協作）、qBittorrent（下載）、Syncthing（同步）、Vaultwarden（密碼）、Home Assistant、Frigate（監視器）、AdGuard Home、WireGuard。
@@ -105,7 +109,6 @@ sudo apt install ./wolfnet-nas_0.4.0_amd64.deb
 - 虛擬機管理與顯示卡（0.6.0）
 - 把快照複製到另一台 NAS
 - 傳統 RAID 的 SSD 快取（ZFS 有）
-- 防火牆、HTTPS 反向代理、TCP／UDP 轉發（0.5.0）
 - 備份其他 Linux、Windows 主機與虛擬機
 - 不用設定就能從外面連線（QuickConnect、FN Connect）
 - 專屬手機 App；照片與影音可先用 Immich 和 Jellyfin 的 App

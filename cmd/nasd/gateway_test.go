@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -224,5 +225,30 @@ func TestLoginLines(t *testing.T) {
 	}
 	if m := smbFail(strings.Replace(j, "WRONG_PASSWORD", "NO_SUCH_USER", 1)); m != "" {
 		t.Error(m)
+	}
+}
+
+// The proxy must stop at once, or the machine takes 90 s longer to shut down.
+func TestFeedStops(t *testing.T) {
+	f := newFeed()
+	srv := &http.Server{Handler: http.NotFoundHandler()}
+	go srv.Serve(f)
+	time.Sleep(50 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	end := make(chan error, 1)
+	go func() { end <- srv.Shutdown(ctx) }()
+	select {
+	case err := <-end:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running")
+	}
+	a, b := net.Pipe()
+	f.feed(a)
+	if _, err := b.Read(make([]byte, 1)); err == nil {
+		t.Fatal("a late connection stays open")
 	}
 }
