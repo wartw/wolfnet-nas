@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -24,6 +25,7 @@ type Snap struct {
 	Name string    `json:"name"`
 	Time time.Time `json:"time"`
 	Auto bool      `json:"auto"`
+	Ver  bool      `json:"ver"` // taken because files changed, see versions.go
 	Size int64     `json:"size"`
 	Left int64     `json:"left"` // seconds until it may be deleted
 }
@@ -53,11 +55,11 @@ func listSnaps(share string) ([]Snap, error) {
 	}
 	out := []Snap{}
 	now, _ := volNow(v.Name)
-	add := func(n string, auto bool, size int64, until string) {
+	add := func(n string, auto, ver bool, size int64, until string) {
 		if reSnap.MatchString(n) {
 			t, _ := time.Parse(snapFormat, n)
 			e, _ := strconv.ParseInt(until, 10, 64)
-			out = append(out, Snap{n, t, auto, size, max(0, e-now)})
+			out = append(out, Snap{n, t, auto, ver, size, max(0, e-now)})
 		}
 	}
 	if v.FS == "zfs" {
@@ -69,7 +71,7 @@ func listSnaps(share string) ([]Snap, error) {
 			if f := strings.Fields(l); len(f) == 4 {
 				_, n, _ := strings.Cut(f[0], "@")
 				sz, _ := strconv.ParseInt(f[1], 10, 64)
-				add(n, f[2] == "1", sz, f[3])
+				add(n, f[2] == "1", f[2] == "2", sz, f[3])
 			}
 		}
 	} else {
@@ -77,7 +79,8 @@ func listSnaps(share string) ([]Snap, error) {
 		for _, e := range es {
 			_, err := os.Stat(filepath.Join(snapDir(v, h), "."+e.Name()+".auto"))
 			until, _ := os.ReadFile(filepath.Join(snapDir(v, h), "."+e.Name()+".until"))
-			add(e.Name(), err == nil, -1, string(until))
+			_, e2 := os.Stat(filepath.Join(snapDir(v, h), "."+e.Name()+".ver"))
+			add(e.Name(), err == nil, e2 == nil, -1, string(until))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
@@ -103,11 +106,31 @@ func takeSnapFor(share string, auto bool, days int) (string, error) {
 			return "", err
 		}
 	}
-	n := time.Now().UTC().Format(snapFormat)
+	kind := ""
+	if auto {
+		kind = "1"
+	}
+	return snapshot(v, h, kind, until)
+}
+
+var snapLast = struct {
+	sync.Mutex
+	m map[string]string
+}{m: map[string]string{}}
+
+// snapshot marks what may be removed: "1" by the schedule, "2" as a version.
+func snapshot(v Volume, h Share, kind string, until int64) (n string, err error) {
+	// The names only count seconds, so two in one second have to wait.
+	snapLast.Lock()
+	for n = time.Now().UTC().Format(snapFormat); snapLast.m[h.Name] == n; n = time.Now().UTC().Format(snapFormat) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	snapLast.m[h.Name] = n
+	snapLast.Unlock()
 	if v.FS == "zfs" {
 		a := []string{"snapshot"}
-		if auto {
-			a = append(a, "-o", "nas:auto=1")
+		if kind != "" {
+			a = append(a, "-o", "nas:auto="+kind)
 		}
 		if until > 0 {
 			a = append(a, "-o", fmt.Sprintf("nas:until=%d", until))
@@ -126,8 +149,8 @@ func takeSnapFor(share string, auto bool, days int) (string, error) {
 			return "", err
 		}
 	}
-	if _, err = run("btrfs", "subvolume", "snapshot", "-r", h.path(), d+"/"+n); err == nil && auto {
-		err = os.WriteFile(d+"/."+n+".auto", nil, 0o600)
+	if _, err = run("btrfs", "subvolume", "snapshot", "-r", h.path(), d+"/"+n); err == nil && kind != "" {
+		err = os.WriteFile(d+"/."+n+map[string]string{"1": ".auto", "2": ".ver"}[kind], nil, 0o600)
 	}
 	return n, err
 }
@@ -157,6 +180,7 @@ func deleteSnap(share, name string) error {
 	d := snapDir(v, h)
 	if _, err = run("btrfs", "subvolume", "delete", d+"/"+name); err == nil {
 		os.Remove(d + "/." + name + ".auto")
+		os.Remove(d + "/." + name + ".ver")
 		os.Remove(d + "/." + name + ".until")
 	}
 	return err

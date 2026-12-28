@@ -301,7 +301,7 @@ func moveZFS(log func(string), v Volume, p *ChangePlan) (err error) {
 	}
 	// Not in the cache file: after a restart the half copy is not started, and
 	// its disks can simply be used again.
-	create := append([]string{"zpool", "create", "-f", "-o", "ashift=12", "-o", "autoreplace=on", "-o", "cachefile=none", "-O", "mountpoint=none", tmp}, zfsSpec(p.opt.Level, paths)...)
+	create := append([]string{"zpool", "create", "-f", "-o", "ashift=12", "-o", "cachefile=none", "-O", "mountpoint=none", tmp}, zfsSpec(p.opt.Level, paths)...)
 	if err := steps(log, create); err != nil {
 		return err
 	}

@@ -289,14 +289,39 @@ func acmeBusy() bool {
 }
 
 // feedListener hands connections of changing ports to one HTTP server.
-type feedListener struct{ c chan net.Conn }
+type feedListener struct {
+	c    chan net.Conn
+	done chan struct{}
+	once sync.Once
+}
 
-func (f *feedListener) Accept() (net.Conn, error) { return <-f.c, nil }
-func (f *feedListener) Close() error              { return nil }
-func (f *feedListener) Addr() net.Addr            { return &net.TCPAddr{} }
+func newFeed() *feedListener {
+	return &feedListener{c: make(chan net.Conn), done: make(chan struct{})}
+}
+
+func (f *feedListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-f.c:
+		return c, nil
+	case <-f.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (f *feedListener) feed(c net.Conn) {
+	select {
+	case f.c <- c:
+	case <-f.done:
+		c.Close()
+	}
+}
+
+// Close must end Accept: the server waits for that when it stops.
+func (f *feedListener) Close() error   { f.once.Do(func() { close(f.done) }); return nil }
+func (f *feedListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 func gateMain() error {
-	g := &gate{open: map[string]io.Closer{}, errs: map[string]string{}, webL: &feedListener{make(chan net.Conn)}, plainL: &feedListener{make(chan net.Conn)}}
+	g := &gate{open: map[string]io.Closer{}, errs: map[string]string{}, webL: newFeed(), plainL: newFeed()}
 	if err := g.load(); err != nil {
 		return err
 	}
@@ -359,7 +384,7 @@ func (g *gate) listen(s *gateState) {
 	want := map[string]func() (io.Closer, error){}
 	feed := func(port int, f *feedListener) func() (io.Closer, error) {
 		return func() (io.Closer, error) {
-			return acceptLoop(port, func(c net.Conn) { f.c <- c })
+			return acceptLoop(port, f.feed)
 		}
 	}
 	if len(s.rules) > 0 {

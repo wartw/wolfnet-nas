@@ -104,6 +104,7 @@ var reHost = regexp.MustCompile(`^[A-Za-z0-9*?][A-Za-z0-9.*?-]*$`)
 var reWorkgroup = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,14}$`)
 
 func checkShare(s State, h *Share) error {
+	h.Versions = min(max(h.Versions, -1), 1440)
 	if err := oneLine("說明", h.Desc); err != nil {
 		return err
 	}
@@ -172,10 +173,7 @@ func createShare(h Share, passphrase string, confirmed bool) error {
 		a := []string{"create", "-o", "mountpoint=" + p}
 		o := cmdOpt{}
 		if h.Encrypted {
-			if len(passphrase) < 8 {
-				return errors.New("加密密碼至少要 8 個字元")
-			}
-			if err := oneLine("加密密碼", passphrase); err != nil {
+			if err := checkPassphrase(passphrase); err != nil {
 				return err
 			}
 			a = append(a, "-o", "encryption=aes-256-gcm", "-o", "keyformat=passphrase", "-o", "keylocation=prompt")
@@ -207,6 +205,9 @@ func createShare(h Share, passphrase string, confirmed bool) error {
 	}
 	if err := update(func(s *State) error { s.Shares = append(s.Shares, h); return nil }); err != nil {
 		return err
+	}
+	if h.Encrypted {
+		keepPassphrase(h, passphrase)
 	}
 	return applyShares()
 }
@@ -355,8 +356,12 @@ func lockShare(name string, lock bool, pass string) error {
 		return errors.New("找不到加密資料夾")
 	}
 	if !lock {
+		pass = folderPass(*h, pass)
 		if _, err := runOpt(cmdOpt{Stdin: pass + "\n"}, "zfs", "load-key", h.dataset()); err != nil && !strings.Contains(err.Error(), "already loaded") {
 			return errors.New("加密密碼不正確")
+		}
+		if s.Recovery.Keys[h.dataset()] == "" && rightPassphrase(*h, pass) {
+			keepPassphrase(*h, pass)
 		}
 		if _, err := run("zfs", "mount", h.dataset()); err != nil {
 			return err
@@ -549,7 +554,7 @@ func smbConf(s State, open []Share) string {
 			vfs = append(vfs, "recycle")
 		}
 		snap := vol != nil && (vol.FS == "zfs" || vol.FS == "btrfs")
-		if snap {
+		if snap = snap && (!h.Lock.On || len(h.Lock.Readers) == 0); snap { // see snapBase
 			vfs = append(vfs, "shadow_copy2")
 		}
 		fmt.Fprintf(&b, "\n[%s]\n\tpath = %s\n\tcomment = %s\n\tbrowseable = %s\n\tread only = yes\n\tvalid users = %s\n", h.Name, h.path(), strings.ReplaceAll(h.Desc, "%", "%%"), yn(!h.Hidden), strings.Join(valid, " "))
@@ -567,10 +572,10 @@ func smbConf(s State, open []Share) string {
 			}
 			fmt.Fprintf(&b, "\tshadow:snapdir = %s\n\tshadow:format = %s\n\tshadow:sort = desc\n\tshadow:localtime = no\n", d, "GMT-%Y.%m.%d-%H.%M.%S")
 		}
-		ops, bad := "renameat unlinkat", "none"
+		ops, bad := "connect renameat unlinkat", "none"
 		if h.Lock.On {
-			ops = "create_file renameat unlinkat mkdirat"
-			bad = ops
+			bad = "create_file renameat unlinkat mkdirat"
+			ops = "connect " + bad
 		}
 		fmt.Fprintf(&b, "\tfull_audit:prefix = %%u|%s|%%I\n\tfull_audit:success = %s\n\tfull_audit:failure = %s\n\tfull_audit:facility = local5\n\tfull_audit:priority = notice\n", h.Name, ops, bad)
 		if h.TimeMachine {

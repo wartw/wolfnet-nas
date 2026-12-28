@@ -1,9 +1,11 @@
 package main
 
 import (
+	"crypto/ecdh"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +24,9 @@ with it, which is also why such disks cannot simply be wiped.
 type volumeMeta struct {
 	Volume Volume  `json:"volume"`
 	Shares []Share `json:"shares"`
+	// Keys are the sealed passwords of the encrypted folders; see recovery.go.
+	Keys map[string]string `json:"keys,omitempty"`
+	Pub  string            `json:"pub,omitempty"`
 }
 
 type Foreign struct {
@@ -32,6 +37,10 @@ type Foreign struct {
 	Locked []string `json:"locked"`
 	Shares []string `json:"shares"`
 	Known  bool     `json:"known"` // made by this system, can be added
+	// Saved is when the settings of the whole NAS were last written there.
+	Saved  time.Time `json:"saved"`
+	Sealed bool      `json:"sealed"`
+	sealed string
 	meta   volumeMeta
 }
 
@@ -49,6 +58,15 @@ func saveMeta() {
 				m.Shares = append(m.Shares, h)
 			}
 		}
+		m.Pub = s.Recovery.Pub
+		for n, k := range s.Recovery.Keys {
+			if strings.HasPrefix(n, v.Name+"/") {
+				if m.Keys == nil {
+					m.Keys = map[string]string{}
+				}
+				m.Keys[n] = k
+			}
+		}
 		b, _ := json.Marshal(m)
 		p := metaPath("/" + v.Name)
 		if old, _ := os.ReadFile(p); string(old) != string(b) {
@@ -56,6 +74,7 @@ func saveMeta() {
 			writeFile(p, string(b), 0o600)
 		}
 	}
+	saveSettings()
 }
 
 func (f *Foreign) read(dir string) {
@@ -67,6 +86,10 @@ func (f *Foreign) read(dir string) {
 	f.Known = f.meta.Volume.Name == f.Name && f.meta.Volume.Kind == f.Kind
 	for _, h := range f.meta.Shares {
 		f.Shares = append(f.Shares, h.Name)
+	}
+	if i, err := os.Stat(sealedPath(dir)); err == nil && i.Size() < 64<<20 {
+		b, _ := os.ReadFile(sealedPath(dir))
+		f.sealed, f.Saved, f.Sealed = string(b), i.ModTime(), len(b) > 0
 	}
 }
 
@@ -179,7 +202,15 @@ func foreignMD() []Foreign {
 }
 
 // adoptVolume adds a volume from an earlier installation with its shares.
-func adoptVolume(id string) (*Job, error) {
+func adoptVolume(id, text string) (*Job, error) {
+	var key *ecdh.PrivateKey
+	if text != "" {
+		k, err := parseRecovery(text)
+		if err != nil {
+			return nil, err
+		}
+		key = k
+	}
 	l := foreignVolumes()
 	i := slices.IndexFunc(l, func(f Foreign) bool { return f.ID == id })
 	if i < 0 || !l[i].Known {
@@ -192,57 +223,78 @@ func adoptVolume(id string) (*Job, error) {
 	return startJob("加回儲存空間 "+f.Name, func(log func(string)) error {
 		opMu.Lock()
 		defer opMu.Unlock()
-		v := f.meta.Volume
-		prepareMountpoint("/" + v.Name)
-		var err error
-		if v.Kind == "zfs" {
-			err = steps(log, []string{"zpool", "import", "-d", "/dev/disk/by-id", "-f", f.ID}, []string{"zfs", "mount", "-a"})
-		} else {
-			if err = editFstab(v.Name, fmt.Sprintf("UUID=%s /%s %s noatime,nofail,x-systemd.device-timeout=30s 0 0", v.UUID, v.Name, v.FS)); err == nil {
-				err = steps(log, []string{"systemctl", "daemon-reload"}, []string{"mount", "/" + v.Name})
-			}
-		}
-		if err != nil {
-			return err
-		}
-		if !isMounted("/" + v.Name) {
-			return errors.New("儲存空間沒有掛載成功")
-		}
-		s := view()
-		var add []Share
-		for _, h := range f.meta.Shares {
-			if s.share(h.Name) != nil {
-				log("已有同名的共享資料夾，略過：" + h.Name + "\n")
-				continue
-			}
-			// People who do not exist here lose their entry; admins keep access.
-			for k := range h.Perms {
-				t, n, _ := strings.Cut(k, ":")
-				if t == "u" && s.user(n) == nil || t == "g" && s.group(n) == nil && n != grpUsers {
-					delete(h.Perms, k)
-				}
-			}
-			h.NFS = slices.DeleteFunc(h.NFS, func(r NFSRule) bool { return r.MapUser != "" && s.user(r.MapUser) == nil })
-			h.Lock.Readers = slices.DeleteFunc(h.Lock.Readers, func(k string) bool {
-				t, n, _ := strings.Cut(k, ":")
-				return t == "u" && s.user(n) == nil || t == "g" && s.group(n) == nil
-			})
-			add = append(add, h)
-		}
-		if err := update(func(s *State) error {
-			s.Volumes = append(s.Volumes, v)
-			s.Shares = append(s.Shares, add...)
-			return nil
-		}); err != nil {
-			return err
-		}
-		for _, h := range add {
-			if !shareLocked(h) {
-				if err := applyACL(h); err != nil {
-					log(err.Error() + "\n")
-				}
-			}
-		}
-		return applyShares()
+		return adopt(f, key, log)
 	}), nil
+}
+
+// adopt mounts the volume and takes over its shares. With the recovery key
+// it opens the encrypted ones too.
+func adopt(f Foreign, key *ecdh.PrivateKey, log func(string)) error {
+	v := f.meta.Volume
+	prepareMountpoint("/" + v.Name)
+	var err error
+	if v.Kind == "zfs" {
+		err = steps(log, []string{"zpool", "import", "-d", "/dev/disk/by-id", "-f", f.ID}, []string{"zfs", "mount", "-a"})
+	} else {
+		if err = editFstab(v.Name, fmt.Sprintf("UUID=%s /%s %s noatime,nofail,x-systemd.device-timeout=30s 0 0", v.UUID, v.Name, v.FS)); err == nil {
+			err = steps(log, []string{"systemctl", "daemon-reload"}, []string{"mount", "/" + v.Name})
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if !isMounted("/" + v.Name) {
+		return errors.New("儲存空間沒有掛載成功")
+	}
+	s := view()
+	var add []Share
+	for _, h := range f.meta.Shares {
+		if s.share(h.Name) != nil {
+			log("已有同名的共享資料夾，略過：" + h.Name + "\n")
+			continue
+		}
+		// People who do not exist here lose their entry; admins keep access.
+		for k := range h.Perms {
+			t, n, _ := strings.Cut(k, ":")
+			if t == "u" && s.user(n) == nil || t == "g" && s.group(n) == nil && n != grpUsers {
+				delete(h.Perms, k)
+			}
+		}
+		h.NFS = slices.DeleteFunc(h.NFS, func(r NFSRule) bool { return r.MapUser != "" && s.user(r.MapUser) == nil })
+		h.Lock.Readers = slices.DeleteFunc(h.Lock.Readers, func(k string) bool {
+			t, n, _ := strings.Cut(k, ":")
+			return t == "u" && s.user(n) == nil || t == "g" && s.group(n) == nil
+		})
+		add = append(add, h)
+	}
+	if err := update(func(s *State) error {
+		s.Volumes = append(s.Volumes, v)
+		s.Shares = append(s.Shares, add...)
+		// Without a key of its own, the NAS goes on with that of the volume.
+		if s.Recovery.Pub == "" && f.meta.Pub != "" {
+			s.Recovery = Recovery{Pub: f.meta.Pub, Made: time.Now()}
+		}
+		if s.Recovery.Pub == f.meta.Pub && len(f.meta.Keys) > 0 {
+			if s.Recovery.Keys == nil {
+				s.Recovery.Keys = map[string]string{}
+			}
+			maps.Copy(s.Recovery.Keys, f.meta.Keys)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, h := range add {
+		if t := f.meta.Keys[h.dataset()]; key != nil && h.Encrypted && t != "" {
+			if err := openShare(h, key, t); err != nil {
+				log("「" + h.Name + "」沒有自動解鎖，請用它的密碼解鎖：" + err.Error() + "\n")
+			}
+		}
+		if !shareLocked(h) {
+			if err := applyACL(h); err != nil {
+				log(err.Error() + "\n")
+			}
+		}
+	}
+	return applyShares()
 }

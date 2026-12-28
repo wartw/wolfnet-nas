@@ -488,8 +488,33 @@ func resolver(dns, realm string) error {
 			return err
 		}
 	}
+	if err := stubResolver("/etc/resolv.conf", dns != ""); err != nil {
+		return err
+	}
 	_, err := run("systemctl", "restart", "systemd-resolved")
 	return err
+}
+
+// stubResolver makes programs that read resolv.conf themselves, such as
+// Samba, ask systemd-resolved. Ubuntu does so by default, but a file that
+// someone wrote by hand would hide the name server of the domain.
+func stubResolver(p string, on bool) error {
+	const stub = "../run/systemd/resolve/stub-resolv.conf"
+	keep := p + ".before-domain"
+	l, _ := os.Readlink(p)
+	if !on {
+		if _, err := os.Lstat(keep); err == nil {
+			return os.Rename(keep, p)
+		}
+		return nil
+	}
+	if strings.HasSuffix(l, "/systemd/resolve/stub-resolv.conf") {
+		return nil
+	}
+	if err := os.Rename(p, keep); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Symlink(stub, p)
 }
 
 // smbDomain is the part of smb.conf for a member of a domain.
@@ -578,6 +603,7 @@ func joinDomain(log func(string), q JoinReq) error {
 	default:
 		return errors.New("網域類型不正確")
 	}
+	aptHeal(log)
 	log("安裝需要的套件\n")
 	if _, err := runOpt(cmdOpt{Timeout: 20 * time.Minute, Log: log, Env: []string{"DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l"}}, "apt-get", append([]string{"-o", "DPkg::Lock::Timeout=600", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...); err != nil {
 		return err
@@ -651,7 +677,7 @@ func setupAD(log func(string), d Domain, q JoinReq) error {
 	if _, err := runOpt(cmdOpt{Stdin: q.Pass + "\n", Timeout: 2 * time.Minute, Log: log}, "net", "ads", "join", "-U", q.User); err != nil {
 		t := err.Error()
 		switch {
-		case strings.Contains(t, "NT_STATUS_LOGON_FAILURE") || strings.Contains(t, "Preauthentication failed"):
+		case strings.Contains(t, "NT_STATUS_LOGON_FAILURE") || strings.Contains(t, "attempted logon is invalid") || strings.Contains(t, "Preauthentication failed"):
 			return errors.New("加入網域的帳號或密碼不正確")
 		case strings.Contains(t, "Clock skew"):
 			return errors.New("NAS 和網域控制站的時間相差太多，請先到「設定」的「時間」校正")
@@ -686,7 +712,10 @@ func setupLDAP(d Domain) error {
 	if err := writeFile("/etc/sssd/sssd.conf", c, 0o600); err != nil {
 		return err
 	}
-	if u, err := user.Lookup("sssd"); err == nil { // SSSD of 26.04 runs as its own user
+	// SSSD of 26.04 runs as its own user and wants to own the file. In 24.04
+	// the user exists too, but the service runs as root.
+	as, _ := run("systemctl", "show", "sssd", "-p", "User", "--value")
+	if u, err := user.Lookup("sssd"); err == nil && strings.TrimSpace(as) == "sssd" {
 		run("chown", u.Uid+":"+u.Gid, "/etc/sssd/sssd.conf")
 	}
 	if err := nss("sss", true); err != nil {

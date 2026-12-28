@@ -2,6 +2,10 @@
 Description=NAS management service
 After=network-online.target local-fs.target zfs-mount.service docker.service
 Wants=network-online.target
+# 一直無法執行時，先改回上一版，再不行就進入救援模式
+StartLimitIntervalSec=300
+StartLimitBurst=12
+OnFailure=nas-fallback.service
 
 [Service]
 ExecStart=/opt/nas/bin/nasd

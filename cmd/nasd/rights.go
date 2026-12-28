@@ -3,9 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/user"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -178,31 +176,11 @@ func renameUser(from, to string) error {
 		return err
 	}
 	// Samba finds a password by name. Its export line carries the hash.
-	smb, err := run("pdbedit", "-L", "-w", "-u", from)
+	line, err := smbLine(from)
 	if err != nil {
 		return err
 	}
-	line := ""
-	for _, l := range strings.Split(smb, "\n") {
-		if strings.HasPrefix(l, from+":") {
-			line = strings.TrimPrefix(l, from) + "\n"
-		}
-	}
-	if line == "" {
-		return errors.New("讀不到這個帳號的 SMB 密碼，沒有改名")
-	}
-	put := func(name string) error {
-		tmp := filepath.Join(stateDir, ".smb-"+randHex(6))
-		if err := os.WriteFile(tmp, []byte(name+line), 0o600); err != nil {
-			return err
-		}
-		defer os.Remove(tmp)
-		if _, err := run("pdbedit", "-i", "smbpasswd:"+tmp); err != nil {
-			return err
-		}
-		_, err := run("pdbedit", "-L", "-u", name)
-		return err
-	}
+	put := func(name string) error { return putSMB(name, line) }
 	resetWorkers()
 	run("pkill", "-KILL", "-U", from)
 	// Samba numbers its accounts after the Linux ones, so the old entry has to

@@ -8,6 +8,7 @@
   --bg:#0b1f1c;--bg2:#14352f;--paper:#172522;--soft:#1f302c;--line:#33463f;--ink:#e4eeeb;--dim:#9cb2ac;
   --acc:#5cc4b1;--acc-ink:#05211c;--acc-soft:#1f433c;--ok:#7bd6a0;--warn:#f0c463;--bad:#ff9d8a;--ok-bg:#173a27;--warn-bg:#40320f;--bad-bg:#47221b;color-scheme:dark}}
 *{box-sizing:border-box}
+a{color:var(--acc)}
 html,body,#root{height:100%;margin:0}
 body{background:linear-gradient(160deg,var(--bg2),var(--bg) 65%);background-attachment:fixed;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}

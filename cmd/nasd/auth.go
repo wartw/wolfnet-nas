@@ -240,6 +240,9 @@ func basicUser(r *http.Request) *User {
 		return nil
 	}
 	s := view()
+	if s.Guard.Blocked[n] != 0 {
+		return nil
+	}
 	if u := s.user(n); u != nil && !u.off() {
 		k := davKey(u, p)
 		davCache.Lock()

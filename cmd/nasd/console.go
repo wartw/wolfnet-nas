@@ -58,7 +58,7 @@ func consoleMain() error {
 		if n == 0 {
 			fmt.Println("    No address yet. Check the network cable.")
 		}
-		fmt.Print("\n  1  Set the network back to automatic (DHCP)\n  2  New password for an administrator\n  3  Turn the firewall off\n  4  Restart\n  5  Shut down\n\n")
+		fmt.Print("\n  1  Set the network back to automatic (DHCP)\n  2  New password for an administrator\n  3  Turn the firewall off\n  4  Restart\n  5  Shut down\n  6  Update from a USB stick\n\n")
 		switch ask("  Number, or Enter to refresh: ") {
 		case "1":
 			if ask("  Type YES to reset the network: ") == "YES" {
@@ -83,12 +83,13 @@ func consoleMain() error {
 			if ask("  Type YES to replace the password of "+name+": ") != "YES" {
 				break
 			}
-			err := resetPassword(name)
+			p, err := newPassword(name)
+			run("systemctl", "restart", "nasd")
 			event("warn", "在 NAS 的螢幕前重設了管理員 "+name+" 的密碼")
 			if err != nil {
 				say(err)
 			} else {
-				ask("  Write it down, then press Enter. ")
+				ask("  New password: " + p + "\n  Write it down, then press Enter. ")
 			}
 		case "3":
 			if ask("  Type YES to turn the firewall off: ") == "YES" {
@@ -104,6 +105,13 @@ func consoleMain() error {
 			if ask("  Type YES to shut down: ") == "YES" {
 				run("systemctl", "poweroff")
 				time.Sleep(time.Minute)
+			}
+		case "6":
+			if err := consoleUSB(ask); err != nil {
+				fmt.Println("  Failed:", err)
+				time.Sleep(4 * time.Second)
+			} else {
+				time.Sleep(30 * time.Second)
 			}
 		}
 	}

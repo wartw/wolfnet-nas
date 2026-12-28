@@ -26,6 +26,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -44,14 +45,35 @@ func main() {
 		err = gateMain()
 	} else if len(os.Args) > 1 && os.Args[1] == "firewall-off" {
 		err = firewallRescue()
-	} else if len(os.Args) > 1 && os.Args[1] == "version" {
+	} else if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
 		fmt.Println(version)
 	} else if len(os.Args) > 2 && os.Args[1] == "reset-password" {
-		err = resetPassword(os.Args[2])
+		if err = loadState(); err == nil {
+			var p string
+			if p, err = newPassword(os.Args[2]); err == nil {
+				run("systemctl", "restart", "nasd")
+				fmt.Println("新密碼：", p)
+			}
+		}
 	} else if len(os.Args) > 1 && os.Args[1] == "console" {
 		err = consoleMain()
 	} else if len(os.Args) > 4 && os.Args[1] == "apply-update" {
 		err = applyUpdate(os.Args[2], os.Args[3], os.Args[4])
+	} else if len(os.Args) > 2 && os.Args[1] == "go-back" {
+		err = goBackMain(os.Args[2])
+	} else if len(os.Args) > 1 && os.Args[1] == "start-boot" {
+		err = startBoot(20 * time.Second)
+	} else if len(os.Args) > 1 && os.Args[1] == "fallback" {
+		err = fallback()
+	} else if len(os.Args) > 1 && os.Args[1] == "rescue" {
+		err = rescueMain(len(os.Args) > 2 && os.Args[2] == "--usb")
+	} else if len(os.Args) > 1 && os.Args[1] == "rescue-do" {
+		err = rescueDo(os.Args[2:])
+	} else if len(os.Args) > 3 && os.Args[1] == "rescue-initrd" { // kernel version, file; for the ISO
+		err = makeInitrd(os.Args[2], os.Args[3], os.Args[3]+".conf", func(s string) { fmt.Print(s) })
+		os.RemoveAll(os.Args[3] + ".conf")
+	} else if len(os.Args) > 2 && os.Args[1] == "rescue-image" {
+		err = makeRescue(os.Args[2], func(s string) { fmt.Print(s) })
 	} else {
 		err = serve()
 	}
@@ -61,28 +83,20 @@ func main() {
 	}
 }
 
-// resetPassword is the way back in for someone with console access.
-func resetPassword(name string) error {
-	if err := loadState(); err != nil {
-		return err
-	}
+// newPassword is the way back in for someone with console access.
+func newPassword(name string) (string, error) {
 	s := view()
 	u := s.user(name)
 	if u == nil {
-		return errors.New("找不到帳號")
+		return "", errors.New("找不到帳號")
 	}
 	p := randID(10)
 	r := UserReq{User: *u, Password: p}
 	r.Disabled = false
 	if err := saveUser(r, false); err != nil {
-		return err
+		return "", err
 	}
-	if err := update(func(s *State) error { s.user(name).TOTP = ""; return nil }); err != nil {
-		return err
-	}
-	run("systemctl", "restart", "nasd")
-	fmt.Println("新密碼：", p)
-	return nil
+	return p, update(func(s *State) error { s.user(name).TOTP = ""; return nil })
 }
 
 func ids(name string) (string, string, error) {
@@ -398,7 +412,60 @@ func routes() http.Handler {
 		}
 		return j, err
 	})
-	post("volumes/{name}/scrub", true, func(c *call) (any, error) { return done(scrubVolume(c.PathValue("name"))) })
+	post("volumes/{name}/scrub", true, func(c *call) (any, error) {
+		n := c.PathValue("name")
+		return startJob("檢查資料 "+n, func(log func(string)) error { return checkVolume(n, log) }), nil
+	})
+	get("care", true, func(*call) (any, error) {
+		names := []string{}
+		for _, t := range careTargets() {
+			names = append(names, t.Name)
+		}
+		return map[string]any{"conf": view().Care.orDefault(), "names": names, "results": careAll()}, nil
+	})
+	post("care", true, func(c *call) (any, error) {
+		var q CareConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		q.Set = true
+		if err := q.check(); err != nil {
+			return nil, err
+		}
+		audit(c, "變更自動檢查與最佳化的設定")
+		return done(update(func(s *State) error { s.Care = q; return nil }))
+	})
+	get("sysdisk", true, func(*call) (any, error) { return systemMirror(), nil })
+	post("sysdisk/replace", true, func(c *call) (any, error) {
+		var q sysReplace
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "更換系統硬碟")
+		return replaceSystemDisk(q)
+	})
+	get("health", true, func(*call) (any, error) { return view().Health.orDefault(), nil })
+	post("health", true, func(c *call) (any, error) {
+		var q HealthConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		q.Set = true
+		if err := q.check(); err != nil {
+			return nil, err
+		}
+		audit(c, "變更硬碟風險門檻")
+		return done(update(func(s *State) error { s.Health = q; return nil }))
+	})
+	post("care/check", true, func(*call) (any, error) { return startJob("檢查所有資料", checkAll), nil })
+	post("care/tidy", true, func(*call) (any, error) { return startJob("最佳化", tidyAll), nil })
+	post("care/stop", true, func(c *call) (any, error) {
+		var q struct{ Name string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(stopCheck(q.Name))
+	})
 	del("volumes/{name}", func(c *call) (any, error) {
 		if c.FormValue("confirm") != c.PathValue("name") {
 			return nil, errors.New("請輸入儲存空間名稱以確認刪除")
@@ -409,8 +476,41 @@ func routes() http.Handler {
 
 	get("foreign", true, func(*call) (any, error) { return foreignVolumes(), nil })
 	post("foreign/{id}/adopt", true, func(c *call) (any, error) {
+		var q struct{ Key string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
 		audit(c, "加回儲存空間")
-		return adoptVolume(c.PathValue("id"))
+		return adoptVolume(c.PathValue("id"), q.Key)
+	})
+	post("foreign/{id}/restore", true, func(c *call) (any, error) {
+		var q struct{ Key string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "接回舊 NAS")
+		return restoreNAS(c.PathValue("id"), q.Key)
+	})
+	get("recovery", true, func(*call) (any, error) { return recoveryStatus(), nil })
+	post("recovery", true, func(c *call) (any, error) {
+		var q struct{ Password, Old string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if verify(c.u.Name, q.Password) == nil {
+			return nil, errors.New("你的登入密碼不正確")
+		}
+		audit(c, "建立新的復原金鑰")
+		k, err := newRecovery(q.Old)
+		return map[string]string{"key": k}, err
+	})
+	post("shares/{name}/passphrase", true, func(c *call) (any, error) {
+		var q struct{ Old, New string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更加密密碼 "+c.PathValue("name"))
+		return done(setPassphrase(c.PathValue("name"), q.Old, q.New))
 	})
 
 	// Updates and ransomware guard
@@ -419,7 +519,7 @@ func routes() http.Handler {
 		for _, t := range tools {
 			vs[t.Name] = t.Version("/opt/nas/bin/" + t.Name)
 		}
-		return map[string]any{"conf": view().Updates, "status": updateStatus(), "now": time.Now().Format("2006/01/02 15:04 MST"), "versions": vs}, nil
+		return map[string]any{"conf": view().Updates, "status": updateStatus(), "now": time.Now().Format("2006/01/02 15:04 MST"), "versions": vs, "previous": previousInfo()}, nil
 	})
 	post("updates", true, func(c *call) (any, error) {
 		var q UpdateConf
@@ -466,7 +566,41 @@ func routes() http.Handler {
 			return nil, err
 		}
 		audit(c, "上傳 NAS 主程式更新檔")
-		return done(putUpdate(http.MaxBytesReader(c.w, c.Body, updMax)))
+		body := http.MaxBytesReader(c.w, c.Body, updMax)
+		err := putUpdate(body)
+		if err != nil {
+			io.Copy(io.Discard, body) // a browser shows the answer only after it has sent everything
+		}
+		return done(err)
+	})
+	get("updates/usb", true, func(*call) (any, error) { return usbUpdates() })
+	post("updates/usb", true, func(c *call) (any, error) {
+		var q screenWish
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "從 USB 隨身碟更新 NAS 主程式："+q.Name)
+		return done(updateFromUSB(q.Dev, q.Name))
+	})
+	post("updates/back", true, func(c *call) (any, error) {
+		audit(c, "改回上一版 NAS 主程式")
+		return done(goBack(c.u.Name))
+	})
+	get("rescue", true, func(*call) (any, error) {
+		ds, err := listDisks()
+		if err != nil {
+			return nil, err
+		}
+		ds = slices.DeleteFunc(ds, func(d Disk) bool { return d.Tran != "usb" || d.Use == "volume" || d.Use == "system" })
+		return map[string]any{"sticks": ds}, nil
+	})
+	post("rescue/stick", true, func(c *call) (any, error) {
+		var q struct{ Disk, Confirm string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "製作救援 USB："+q.Disk)
+		return rescueStick(q.Disk, q.Confirm)
 	})
 	get("root", true, func(*call) (any, error) {
 		return map[string]any{"at": view().RootLock, "blocks": rootBlocks()}, nil
@@ -493,7 +627,25 @@ func routes() http.Handler {
 		audit(c, "鎖定 root")
 		return startRootLock(c.u.Name)
 	})
-	get("guard", true, func(*call) (any, error) { return view().Guard, nil })
+	get("guard", true, func(*call) (any, error) {
+		g := view().Guard
+		files := map[string][]string{}
+		for k := range g.Blocked {
+			if b, err := os.ReadFile(alarmFile(k)); err == nil {
+				files[k] = strings.Split(strings.TrimSpace(string(b)), "\n")
+			}
+		}
+		b, _ := os.ReadFile(passFile())
+		last, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		return map[string]any{"off": g.Off, "blocked": g.Blocked, "files": files, "pass": last}, nil
+	})
+	post("guard/check", true, func(c *call) (any, error) {
+		select {
+		case passAsk <- true:
+		default:
+		}
+		return done(nil)
+	})
 	post("guard", true, func(c *call) (any, error) {
 		var q struct{ Off bool }
 		if err := c.body(&q); err != nil {
@@ -729,6 +881,55 @@ func routes() http.Handler {
 		}
 		audit(c, "解除封鎖 "+q.IP)
 		return done(unblock(q.IP))
+	})
+	get("system", true, func(*call) (any, error) {
+		s := view().Sys
+		total, _ := memInfo()
+		return map[string]any{"conf": s, "suite": osRelease("VERSION_CODENAME"), "memMB": total >> 20}, nil
+	})
+	post("system", true, func(c *call) (any, error) {
+		var q SysConf
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if err := q.check(); err != nil {
+			return nil, err
+		}
+		audit(c, "變更系統設定")
+		return startJob("套用系統設定", func(log func(string)) error {
+			old := view().Sys
+			if err := update(func(s *State) error { s.Sys = q; s.Sys.Mirror = old.Mirror; return nil }); err != nil {
+				return err
+			}
+			if err := applySystem(q); err != nil {
+				return err
+			}
+			if q.Mirror == old.Mirror {
+				return nil
+			}
+			log("測試新的套件來源\n")
+			if err := setMirror(q.Mirror); err != nil {
+				return err
+			}
+			return update(func(s *State) error { s.Sys.Mirror = q.Mirror; return nil })
+		}), nil
+	})
+	m.HandleFunc("GET /api/system/report", guarded(true, func(w http.ResponseWriter, r *http.Request, u *User) {
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Content-Disposition", `attachment; filename="nas-report-`+time.Now().Format("20060102-1504")+`.tar.gz"`)
+		event("info", u.Name+" 下載了診斷報告")
+		if err := diagnose(w); err != nil {
+			event("warn", "診斷報告沒有完成："+err.Error())
+		}
+	}))
+	post("containers/{id}/exec", true, func(c *call) (any, error) {
+		var q struct{ Cmd string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "在容器 "+c.PathValue("id")[:min(12, len(c.PathValue("id")))]+" 執行："+q.Cmd[:min(200, len(q.Cmd))])
+		out, err := containerExec(c.PathValue("id"), q.Cmd)
+		return map[string]string{"text": out}, err
 	})
 	get("time", true, func(*call) (any, error) { return timeInfo(), nil })
 	get("time/zones", true, func(*call) (any, error) { return zones(), nil })
@@ -1367,6 +1568,9 @@ func routes() http.Handler {
 			fail(w, 403, errors.New("你的帳號不能使用網頁檔案管理"))
 			return
 		}
+		if share, ok := beforeRestore(r, u); ok {
+			takeVersion(share) // a full volume must not stop anyone from deleting
+		}
 		loggedAsUser(w, r, u.Name, "網頁", "/"+r.PathValue("op"), nil)
 	}))
 	m.HandleFunc("/dav/", func(w http.ResponseWriter, r *http.Request) {
@@ -1645,8 +1849,10 @@ func serve() error {
 	if err := ensureCert(); err != nil {
 		return err
 	}
+	setProxy(view().Sys)
 	wakeNet()
 	resetNet()
+	followNet()
 	lvmFilter()
 	os.RemoveAll(runDir)
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
@@ -1660,6 +1866,8 @@ func serve() error {
 		for _, v := range view().Volumes {
 			if v.Kind == "zfs" {
 				run("zfs", "mount", "-a")
+				// It would format whatever is put in the place of a broken disk.
+				run("zpool", "set", "autoreplace=off", v.Name)
 				syncZFSLevel(v.Name)
 			}
 		}
@@ -1683,9 +1891,20 @@ func serve() error {
 	go reapWorkers()
 	go lockLoop()
 	go guardLoop()
+	go contentLoop()
+	go versionLoop()
 	go updateLoop()
 	go rootLoop()
 	followUpdate()
+	go followSuccess()
+	os.WriteFile(versionFile(), []byte(version+"\n"), 0o644)
+	go func() {
+		if err := setupRescue(); err != nil {
+			event("error", "救援模式沒有設定完成："+err.Error())
+		}
+	}()
+	go screenLoop()
+	go finishInstall()
 	go upsLoop()
 	go ddnsLoop()
 	go certLoop()
@@ -1694,6 +1913,13 @@ func serve() error {
 	go loginLoop()
 	go vmLoop()
 	go domainLoop()
+	go careLoop()
+	go powerLoop()
+	go func() {
+		if err := applySystem(view().Sys); err != nil {
+			event("error", "套用系統設定失敗："+err.Error())
+		}
+	}()
 
 	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}
 	srv := &http.Server{Addr: ":5001", Handler: routes(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute,

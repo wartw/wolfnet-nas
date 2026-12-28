@@ -1,5 +1,6 @@
 #!/bin/bash
 # 安裝或更新 NAS 系統。重複執行是安全的，不會更動資料和設定。
+# --configure：由 .deb 套件呼叫，相依套件已經由 apt 裝好，這裡不能再執行 apt。
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -12,14 +13,31 @@ fi
 [ "$(uname -m)" = x86_64 ] || die "目前只提供 x86_64 版本"
 for b in nasd versitygw rclone lego; do [ -x "bin/$b" ] || die "安裝檔不完整，缺少 bin/$b"; done
 
-echo "== 安裝系統套件（需要幾分鐘）"
+running() { [ -d /run/systemd/system ]; } # 製作開機映像檔時沒有執行中的系統
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-apt-get update -q
-apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends \
-  mdadm lvm2 gdisk parted xfsprogs btrfs-progs zfsutils-linux zfs-zed smartmontools \
-  samba samba-vfs-modules smbclient wsdd-server avahi-daemon nfs-kernel-server vsftpd openssh-server \
-  acl attr rsync restic openssl curl ca-certificates docker.io docker-compose-v2 \
-  targetcli-fb nut-server nut-client nut-snmp "linux-modules-extra-$(uname -r)"
+if [ "${1:-}" != --configure ]; then
+  echo "== 安裝系統套件（需要幾分鐘）"
+  # 上次安裝若因斷電等原因中斷，要先完成，否則 apt 會拒絕執行
+  # 別的程式正在安裝套件時，最多等 30 分鐘
+  for i in $(seq 180); do
+    out=$(dpkg --force-confdef --force-confold --configure -a 2>&1) && break
+    [[ $out == *"lock"* ]] || { echo "$out"; exit 1; }
+    [ "$i" = 180 ] && die "等了 30 分鐘，其他程式仍在安裝套件"
+    [ "$i" = 1 ] && echo "其他程式正在安裝套件，等它完成"
+    sleep 10
+  done
+  # 沒有網路時（例如用 USB 更新）略過，只要缺少的套件都裝好了就能繼續
+  for i in $(seq 60); do
+    out=$(apt-get update -q 2>&1) && break
+    [[ $out == *"lock"* ]] || { echo "$out"; echo "無法更新套件清單，先用現有的"; break; }
+    sleep 10
+  done
+  # shellcheck disable=SC2046
+  apt-get -o DPkg::Lock::Timeout=1800 install -y -q --no-upgrade --no-install-recommends $(cat packages) "linux-modules-extra-$(uname -r)"
+elif running && ! dpkg -s "linux-modules-extra-$(uname -r)" >/dev/null 2>&1; then
+  # iSCSI 和光纖通道的核心模組跟著核心版本，不能寫在相依套件裡。等 apt 結束後再裝
+  systemd-run --quiet --collect --unit=nas-modules /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=1800 install -y -q "linux-modules-extra-$(uname -r)" && systemctl restart nasd' || true
+fi
 
 echo "== 安裝程式"
 install -d /opt/nas/bin
@@ -42,9 +60,10 @@ if [ -d /etc/needrestart/conf.d ]; then echo '$nrconf{override_rc}{qr(^nasd\.ser
 # 操作記錄和勒索偵測靠 Samba 的稽核訊息，不能因為量大而被丟棄
 install -d /etc/systemd/system/smbd.service.d
 printf '[Service]\nLogRateLimitIntervalSec=0\n' > /etc/systemd/system/smbd.service.d/nas.conf
+systemctl enable nasd nas-target >/dev/null
+running || exit 0
 systemctl daemon-reload
 systemctl try-restart smbd
-systemctl enable nasd nas-target >/dev/null
 systemctl start nas-target
 systemctl restart nasd
 
