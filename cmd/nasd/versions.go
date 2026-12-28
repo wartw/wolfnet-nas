@@ -99,7 +99,13 @@ func versionLoop() {
 			}
 			if !known[h.Name] { // something may have changed while nobody watched
 				known[h.Name] = true
-				versionTouch(h.Name)
+				n := ""
+				if v.FS == "zfs" {
+					n, _ = run("zfs", "get", "-Hpo", "value", "written", h.dataset())
+				}
+				if strings.TrimSpace(n) != "0" {
+					versionTouch(h.Name)
+				}
 			}
 			versions.Lock()
 			x := versions.m[h.Name]
@@ -128,11 +134,6 @@ func takeVersion(share string) error {
 	v, h, err := snapTarget(share)
 	if err != nil {
 		return err
-	}
-	if v.FS == "zfs" {
-		if n, err := run("zfs", "get", "-Hpo", "value", "written", h.dataset()); err == nil && strings.TrimSpace(n) == "0" {
-			return nil
-		}
 	}
 	_, err = snapshot(v, h, "2", 0)
 	return err
