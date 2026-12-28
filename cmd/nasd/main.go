@@ -755,6 +755,9 @@ func routes() http.Handler {
 		if err := c.body(&q); err != nil {
 			return nil, err
 		}
+		if n := view().sharedBy(q); n != "" {
+			return nil, errors.New("虛擬機「" + n + "」還在共用這個網路，請先更改它的網路卡")
+		}
 		audit(c, "變更網路設定")
 		return done(saveNet(q))
 	})
