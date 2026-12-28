@@ -8,6 +8,7 @@ def names(ids): return [d["name"] for i in ids for d in n("disks") if d["id"] ==
 def ask(v, id, new=(), drop=(), level=""): return n(f"volumes/{v}/change/check", {"id": id, "disks": list(new), "drop": names(drop), "level": level}, ok=False)
 def go(v, id, new=(), drop=(), level="", wait=True):
     c, p = ask(v, id, new, drop, level)
+    while c == 200 and p["blocked"] and any("初始同步" in x["text"] for x in p["checks"]): time.sleep(5); c, p = ask(v, id, new, drop, level)
     if c != 200 or p["blocked"]: check(f"{id} can start", False, p); sys.exit(1)
     r = {"id": id, "token": p["token"], "accept": [k["id"] for k in p["risks"]], "confirm": v}
     c, j = n(f"volumes/{v}/change", {**r, "accept": r["accept"][1:]}, ok=False); check(f"{id}: every risk must be accepted", c != 200, j)
