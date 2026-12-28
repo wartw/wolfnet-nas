@@ -77,6 +77,7 @@ func keepPrevious(from string) error {
 // swapPrevious puts the previous version in place and keeps the current one.
 // nasd must not be running.
 func swapPrevious(now string) error {
+	os.RemoveAll(finishDir()) // or the newer version would come again
 	if prevVersion() == "" {
 		return errors.New("沒有上一版可以改回")
 	}
