@@ -1,4 +1,4 @@
-import { h, api, act, icon, input, field, toast } from './core.js';
+import { h, api, act, icon, input, field, check, toast } from './core.js';
 import { apps } from './views.js';
 import { files } from './files.js';
 
@@ -26,9 +26,10 @@ function setup() {
     field('帳號', input('name', '', { required: true, autocomplete: 'username', autocapitalize: 'off', pattern: '[a-z][a-z0-9_\\-]*' }), '小寫英文開頭，例如 amy。不能用 root 等系統名稱'),
     field('密碼', input('password', '', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }), '至少 8 個字元'),
     field('再輸入一次密碼', input('again', '', { type: 'password', required: true, autocomplete: 'new-password' })),
+    check('root', '鎖定 root（建議）。任何人都不能再登入這台主機的 Ubuntu，只有 NAS 系統能用 root。鎖定後要重新安裝系統才能解除', true),
   ], '建立', async f => {
     if (f.password.value !== f.again.value) throw new Error('兩次輸入的密碼不同');
-    await api('setup', { name: f.name.value, password: f.password.value });
+    await api('setup', { name: f.name.value, password: f.password.value, rootLock: f.root.checked });
     boot();
   });
 }

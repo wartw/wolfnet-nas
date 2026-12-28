@@ -205,3 +205,12 @@ func listJobs() []Job {
 	}
 	return out
 }
+
+func firstOf(l ...string) string {
+	for _, s := range l {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

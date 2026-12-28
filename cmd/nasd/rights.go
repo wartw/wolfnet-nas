@@ -185,11 +185,23 @@ func renameUser(from, to string) error {
 	line := ""
 	for _, l := range strings.Split(smb, "\n") {
 		if strings.HasPrefix(l, from+":") {
-			line = to + strings.TrimPrefix(l, from) + "\n"
+			line = strings.TrimPrefix(l, from) + "\n"
 		}
 	}
 	if line == "" {
 		return errors.New("讀不到這個帳號的 SMB 密碼，沒有改名")
+	}
+	put := func(name string) error {
+		tmp := filepath.Join(stateDir, ".smb-"+randHex(6))
+		if err := os.WriteFile(tmp, []byte(name+line), 0o600); err != nil {
+			return err
+		}
+		defer os.Remove(tmp)
+		if _, err := run("pdbedit", "-i", "smbpasswd:"+tmp); err != nil {
+			return err
+		}
+		_, err := run("pdbedit", "-L", "-u", name)
+		return err
 	}
 	resetWorkers()
 	run("pkill", "-KILL", "-U", from)
@@ -204,22 +216,22 @@ func renameUser(from, to string) error {
 	if _, err := run("groupmod", "-n", to, from); err != nil {
 		return undo(err)
 	}
-	tmp := filepath.Join(stateDir, ".smb-"+randHex(6))
-	if err := os.WriteFile(tmp, []byte(line), 0o600); err != nil {
+	// Samba numbers its accounts after the Linux ones, so the old entry has to
+	// go first: two with the same number are refused.
+	if _, err := run("smbpasswd", "-x", from); err != nil {
 		return undo(err)
 	}
-	defer os.Remove(tmp)
-	if _, err := run("pdbedit", "-i", "smbpasswd:"+tmp); err != nil {
-		return undo(err)
-	}
-	if _, err := run("pdbedit", "-L", "-u", to); err != nil {
-		return undo(err)
+	if err := put(to); err != nil {
+		err = undo(err)
+		put(from)
+		return err
 	}
 	if err := update(func(s *State) error { s.renameUser(from, to); return nil }); err != nil {
 		run("smbpasswd", "-x", to)
-		return undo(err)
+		err = undo(err)
+		put(from)
+		return err
 	}
-	run("smbpasswd", "-x", from)
 	dropSessions(from, "")
 	resetWorkers()
 	return applyServices()

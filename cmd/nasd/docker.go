@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -508,12 +510,18 @@ func errLockMount(n string) error {
 
 // checkPowers refuses projects that could get around file locks: root on the
 // host is the only way to remove one, and some container options give just that.
-func checkPowers(a App) error {
-	out, err := run("docker", "compose", "-p", "nas-"+a.ID, "--project-directory", appDir(a), "-f", appDir(a)+"/compose.yml", "config", "--format", "json")
+func checkPowers(a App) error { return powersOf(a, hardened()) }
+
+func powersOf(a App, live bool) error {
+	args := []string{"compose", "-p", "nas-" + a.ID, "--project-directory", appDir(a), "-f", appDir(a) + "/compose.yml", "config", "--format", "json"}
+	if live { // keeps the names of env files, which are read from the host
+		args = append(args, "--no-env-resolution")
+	}
+	out, err := run("docker", args...)
 	if err != nil {
 		return err
 	}
-	return composePowers([]byte(out), view(), appDir(a), anyLive())
+	return composePowers([]byte(out), view(), appDir(a), live)
 }
 
 func composePowers(b []byte, s State, own string, live bool) error {
@@ -531,7 +539,19 @@ func composePowers(b []byte, s State, own string, live bool) error {
 				Type   string `json:"type"`
 				Source string `json:"source"`
 			} `json:"volumes"`
+			EnvFile   []struct{ Path string } `json:"env_file"`
+			LabelFile []string                `json:"label_file"`
+			Build     *struct {
+				Context    string            `json:"context"`
+				Additional map[string]string `json:"additional_contexts"`
+				Privileged bool              `json:"privileged"`
+				SSH        any               `json:"ssh"`
+			} `json:"build"`
+			PostStart []struct{ Privileged bool } `json:"post_start"`
+			PreStop   []struct{ Privileged bool } `json:"pre_stop"`
 		} `json:"services"`
+		Secrets map[string]struct{ File string } `json:"secrets"`
+		Configs map[string]struct{ File string } `json:"configs"`
 		Volumes map[string]struct {
 			Opts map[string]string `json:"driver_opts"`
 		} `json:"volumes"`
@@ -540,10 +560,14 @@ func composePowers(b []byte, s State, own string, live bool) error {
 		return err
 	}
 	no := func(what string) error {
-		return errors.New("NAS 上有未到期的檔案鎖定，不能部署可取得主機最高權限的容器：" + what)
+		return errors.New("root 已鎖定或 NAS 上有未到期的檔案鎖定，不能部署可取得主機最高權限的容器：" + what)
 	}
 	bind := func(src string) error {
 		src = path.Clean(src)
+		// Docker follows links, and people can make links in their folders.
+		if r, err := filepath.EvalSymlinks(src); err == nil {
+			src = r
+		}
 		for i := range s.Shares {
 			h := &s.Shares[i]
 			if h.Lock.On && (src == h.path() || strings.HasPrefix(src, h.path()+"/") || strings.HasPrefix(h.path()+"/", strings.TrimSuffix(src, "/")+"/")) {
@@ -579,9 +603,48 @@ func composePowers(b []byte, s State, own string, live bool) error {
 				return no(n + " 的 cap_add " + k)
 			}
 		}
+		for _, o := range v.Security {
+			if strings.Contains(o, "unconfined") {
+				return no(n + " 的 security_opt " + o)
+			}
+		}
+		files := slices.Clone(v.LabelFile)
+		for _, f := range v.EnvFile {
+			files = append(files, f.Path)
+		}
+		if b := v.Build; b != nil {
+			if b.Privileged || b.SSH != nil {
+				return no(n + " 的 build 設定")
+			}
+			for _, c := range append(slices.Collect(maps.Values(b.Additional)), b.Context) {
+				if strings.HasPrefix(c, "/") {
+					files = append(files, c)
+				}
+			}
+		}
+		for _, f := range files {
+			if err := bind(f); err != nil {
+				return err
+			}
+		}
+		for _, h := range append(v.PostStart, v.PreStop...) {
+			if h.Privileged {
+				return no(n + " 的 privileged 指令")
+			}
+		}
 		for _, d := range v.Devices {
+			d.Source = path.Clean(d.Source)
 			if !strings.HasPrefix(d.Source, "/dev/dri") && !strings.HasPrefix(d.Source, "/dev/ttyUSB") && !strings.HasPrefix(d.Source, "/dev/ttyACM") && !strings.HasPrefix(d.Source, "/dev/serial/") && d.Source != "/dev/net/tun" {
 				return no(n + " 使用裝置 " + d.Source)
+			}
+		}
+	}
+	for _, m := range []map[string]struct{ File string }{c.Secrets, c.Configs} {
+		for _, x := range m {
+			if x.File != "" {
+				if err := bind(x.File); err != nil {
+					return err
+				}
 			}
 		}
 	}

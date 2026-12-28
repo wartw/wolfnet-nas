@@ -32,8 +32,11 @@ type UpdateConf struct {
 	NoApps    bool `json:"noApps"`
 	NoReboot  bool `json:"noReboot"`  // do not restart for a new kernel
 	NoRelease bool `json:"noRelease"` // no upgrade to a new Ubuntu release
-	Hour      int  `json:"hour"`      // when a restart may happen; 0 means 4
-	Day       int  `json:"day"`       // 0 = any day, 1 = Monday to 7 = Sunday
+	NoSelf    bool `json:"noSelf"`    // the NAS software waits for a person
+	// Where new versions of the NAS software are. Only signed ones count.
+	Source string `json:"source"`
+	Hour   int    `json:"hour"` // when a restart may happen; 0 means 4
+	Day    int    `json:"day"`  // 0 = any day, 1 = Monday to 7 = Sunday
 	// Versions that failed here and were rolled back, so they are not tried again.
 	Bad map[string]string `json:"bad"`
 }
@@ -136,6 +139,11 @@ func updateLoop() {
 		} else {
 			wasAlerted("update")
 		}
+		if err := selfRound(func(string) {}, false); err != nil {
+			alert("selfupdate", err.Error(), "warn", err.Error())
+		} else {
+			wasAlerted("selfupdate")
+		}
 		if n%24 == 0 {
 			if err := checkRelease(); err != nil {
 				event("info", "查不到 Ubuntu 的新版本："+err.Error())
@@ -162,6 +170,15 @@ func updateLoop() {
 			}
 		}
 	}
+}
+
+// selfRound looks for a new version of the NAS software and notes one that waits.
+func selfRound(log func(string), force bool) error {
+	w, err := checkSelf(view().Updates, log, force)
+	if err == nil && w != "" {
+		setUpdates(func(s *UpdateStatus) { s.Waiting = append(s.Waiting, w) })
+	}
+	return err
 }
 
 func jobsRunning() bool {

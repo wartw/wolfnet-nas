@@ -424,6 +424,37 @@ func wakeNet() {
 	}
 }
 
+func netReset() string { return filepath.Join(stateDir, "net-reset") }
+
+// resetNet does what someone asked for at the screen of the NAS.
+func resetNet() {
+	if _, err := os.Stat(netReset()); err != nil {
+		return
+	}
+	os.Remove(netReset())
+	c := NetConf{On: true}
+	for _, p := range ports() {
+		c.Ifs = append(c.Ifs, NetIf{Name: p, Kind: "port", Mode: "dhcp", Mode6: "auto"})
+	}
+	if len(c.Ifs) == 0 {
+		return
+	}
+	old, _ := filepath.Glob(netplanDir + "/*.yaml")
+	for _, f := range old {
+		os.Remove(f)
+	}
+	err := writeFile(netplanFile, c.plan(), 0o600)
+	if err == nil {
+		err = update(func(s *State) error { s.Net = c; return nil })
+	}
+	if err == nil {
+		_, err = runOpt(cmdOpt{Timeout: time.Minute}, "netplan", "apply")
+	}
+	if err != nil {
+		event("error", "把網路改回自動取得失敗："+err.Error())
+	}
+}
+
 // ---- time ----
 
 type TimeConf struct {
