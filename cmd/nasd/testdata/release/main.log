@@ -1,0 +1,155 @@
+2026-12-29 14:02:33,449 INFO Using config files '['./DistUpgrade.cfg', '/etc/update-manager/release-upgrades.d/ubuntu-advantage-upgrades.cfg']'
+2026-12-29 14:02:33,449 INFO uname information: 'Linux vm 6.18.44-fc-v5796 #1 SMP PREEMPT_DYNAMIC @0 x86_64'
+2026-12-29 14:02:33,695 INFO apt version: '2.8.4ubuntu0.1'
+2026-12-29 14:02:33,695 INFO python version: '3.12.3 (main, Dec 15 2026, 18:28:39) [GCC 13.3.0]'
+2026-12-29 14:02:33,697 INFO release-upgrader version '26.04.27' started
+2026-12-29 14:02:33,709 INFO locale: 'C' 'UTF-8'
+2026-12-29 14:02:33,710 DEBUG setting up environ for non-interactive use
+2026-12-29 14:02:33,736 WARNING estimate_kernel_initrd_size_in_boot() returned '0' for kernel?
+2026-12-29 14:02:33,736 WARNING estimate_kernel_initrd_size_in_boot() returned '0' for initrd?
+2026-12-29 14:02:33,751 DEBUG Failed to determine invoking user, environment variables may be incomplete.
+2026-12-29 14:02:33,751 DEBUG Using 'DistUpgradeViewNonInteractive' view
+2026-12-29 14:02:33,752 DEBUG enable dpkg --force-overwrite
+2026-12-29 14:02:33,754 ERROR failed to import AptClone
+2026-12-29 14:02:33,754 DEBUG Upgrading from noble to resolute
+2026-12-29 14:02:33,754 DEBUG _pythonSymlinkCheck run
+2026-12-29 14:02:33,754 DEBUG openCache()
+2026-12-29 14:02:33,754 DEBUG running Quirks.PreCacheOpen
+2026-12-29 14:02:34,259 DEBUG /openCache(), new cache size 76904
+2026-12-29 14:02:34,260 DEBUG need_server_mode(): can not find a desktop meta package or key deps, running in server mode
+2026-12-29 14:02:34,260 DEBUG checkViewDepends()
+2026-12-29 14:02:34,261 DEBUG running doUpdate() (showErrors=False)
+2026-12-29 14:02:34,704 DEBUG openCache()
+2026-12-29 14:02:35,187 DEBUG /openCache(), new cache size 76904
+2026-12-29 14:02:35,187 DEBUG doPostInitialUpdate
+2026-12-29 14:02:35,187 DEBUG running Quirks.PostInitialUpdate
+2026-12-29 14:02:35,187 DEBUG RVA23 check: No ISA information
+2026-12-29 14:02:36,027 DEBUG MetaPkgs: 
+2026-12-29 14:02:36,142 DEBUG Obsolete: 
+2026-12-29 14:02:36,142 DEBUG migrateToDeb822Sources()
+2026-12-29 14:02:36,145 DEBUG updateDeb822Sources()
+2026-12-29 14:02:36,146 DEBUG examining: 'Types: deb
+URIs: http://archive.ubuntu.com/ubuntu
+Suites: noble noble-updates
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg'
+2026-12-29 14:02:36,146 DEBUG verifySourcesListEntry: Types: deb
+URIs: http://archive.ubuntu.com/ubuntu
+Suites: resolute resolute-updates
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+2026-12-29 14:02:36,146 DEBUG url_downloadable: http://archive.ubuntu.com/ubuntu/dists/resolute/Release
+2026-12-29 14:02:36,146 DEBUG s='http' n='archive.ubuntu.com' p='/ubuntu/dists/resolute/Release' q='' f=''
+2026-12-29 14:02:36,470 DEBUG url_downloadable: http://archive.ubuntu.com/ubuntu/dists/resolute-updates/Release
+2026-12-29 14:02:36,470 DEBUG s='http' n='archive.ubuntu.com' p='/ubuntu/dists/resolute-updates/Release' q='' f=''
+2026-12-29 14:02:36,593 DEBUG examining: 'Types: deb
+URIs: http://archive.ubuntu.com/ubuntu
+Suites: noble-security
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg'
+2026-12-29 14:02:36,594 DEBUG running doUpdate() (showErrors=True)
+2026-12-29 14:02:40,061 DEBUG openCache()
+2026-12-29 14:02:41,330 DEBUG /openCache(), new cache size 76293
+2026-12-29 14:02:41,455 DEBUG Foreign (before rewriting sources): 
+2026-12-29 14:02:41,455 DEBUG Foreign (after rewriting sources): 
+2026-12-29 14:02:41,456 DEBUG need_server_mode(): can not find a desktop meta package or key deps, running in server mode
+2026-12-29 14:02:41,456 DEBUG running Quirks.PreDistUpgradeCache
+2026-12-29 14:02:42,880 DEBUG Running KeepInstalledSection rules
+2026-12-29 14:02:43,147 DEBUG Kernel uname: '6.18.44-fc-v5796' 
+2026-12-29 14:02:43,152 DEBUG running Quirks.PostDistUpgradeCache
+2026-12-29 14:02:43,287 INFO linux metapackage () not available
+2026-12-29 14:02:43,953 DEBUG running installTasks
+2026-12-29 14:02:44,643 DEBUG About to apply the following changes
+2026-12-29 14:02:44,821 DEBUG Keep at same version: libapt-pkg6.0t64 libassuan0 libicu74 libpython3.12-minimal libpython3.12-stdlib libpython3.12t64 libtext-wrapi18n-perl libxml2 python3.12 python3.12-minimal
+2026-12-29 14:02:44,821 DEBUG Upgradable, but held- back: 
+2026-12-29 14:02:44,821 DEBUG Remove: 
+2026-12-29 14:02:44,821 DEBUG Install: chrony coreutils-from-uutils gcc-16-base gir1.2-girepository-3.0 gir1.2-glib-2.0 gnu-coreutils libapt-pkg7.0 libatomic1 libc-gconv-modules-extra libgirepository-2.0-0 libicu78 libjemalloc2 liblastlog2-2 libldap-common liblsof0 libpython3.14 libpython3.14-minimal libpython3.14-stdlib liburcu8t64 liburing2 libxml2-16 linux-sysctl-defaults login.defs networkd-dispatcher openssl-provider-legacy python3-autocommand python3-bcrypt python3-cryptography python3-gi python3-inflect python3-jaraco.context python3-jaraco.functools python3-typeguard python3.14 python3.14-minimal rust-coreutils screen sudo-common sudo-rs systemd-cryptsetup util-linux-extra
+2026-12-29 14:02:44,821 DEBUG Upgrade: adduser apt apt-utils base-files base-passwd bash bind9-dnsutils bind9-host bind9-libs bsdextrautils bsdutils busybox-static ca-certificates console-setup console-setup-linux coreutils cpio cron cron-daemon-common dash dbus dbus-bin dbus-daemon dbus-session-bus-common dbus-system-bus-common debconf debconf-i18n debianutils dhcpcd-base diffutils distro-info distro-info-data dmidecode dosfstools dpkg e2fsprogs ed eject ethtool file findutils ftp gcc-14-base gpgv grep groff-base gzip hdparm hostname info init init-system-helpers install-info iproute2 iputils-ping kbd keyboard-configuration kmod less libacl1 libapparmor1 libargon2-1 libatm1t64 libattr1 libaudit-common libaudit1 libavahi-client3 libavahi-common-data libavahi-common3 libblkid1 libbpf1 libbsd0 libbz2-1.0 libc-bin libc6 libcap-ng0 libcap2 libcap2-bin libcom-err2 libcrypt1 libcryptsetup12 libcups2t64 libdb5.3t64 libdbus-1-3 libdebconfclient0 libdevmapper1.02.1 libedit2 libelf1t64 libestr0 libexpat1 libext2fs2t64 libfastjson4 libfdisk1 libffi8 libgcc-s1 libgcrypt20 libgdbm6t64 libglib2.0-0t64 libgmp10 libgnutls30t64 libgpg-error0 libgssapi-krb5-2 libhogweed6t64 libidn2-0 libjansson4 libjson-c5 libk5crypto3 libkeyutils1 libkmod2 libkrb5-3 libkrb5support0 libldap2 libldb2 liblmdb0 liblocale-gettext-perl liblz4-1 liblzma5 libmagic-mgc libmagic1t64 libmaxminddb0 libmd0 libmnl0 libmount1 libncurses6 libncursesw6 libnetplan1 libnettle8t64 libnewt0.52 libnftables1 libnftnl11 libnghttp2-14 libnpth0t64 libp11-kit0 libpam-modules libpam-modules-bin libpam-runtime libpam-systemd libpam0g libparted2t64 libpci3 libpcre2-8-0 libpipeline1 libpopt0 libproc2-0 libpsl5t64 libpython3-stdlib libreadline8t64 libsasl2-2 libsasl2-modules-db libseccomp2 libselinux1 libsemanage-common libsemanage2 libsepol2 libslang2 libsmartcols1 libsqlite3-0 libss2 libssl3t64 libstdc++6 libsystemd-shared libsystemd0 libtalloc2 libtasn1-6 libtdb1 libtevent0t64 libtext-charwidth-perl libtext-iconv-perl libtinfo6 libtirpc-common libtirpc3t64 libuchardet0 libudev1 libunistring5 libunwind8 libusb-1.0-0 libuuid1 libuv1t64 libwbclient0 libxtables12 libxxhash0 libyaml-0-2 libzstd1 locales login logrotate logsave lsb-base lsb-release lshw lsof man-db mawk media-types mount ncurses-base ncurses-bin netbase netcat-openbsd netplan-generator netplan.io nftables openssl parted passwd pci.ids pciutils perl-base procps psmisc python-apt-common python3 python3-apt python3-cffi-backend python3-dbus python3-distro-info python3-distupgrade python3-dnspython python3-importlib-metadata python3-ldb python3-markdown python3-minimal python3-more-itertools python3-netifaces python3-netplan python3-pkg-resources python3-samba python3-talloc python3-tdb python3-typing-extensions python3-update-manager python3-yaml python3-zipp readline-common rsync rsyslog samba samba-common samba-common-bin samba-libs sed sensible-utils strace sudo systemd systemd-dev systemd-sysv sysvinit-utils tar tdb-tools time tnftp tzdata ubuntu-keyring ubuntu-minimal ubuntu-pro-client ubuntu-release-upgrader-core ubuntu-standard ucf udev usbutils util-linux vim-common vim-tiny wget whiptail xkb-data xz-utils zlib1g
+2026-12-29 14:02:44,825 DEBUG Free space on /: 58407682048
+2026-12-29 14:02:44,825 DEBUG Dir /usr mounted on /
+2026-12-29 14:02:44,825 DEBUG Dir /var mounted on /
+2026-12-29 14:02:44,825 DEBUG Dir /boot mounted on /
+2026-12-29 14:02:44,825 DEBUG Dir /var/cache/apt/archives mounted on /
+2026-12-29 14:02:44,825 DEBUG Dir /home mounted on /
+2026-12-29 14:02:44,825 DEBUG Dir /tmp mounted on /
+2026-12-29 14:02:44,825 DEBUG fs_free contains: '{'/': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>, '/usr': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>, '/var': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>, '/boot': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>, '/var/cache/apt/archives': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>, '/home': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>, '/tmp': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>}'
+2026-12-29 14:02:45,098 DEBUG dir '/var/cache/apt/archives' needs '119002214' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>' (58407682048.000000)
+2026-12-29 14:02:45,098 DEBUG dir '/usr' needs '133065728' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>' (58288679834.000000)
+2026-12-29 14:02:45,098 DEBUG dir '/var' needs '0' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>' (58155614106.000000)
+2026-12-29 14:02:45,098 DEBUG dir '/usr' needs '52428800' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>' (58155614106.000000)
+2026-12-29 14:02:45,098 DEBUG dir '/boot' needs '192675840.0' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>' (58103185306.000000)
+2026-12-29 14:02:45,098 DEBUG dir '/tmp' needs '5242880' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>' (57910509466.000000)
+2026-12-29 14:02:45,098 DEBUG dir '/' needs '10485760' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>' (57905266586.000000)
+2026-12-29 14:02:45,098 DEBUG dir '/usr' needs '0.0' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f13023b9dc0>' (57894780826.000000)
+2026-12-29 14:02:45,098 DEBUG Not an UEFI system
+2026-12-29 14:02:45,181 DEBUG toinstall: '['chrony', 'coreutils-from-uutils', 'gcc-16-base', 'gir1.2-girepository-3.0', 'gir1.2-glib-2.0', 'gnu-coreutils', 'libapt-pkg7.0', 'libatomic1', 'libc-gconv-modules-extra', 'libgirepository-2.0-0', 'libicu78', 'libjemalloc2', 'liblastlog2-2', 'libldap-common', 'liblsof0', 'libpython3.14', 'libpython3.14-minimal', 'libpython3.14-stdlib', 'liburcu8t64', 'liburing2', 'libxml2-16', 'linux-sysctl-defaults', 'login.defs', 'networkd-dispatcher', 'openssl-provider-legacy', 'python3-autocommand', 'python3-bcrypt', 'python3-cryptography', 'python3-gi', 'python3-inflect', 'python3-jaraco.context', 'python3-jaraco.functools', 'python3-typeguard', 'python3.14', 'python3.14-minimal', 'rust-coreutils', 'screen', 'sudo-common', 'sudo-rs', 'systemd-cryptsetup', 'util-linux-extra']'
+2026-12-29 14:02:45,181 DEBUG toupgrade: '['adduser', 'apt', 'apt-utils', 'base-files', 'base-passwd', 'bash', 'bind9-dnsutils', 'bind9-host', 'bind9-libs', 'bsdextrautils', 'bsdutils', 'busybox-static', 'ca-certificates', 'console-setup', 'console-setup-linux', 'coreutils', 'cpio', 'cron', 'cron-daemon-common', 'dash', 'dbus', 'dbus-bin', 'dbus-daemon', 'dbus-session-bus-common', 'dbus-system-bus-common', 'debconf', 'debconf-i18n', 'debianutils', 'dhcpcd-base', 'diffutils', 'distro-info', 'distro-info-data', 'dmidecode', 'dosfstools', 'dpkg', 'e2fsprogs', 'ed', 'eject', 'ethtool', 'file', 'findutils', 'ftp', 'gcc-14-base', 'gpgv', 'grep', 'groff-base', 'gzip', 'hdparm', 'hostname', 'info', 'init', 'init-system-helpers', 'install-info', 'iproute2', 'iputils-ping', 'kbd', 'keyboard-configuration', 'kmod', 'less', 'libacl1', 'libapparmor1', 'libargon2-1', 'libatm1t64', 'libattr1', 'libaudit-common', 'libaudit1', 'libavahi-client3', 'libavahi-common-data', 'libavahi-common3', 'libblkid1', 'libbpf1', 'libbsd0', 'libbz2-1.0', 'libc-bin', 'libc6', 'libcap-ng0', 'libcap2', 'libcap2-bin', 'libcom-err2', 'libcrypt1', 'libcryptsetup12', 'libcups2t64', 'libdb5.3t64', 'libdbus-1-3', 'libdebconfclient0', 'libdevmapper1.02.1', 'libedit2', 'libelf1t64', 'libestr0', 'libexpat1', 'libext2fs2t64', 'libfastjson4', 'libfdisk1', 'libffi8', 'libgcc-s1', 'libgcrypt20', 'libgdbm6t64', 'libglib2.0-0t64', 'libgmp10', 'libgnutls30t64', 'libgpg-error0', 'libgssapi-krb5-2', 'libhogweed6t64', 'libidn2-0', 'libjansson4', 'libjson-c5', 'libk5crypto3', 'libkeyutils1', 'libkmod2', 'libkrb5-3', 'libkrb5support0', 'libldap2', 'libldb2', 'liblmdb0', 'liblocale-gettext-perl', 'liblz4-1', 'liblzma5', 'libmagic-mgc', 'libmagic1t64', 'libmaxminddb0', 'libmd0', 'libmnl0', 'libmount1', 'libncurses6', 'libncursesw6', 'libnetplan1', 'libnettle8t64', 'libnewt0.52', 'libnftables1', 'libnftnl11', 'libnghttp2-14', 'libnpth0t64', 'libp11-kit0', 'libpam-modules', 'libpam-modules-bin', 'libpam-runtime', 'libpam-systemd', 'libpam0g', 'libparted2t64', 'libpci3', 'libpcre2-8-0', 'libpipeline1', 'libpopt0', 'libproc2-0', 'libpsl5t64', 'libpython3-stdlib', 'libreadline8t64', 'libsasl2-2', 'libsasl2-modules-db', 'libseccomp2', 'libselinux1', 'libsemanage-common', 'libsemanage2', 'libsepol2', 'libslang2', 'libsmartcols1', 'libsqlite3-0', 'libss2', 'libssl3t64', 'libstdc++6', 'libsystemd-shared', 'libsystemd0', 'libtalloc2', 'libtasn1-6', 'libtdb1', 'libtevent0t64', 'libtext-charwidth-perl', 'libtext-iconv-perl', 'libtinfo6', 'libtirpc-common', 'libtirpc3t64', 'libuchardet0', 'libudev1', 'libunistring5', 'libunwind8', 'libusb-1.0-0', 'libuuid1', 'libuv1t64', 'libwbclient0', 'libxtables12', 'libxxhash0', 'libyaml-0-2', 'libzstd1', 'locales', 'login', 'logrotate', 'logsave', 'lsb-base', 'lsb-release', 'lshw', 'lsof', 'man-db', 'mawk', 'media-types', 'mount', 'ncurses-base', 'ncurses-bin', 'netbase', 'netcat-openbsd', 'netplan-generator', 'netplan.io', 'nftables', 'openssl', 'parted', 'passwd', 'pci.ids', 'pciutils', 'perl-base', 'procps', 'psmisc', 'python-apt-common', 'python3', 'python3-apt', 'python3-cffi-backend', 'python3-dbus', 'python3-distro-info', 'python3-distupgrade', 'python3-dnspython', 'python3-importlib-metadata', 'python3-ldb', 'python3-markdown', 'python3-minimal', 'python3-more-itertools', 'python3-netifaces', 'python3-netplan', 'python3-pkg-resources', 'python3-samba', 'python3-talloc', 'python3-tdb', 'python3-typing-extensions', 'python3-update-manager', 'python3-yaml', 'python3-zipp', 'readline-common', 'rsync', 'rsyslog', 'samba', 'samba-common', 'samba-common-bin', 'samba-libs', 'sed', 'sensible-utils', 'strace', 'sudo', 'systemd', 'systemd-dev', 'systemd-sysv', 'sysvinit-utils', 'tar', 'tdb-tools', 'time', 'tnftp', 'tzdata', 'ubuntu-keyring', 'ubuntu-minimal', 'ubuntu-pro-client', 'ubuntu-release-upgrader-core', 'ubuntu-standard', 'ucf', 'udev', 'usbutils', 'util-linux', 'vim-common', 'vim-tiny', 'wget', 'whiptail', 'xkb-data', 'xz-utils', 'zlib1g']'
+2026-12-29 14:02:45,182 DEBUG toremove: '[]'
+2026-12-29 14:02:45,182 DEBUG inhibit screensaver
+2026-12-29 14:03:00,488 DEBUG running Quirks.StartUpgrade
+2026-12-29 14:03:00,489 DEBUG killing update-notifier
+2026-12-29 14:03:00,495 INFO cache.commit()
+2026-12-29 14:03:00,564 DEBUG doing a pty.fork()
+2026-12-29 14:03:00,566 DEBUG pid is: 366
+2026-12-29 14:03:01,802 DEBUG cache.commit() returned None
+2026-12-29 14:03:01,802 DEBUG openCache()
+2026-12-29 14:03:02,253 DEBUG /openCache(), new cache size 76293
+2026-12-29 14:03:02,253 DEBUG need_server_mode(): can not find a desktop meta package or key deps, running in server mode
+2026-12-29 14:03:02,253 DEBUG running Quirks.PreDistUpgradeCache
+2026-12-29 14:03:03,962 DEBUG Running KeepInstalledSection rules
+2026-12-29 14:03:04,268 DEBUG Kernel uname: '6.18.44-fc-v5796' 
+2026-12-29 14:03:04,273 DEBUG running Quirks.PostDistUpgradeCache
+2026-12-29 14:03:04,405 INFO linux metapackage () not available
+2026-12-29 14:03:05,063 DEBUG running installTasks
+2026-12-29 14:03:05,648 DEBUG About to apply the following changes
+2026-12-29 14:03:05,799 DEBUG Keep at same version: libapt-pkg6.0t64 libassuan0 libicu74 libpython3.12-minimal libpython3.12-stdlib libpython3.12t64 libtext-wrapi18n-perl libxml2 python3.12 python3.12-minimal
+2026-12-29 14:03:05,799 DEBUG Upgradable, but held- back: 
+2026-12-29 14:03:05,799 DEBUG Remove: 
+2026-12-29 14:03:05,799 DEBUG Install: chrony coreutils-from-uutils gcc-16-base gir1.2-girepository-3.0 gir1.2-glib-2.0 gnu-coreutils libapt-pkg7.0 libatomic1 libc-gconv-modules-extra libgirepository-2.0-0 libicu78 libjemalloc2 liblastlog2-2 libldap-common liblsof0 libpython3.14 libpython3.14-minimal libpython3.14-stdlib liburcu8t64 liburing2 libxml2-16 linux-sysctl-defaults login.defs networkd-dispatcher openssl-provider-legacy python3-autocommand python3-bcrypt python3-cryptography python3-gi python3-inflect python3-jaraco.context python3-jaraco.functools python3-typeguard python3.14 python3.14-minimal rust-coreutils screen sudo-common sudo-rs systemd-cryptsetup util-linux-extra
+2026-12-29 14:03:05,799 DEBUG Upgrade: adduser apt apt-utils base-files base-passwd bash bind9-dnsutils bind9-host bind9-libs bsdextrautils bsdutils busybox-static ca-certificates console-setup console-setup-linux coreutils cpio cron cron-daemon-common dash dbus dbus-bin dbus-daemon dbus-session-bus-common dbus-system-bus-common debconf debconf-i18n debianutils dhcpcd-base diffutils distro-info distro-info-data dmidecode dosfstools dpkg e2fsprogs ed eject ethtool file findutils ftp gcc-14-base gpgv grep groff-base gzip hdparm hostname info init init-system-helpers install-info iproute2 iputils-ping kbd keyboard-configuration kmod less libacl1 libapparmor1 libargon2-1 libatm1t64 libattr1 libaudit-common libaudit1 libavahi-client3 libavahi-common-data libavahi-common3 libblkid1 libbpf1 libbsd0 libbz2-1.0 libc-bin libc6 libcap-ng0 libcap2 libcap2-bin libcom-err2 libcrypt1 libcryptsetup12 libcups2t64 libdb5.3t64 libdbus-1-3 libdebconfclient0 libdevmapper1.02.1 libedit2 libelf1t64 libestr0 libexpat1 libext2fs2t64 libfastjson4 libfdisk1 libffi8 libgcc-s1 libgcrypt20 libgdbm6t64 libglib2.0-0t64 libgmp10 libgnutls30t64 libgpg-error0 libgssapi-krb5-2 libhogweed6t64 libidn2-0 libjansson4 libjson-c5 libk5crypto3 libkeyutils1 libkmod2 libkrb5-3 libkrb5support0 libldap2 libldb2 liblmdb0 liblocale-gettext-perl liblz4-1 liblzma5 libmagic-mgc libmagic1t64 libmaxminddb0 libmd0 libmnl0 libmount1 libncurses6 libncursesw6 libnetplan1 libnettle8t64 libnewt0.52 libnftables1 libnftnl11 libnghttp2-14 libnpth0t64 libp11-kit0 libpam-modules libpam-modules-bin libpam-runtime libpam-systemd libpam0g libparted2t64 libpci3 libpcre2-8-0 libpipeline1 libpopt0 libproc2-0 libpsl5t64 libpython3-stdlib libreadline8t64 libsasl2-2 libsasl2-modules-db libseccomp2 libselinux1 libsemanage-common libsemanage2 libsepol2 libslang2 libsmartcols1 libsqlite3-0 libss2 libssl3t64 libstdc++6 libsystemd-shared libsystemd0 libtalloc2 libtasn1-6 libtdb1 libtevent0t64 libtext-charwidth-perl libtext-iconv-perl libtinfo6 libtirpc-common libtirpc3t64 libuchardet0 libudev1 libunistring5 libunwind8 libusb-1.0-0 libuuid1 libuv1t64 libwbclient0 libxtables12 libxxhash0 libyaml-0-2 libzstd1 locales login logrotate logsave lsb-base lsb-release lshw lsof man-db mawk media-types mount ncurses-base ncurses-bin netbase netcat-openbsd netplan-generator netplan.io nftables openssl parted passwd pci.ids pciutils perl-base procps psmisc python-apt-common python3 python3-apt python3-cffi-backend python3-dbus python3-distro-info python3-distupgrade python3-dnspython python3-importlib-metadata python3-ldb python3-markdown python3-minimal python3-more-itertools python3-netifaces python3-netplan python3-pkg-resources python3-samba python3-talloc python3-tdb python3-typing-extensions python3-update-manager python3-yaml python3-zipp readline-common rsync rsyslog samba samba-common samba-common-bin samba-libs sed sensible-utils strace sudo systemd systemd-dev systemd-sysv sysvinit-utils tar tdb-tools time tnftp tzdata ubuntu-keyring ubuntu-minimal ubuntu-pro-client ubuntu-release-upgrader-core ubuntu-standard ucf udev usbutils util-linux vim-common vim-tiny wget whiptail xkb-data xz-utils zlib1g
+2026-12-29 14:03:05,800 DEBUG Free space on /: 58287906816
+2026-12-29 14:03:05,800 DEBUG Dir /usr mounted on /
+2026-12-29 14:03:05,800 DEBUG Dir /var mounted on /
+2026-12-29 14:03:05,800 DEBUG Dir /boot mounted on /
+2026-12-29 14:03:05,800 DEBUG Dir /var/cache/apt/archives mounted on /
+2026-12-29 14:03:05,800 DEBUG Dir /home mounted on /
+2026-12-29 14:03:05,800 DEBUG Dir /tmp mounted on /
+2026-12-29 14:03:05,800 DEBUG fs_free contains: '{'/': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>, '/usr': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>, '/var': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>, '/boot': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>, '/var/cache/apt/archives': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>, '/home': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>, '/tmp': <DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>}'
+2026-12-29 14:03:06,027 DEBUG dir '/var/cache/apt/archives' needs '0' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>' (58287906816.000000)
+2026-12-29 14:03:06,027 DEBUG dir '/usr' needs '133065728' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>' (58287906816.000000)
+2026-12-29 14:03:06,027 DEBUG dir '/var' needs '0' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>' (58154841088.000000)
+2026-12-29 14:03:06,027 DEBUG dir '/usr' needs '52428800' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>' (58154841088.000000)
+2026-12-29 14:03:06,027 DEBUG dir '/boot' needs '192675840.0' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>' (58102412288.000000)
+2026-12-29 14:03:06,027 DEBUG dir '/tmp' needs '5242880' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>' (57909736448.000000)
+2026-12-29 14:03:06,027 DEBUG dir '/' needs '10485760' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>' (57904493568.000000)
+2026-12-29 14:03:06,027 DEBUG dir '/usr' needs '0.0' of '<DistUpgrade.DistUpgradeCache.MyCache.checkFreeSpace.<locals>.FreeSpace object at 0x7f1301878f80>' (57894007808.000000)
+2026-12-29 14:03:06,027 DEBUG Not an UEFI system
+2026-12-29 14:03:06,027 DEBUG running Quirks.StartUpgrade
+2026-12-29 14:03:06,027 DEBUG killing update-notifier
+2026-12-29 14:03:06,030 INFO cache.commit()
+2026-12-29 14:03:06,079 DEBUG doing a pty.fork()
+2026-12-29 14:03:06,081 DEBUG pid is: 559
+2026-12-29 14:05:20,063 DEBUG cache.commit() returned None
+2026-12-29 14:05:20,502 DEBUG openCache()
+2026-12-29 14:05:20,939 DEBUG /openCache(), new cache size 76293
+2026-12-29 14:05:20,939 DEBUG running Quirks.PostUpgrade
+2026-12-29 14:05:21,051 DEBUG Obsolete: libapt-pkg6.0t64 libassuan0 libicu74 libpython3.12-minimal libpython3.12-stdlib libpython3.12t64 libxml2 python3.12 python3.12-minimal
+2026-12-29 14:05:21,051 DEBUG forced_obsoletes: []
+2026-12-29 14:05:21,156 DEBUG Unused dependencies: libatm1t64
+2026-12-29 14:05:21,156 DEBUG remove_candidates: '{'libapt-pkg6.0t64', 'python3.12', 'libpython3.12-minimal', 'libpython3.12-stdlib', 'python3.12-minimal', 'libicu74', 'libatm1t64', 'libpython3.12t64', 'libxml2', 'libassuan0'}'
+2026-12-29 14:05:21,156 DEBUG Start checking for obsolete pkgs
+2026-12-29 14:05:21,436 DEBUG Finish checking for obsolete pkgs
+2026-12-29 14:05:21,457 DEBUG The following packages are marked for removal: python3.12 libpython3.12-minimal libxml2 libassuan0 libpython3.12t64 libapt-pkg6.0t64 python3.12-minimal libpython3.12-stdlib libicu74 libatm1t64
+2026-12-29 14:05:21,468 DEBUG toinstall: '[]'
+2026-12-29 14:05:21,468 DEBUG toupgrade: '[]'
+2026-12-29 14:05:21,468 DEBUG toremove: '['libapt-pkg6.0t64', 'libassuan0', 'libicu74', 'libpython3.12-minimal', 'libpython3.12-stdlib', 'libpython3.12t64', 'libxml2', 'python3.12', 'python3.12-minimal']'
+2026-12-29 14:05:21,468 INFO cache.commit()
+2026-12-29 14:05:21,476 DEBUG doing a pty.fork()
+2026-12-29 14:05:21,477 DEBUG pid is: 14516
+2026-12-29 14:05:23,540 DEBUG running Quirks.PostCleanup
+2026-12-29 14:05:23,549 DEBUG Failed to refresh snaps : [Errno 2] No such file or directory: 'snap'
+2026-12-29 14:05:23,550 DEBUG Running PostInstallScript: './xorg_fix_proprietary.py'
+2026-12-29 14:05:23,611 DEBUG Running PostInstallScript: '/usr/lib/ubuntu-advantage/convert_list_to_deb822.py'
+2026-12-29 14:05:23,792 DEBUG Running PostInstallScript: '/usr/lib/ubuntu-advantage/upgrade_lts_contract.py'
+2026-12-29 14:05:23,923 INFO ubuntu-insights not available, skipping collection
+2026-12-29 14:05:23,923 DEBUG confirmRestart() called

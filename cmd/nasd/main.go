@@ -568,6 +568,7 @@ func routes() http.Handler {
 	get("updates/release", true, func(*call) (any, error) {
 		return map[string]any{"now": osRelease("PRETTY_NAME"), "blocks": releaseBlocks(), "tested": tested(updateStatus().Release.Found), "auto": releaseWait.Hours() / 24}, nil
 	})
+	get("updates/release/progress", true, func(*call) (any, error) { return releaseProgress(), nil })
 	post("updates/release", true, func(c *call) (any, error) {
 		var q struct{ Confirm string }
 		if err := c.body(&q); err != nil {

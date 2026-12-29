@@ -5,6 +5,7 @@ import { guide } from './guide.js';
 import { liveCard } from './live.js';
 import { dock } from './widget.js';
 import { arrange, merge, sender, sortable } from './icons.js';
+import { releaseChip } from './release.js';
 
 const root = document.getElementById('root');
 let me = null, host = 'NAS';
@@ -86,7 +87,7 @@ function desk() {
   sorted = sortable(home, ids => { me.icons = merge(me.icons, ids); keepOrder(me.icons); });
   area = h('div', { class: 'area' }, home);
   root.replaceChildren(h('div', { class: 'desk' },
-    h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, h('span', { class: 'small' }, me.name)), area));
+    h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, me.admin && releaseChip(() => { close('settings'); open(app('settings'), '更新'); }), h('span', { class: 'small' }, me.name)), area));
 }
 
 const app = id => apps.find(a => a.id === id);

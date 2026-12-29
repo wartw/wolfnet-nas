@@ -33,6 +33,8 @@ type ReleaseState struct {
 	From    string    `json:"from"` // set while an upgrade runs
 	Started time.Time `json:"started"`
 	Error   string    `json:"error"`
+
+	Last *ReleaseEnded `json:"last"` // how the last one ended
 }
 
 const (
@@ -156,7 +158,10 @@ func releaseBlocks() []string {
 }
 
 func releaseRunning() bool {
-	out, _ := run("systemctl", "show", "-P", "ActiveState", releaseUnit)
+	out, err := run("systemctl", "show", "-P", "ActiveState", releaseUnit)
+	if err != nil {
+		return true // systemd itself is being replaced: ask again later
+	}
 	return strings.TrimSpace(out) == "active" || strings.TrimSpace(out) == "activating"
 }
 
@@ -195,12 +200,15 @@ echo $? > ` + releaseExit()
 			args = append(args, "--setenv="+k+"="+v, "--setenv="+strings.ToLower(k)+"="+v)
 		}
 	}
+	start := time.Now()
 	if _, err := run("systemd-run", append(args, "/bin/sh", "-c", script)...); err != nil {
 		return err
 	}
 	from := osRelease("VERSION_ID")
-	setUpdates(func(s *UpdateStatus) { s.Release.From, s.Release.Started, s.Release.Error = from, time.Now(), "" })
-	event("warn", "開始升級到 Ubuntu "+updateStatus().Release.Name+"。大約需要 1 小時，完成後會重新開機，期間請不要關機")
+	setUpdates(func(s *UpdateStatus) {
+		s.Release.From, s.Release.Started, s.Release.Error, s.Release.Last = from, start, "", nil
+	})
+	event("warn", "開始升級到 Ubuntu "+updateStatus().Release.Name+"。大約需要 1 小時，進度在「設定」的「更新」頁。完成後會重新開機，期間請不要關機")
 	return nil
 }
 
@@ -214,20 +222,24 @@ func followRelease() {
 	code, err := strconv.Atoi(strings.TrimSpace(string(b)))
 	now := osRelease("VERSION_ID")
 	fail := ""
+	changed := keepReleaseLog(r.Started)
 	switch {
 	case now != r.From && err == nil && code == 0:
 	case now != r.From:
 		fail = "升級途中有錯誤，系統已經是新版，但可能有套件沒裝好。"
 		run("dpkg", "--configure", "-a")
 		runOpt(cmdOpt{Timeout: 20 * time.Minute, Env: []string{"DEBIAN_FRONTEND=noninteractive"}}, "apt-get", "-y", "-f", "install")
+	case changed:
+		fail = "升級在安裝途中停止，有些套件可能已經是新版。"
 	default:
 		fail = "沒有升級，系統維持原本的版本。"
 	}
 	if fail != "" {
-		fail += "詳細記錄在 /var/log/dist-upgrade/main.log"
+		fail += "詳細記錄在「設定」的「更新」頁，完整的在 /var/log/dist-upgrade/main.log"
 	}
 	setUpdates(func(s *UpdateStatus) {
 		s.Release.From, s.Release.Error = "", fail
+		s.Release.Last = &ReleaseEnded{From: r.From, To: now, Started: r.Started, Time: time.Now(), Err: fail}
 		if now != r.From {
 			s.Release.Found, s.Release.Name = "", ""
 			s.History = append(s.History, UpdateItem{Name: "Ubuntu", From: r.From, To: now, Time: time.Now(), Err: fail})

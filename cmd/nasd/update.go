@@ -145,8 +145,16 @@ func updateLoop() {
 		json.Unmarshal(b, &updates.st)
 		updates.Unlock()
 	}
-	time.Sleep(3 * time.Minute)
+	// An upgrade of Ubuntu may have ended while nasd was not there.
+	for range 3 {
+		time.Sleep(time.Minute)
+		followRelease()
+	}
 	for {
+		for updateStatus().Release.From != "" { // nothing else is installed meanwhile
+			time.Sleep(time.Minute)
+			followRelease()
+		}
 		if err := checkUpdates(time.Now().After(appsFrom), func(string) {}); err != nil {
 			alert("update", err.Error(), "warn", "檢查更新時發生錯誤："+err.Error())
 		} else {

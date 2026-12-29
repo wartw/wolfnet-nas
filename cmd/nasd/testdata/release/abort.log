@@ -1,0 +1,33 @@
+2026-12-29 14:00:21,879 INFO Using config files '['./DistUpgrade.cfg', '/etc/update-manager/release-upgrades.d/ubuntu-advantage-upgrades.cfg']'
+2026-12-29 14:00:21,879 INFO uname information: 'Linux vm 6.18.44-fc-v5796 #1 SMP PREEMPT_DYNAMIC @0 x86_64'
+2026-12-29 14:00:22,151 INFO apt version: '2.8.4ubuntu0.1'
+2026-12-29 14:00:22,151 INFO python version: '3.12.3 (main, Dec 15 2026, 18:28:39) [GCC 13.3.0]'
+2026-12-29 14:00:22,153 INFO release-upgrader version '26.04.27' started
+2026-12-29 14:00:22,167 INFO locale: 'C' 'UTF-8'
+2026-12-29 14:00:22,169 DEBUG setting up environ for non-interactive use
+2026-12-29 14:00:22,196 WARNING estimate_kernel_initrd_size_in_boot() returned '0' for kernel?
+2026-12-29 14:00:22,196 WARNING estimate_kernel_initrd_size_in_boot() returned '0' for initrd?
+2026-12-29 14:00:22,211 DEBUG Failed to determine invoking user, environment variables may be incomplete.
+2026-12-29 14:00:22,211 DEBUG Using 'DistUpgradeViewNonInteractive' view
+2026-12-29 14:00:22,212 DEBUG enable dpkg --force-overwrite
+2026-12-29 14:00:22,213 ERROR failed to import AptClone
+2026-12-29 14:00:22,214 DEBUG Upgrading from noble to resolute
+2026-12-29 14:00:22,214 DEBUG _pythonSymlinkCheck run
+2026-12-29 14:00:22,214 DEBUG openCache()
+2026-12-29 14:00:22,214 DEBUG running Quirks.PreCacheOpen
+2026-12-29 14:00:22,702 DEBUG /openCache(), new cache size 76904
+2026-12-29 14:00:22,703 DEBUG need_server_mode(): can not find a desktop meta package or key deps, running in server mode
+2026-12-29 14:00:22,703 DEBUG checkViewDepends()
+2026-12-29 14:00:22,705 DEBUG running doUpdate() (showErrors=False)
+2026-12-29 14:00:23,345 DEBUG openCache()
+2026-12-29 14:00:23,909 DEBUG /openCache(), new cache size 76904
+2026-12-29 14:00:23,909 DEBUG doPostInitialUpdate
+2026-12-29 14:00:23,910 DEBUG running Quirks.PostInitialUpdate
+2026-12-29 14:00:23,910 DEBUG RVA23 check: No ISA information
+2026-12-29 14:00:23,910 ERROR Cannot upgrade without unified cgroupv2 hierarchy Beginning with Ubuntu 26.04 LTS, it is required that the system is booted with a unified cgroupv2 hierarchy, but this system is not.
+
+See https://documentation.ubuntu.com/release-notes/26.04/#ubuntu-26-04-lts-release-notes for more information. (None)
+2026-12-29 14:00:23,910 DEBUG abort called
+2026-12-29 14:00:23,910 ERROR view.abort called
+2026-12-29 14:00:23,910 DEBUG openCache()
+2026-12-29 14:00:24,587 DEBUG /openCache(), new cache size 76904
