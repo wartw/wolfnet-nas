@@ -10,10 +10,10 @@ import (
 
 func TestBetween(t *testing.T) {
 	now := time.Now()
-	p := counters{at: now, busy: 100, total: 1000, rx: 1000, tx: 5000, readB: 0, writeB: 0, memTotal: 100, memAvail: 40}
-	c := counters{at: now.Add(500 * time.Millisecond), busy: 150, total: 1200, rx: 2000, tx: 10, readB: 512, writeB: 1024, memTotal: 100, memAvail: 30}
+	p := counters{at: now, busy: 100, total: 1000, rx: 1000, tx: 5000, readB: 0, writeB: 0, mem: memory{100, 40, 50, 50}}
+	c := counters{at: now.Add(500 * time.Millisecond), busy: 150, total: 1200, rx: 2000, tx: 10, readB: 512, writeB: 1024, mem: memory{100, 30, 50, 20}}
 	s := between(p, c)
-	if s.CPU != 25 || s.RX != 2000 || s.TX != 0 || s.R != 1024 || s.W != 2048 || s.Mem != 70 || s.Of != 100 {
+	if s.CPU != 25 || s.RX != 2000 || s.TX != 0 || s.R != 1024 || s.W != 2048 || s.Mem != 70 || s.Of != 100 || s.Swap != 30 || s.SwapOf != 50 {
 		t.Errorf("%+v", s)
 	}
 	if s := between(p, p); s.CPU != 0 || s.RX != 0 {

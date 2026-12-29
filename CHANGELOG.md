@@ -10,6 +10,9 @@
 - **S3 連線**：先選服務商。選 AWS S3、Cloudflare R2 或 Vultr 時，端點這類固定的值會自動帶入，只要填區域或帳戶 ID 和兩個金鑰。其他服務選「其他（手動填寫）」。以前建立的連線照常能用。（[#15](https://github.com/wartw/wolfnet-nas/pull/15)）
 - **測試 S3 連線**：儲存前就能測試，連不上時用中文說明原因，例如金鑰不正確、區域不對。（[#15](https://github.com/wartw/wolfnet-nas/pull/15)）
 - **只開放特定儲存桶的金鑰**：用這種金鑰連 AWS S3 或 Cloudflare R2，也能做版本備份了，儲存桶要先在服務商那裡建立。以前建立的連線要打開編輯並儲存一次才會改用新的方式。（[#15](https://github.com/wartw/wolfnet-nas/pull/15)）
+- **系統監控的硬碟**：按組好 RAID 或 ZFS 之後的每個儲存空間分開顯示讀寫速度、曲線和已用容量，不再加成一個數字。系統碟和沒組成儲存空間的硬碟單獨列，每顆實體硬碟的速度在詳細頁。（[#16](https://github.com/wartw/wolfnet-nas/pull/16)）
+- **SWAP**：系統監控的記憶體加上 SWAP 的使用量，沒有 SWAP 時寫「未啟用」。（[#16](https://github.com/wartw/wolfnet-nas/pull/16)）
+- **系統監控小工具**：放不下時先列有問題的和最忙的儲存空間，並註明還有幾個，拉高小工具就會多列幾個。降級、重建和無法使用會直接標出來。（[#16](https://github.com/wartw/wolfnet-nas/pull/16)）
 
 ## 0.7.9
 

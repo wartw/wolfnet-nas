@@ -427,6 +427,7 @@ func volumeInfo(v Volume) VolumeInfo {
 			i.Detail = "尚未掛載"
 		}
 	}
+	rememberInfo(i)
 	return i
 }
 

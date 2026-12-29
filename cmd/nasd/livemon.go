@@ -21,20 +21,25 @@ const (
 var liveViewers atomic.Int32
 
 type liveSample struct {
-	T    int64   `json:"t"` // milliseconds
-	CPU  float64 `json:"cpu"`
-	Mem  int64   `json:"mem"`
-	Of   int64   `json:"of"`
-	RX   float64 `json:"rx"`
-	TX   float64 `json:"tx"`
-	R    float64 `json:"r"`
-	W    float64 `json:"w"`
-	Temp int     `json:"temp"`
+	T      int64      `json:"t"` // milliseconds
+	CPU    float64    `json:"cpu"`
+	Mem    int64      `json:"mem"`
+	Of     int64      `json:"of"`
+	Swap   int64      `json:"swap"`
+	SwapOf int64      `json:"swapOf"` // 0: there is none
+	RX     float64    `json:"rx"`
+	TX     float64    `json:"tx"`
+	R      float64    `json:"r"` // of all disks together, for pages from before 0.7.10
+	W      float64    `json:"w"`
+	Units  []liveUnit `json:"units"`
+	Temp   int        `json:"temp"`
 }
 
 // between works out the numbers from two readings.
 func between(p, c counters) liveSample {
-	s := liveSample{T: c.at.UnixMilli(), Mem: c.memTotal - c.memAvail, Of: c.memTotal}
+	s := liveSample{T: c.at.UnixMilli(), Mem: c.mem.total - c.mem.avail, Of: c.mem.total, Swap: c.mem.swapTotal - c.mem.swapFree, SwapOf: c.mem.swapTotal}
+	rate, _ := c.since(p)
+	s.Units = liveUnits(c.units, rate)
 	if dt := c.at.Sub(p.at).Seconds(); dt > 0 {
 		s.RX, s.TX, s.R, s.W = max(0, c.rx-p.rx)/dt, max(0, c.tx-p.tx)/dt, max(0, c.readB-p.readB)/dt, max(0, c.writeB-p.writeB)/dt
 	}
@@ -63,6 +68,7 @@ func liveMonitor(w http.ResponseWriter, r *http.Request, u *User) {
 	t := time.NewTicker(liveStep)
 	defer t.Stop()
 	temp := cpuTemp()
+	freshInfo()
 	for i := 1; ; i++ {
 		select {
 		case <-r.Context().Done():
@@ -74,6 +80,7 @@ func liveMonitor(w http.ResponseWriter, r *http.Request, u *User) {
 		}
 		if i%(2*liveSpan) == 0 {
 			temp = cpuTemp()
+			freshInfo()
 		}
 		old = append(old, readCounters())
 		if len(old) > liveSpan+1 {

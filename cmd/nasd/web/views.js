@@ -477,19 +477,27 @@ const images = b => live(b, () => api('images'), (l, again) => [head('映像檔'
   l.length ? table(['名稱', '大小', ''], l.map(i => tr([h('b', { class: 'break' }, i.Repository), ' ', h('span', { class: 'dim' }, i.Tag), h('div', { class: 'small dim' }, i.CreatedSince)], i.Size, { act: btn('刪除', async () => { await del('images/' + i.ID); again(); }, 'sm bad') }))) : empty('沒有映像檔。')]);
 
 // ---- monitor ----
-function chart(title, l, series, fmt, top) {
+function chart(title, l, series, fmt, top, foot) {
   const mx = top || Math.max(1, ...series.flatMap(s => l.map(x => x[s.k]))) * 1.1, n = Math.max(2, l.length), ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 300 100'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'chart'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', title);
+  const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 300 100'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'chart'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', [title].flat(9).filter(x => typeof x === 'string').join(''));
   const line = (c, d) => { const p = document.createElementNS(ns, 'path'); p.setAttribute('class', c); p.setAttribute('d', d); svg.append(p); };
   [0.5, 99.5, 50].forEach(y => line('g', 'M0 ' + y + 'H300'));
   series.forEach((s, i) => line(i ? 'b' : 'a', l.map((x, j) => (j ? 'L' : 'M') + (j / (n - 1) * 300).toFixed(1) + ' ' + (99 - x[s.k] / mx * 98).toFixed(1)).join('') || 'M0 99'));
   const last = l.at(-1);
-  return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, title), h('span', { class: 'small num' }, series.map((s, i) => [h('span', { class: 'key' + (i ? ' b' : ''), style: i ? 'margin-left:12px' : '' }), s.n + ' ' + (last ? fmt(last[s.k]) : '')]))), svg);
+  return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, title), h('span', { class: 'small num' }, series.map((s, i) => [h('span', { class: 'key' + (i ? ' b' : ''), style: i ? 'margin-left:12px' : '' }), s.n + ' ' + (last ? fmt(last[s.k]) : '')]))), svg, foot);
 }
 function monitor(body, ctx) {
   body.append(liveCard());
   const pc = x => Math.round(x) + '%', bs = x => bytes(x) + '/s', dur = s => { const d = Math.floor(s / 86400), H = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + ' 天 ' : '') + (H ? H + ' 小時 ' : '') + m + ' 分'; };
-  ctx.every(5000, live(body, () => api('overview'), o => [h('div', { class: 'cards' }, chart('處理器', o.history, [{ k: 'cpu', n: '使用率' }], pc, 100), chart('記憶體', o.history, [{ k: 'mem', n: bytes(o.memTotal - o.memAvail) + '／' + bytes(o.memTotal) }], pc, 100), chart('網路', o.history, [{ k: 'rx', n: '接收' }, { k: 'tx', n: '傳送' }], bs), chart('硬碟', o.history, [{ k: 'read', n: '讀取' }, { k: 'write', n: '寫入' }], bs)),
+  const swap = o => o.swapTotal > 0 ? bytes(o.swapTotal - o.swapFree) + '／' + bytes(o.swapTotal) : '';
+  const space = u => u.s > 0 && (u.u >= 0 ? h('div', { class: 'stack', style: 'gap:4px' }, meter(u.u / u.s * 100), h('span', { class: 'small dim num' }, '已用 ' + bytes(u.u) + '／' + bytes(u.s))) : h('span', { class: 'small dim num' }, '容量 ' + bytes(u.s)));
+  const title = u => [u.n, u.h && u.h !== 'healthy' && [' ', tag(...health[u.h])]];
+  ctx.every(5000, live(body, () => api('overview'), o => [h('div', { class: 'cards' }, chart('處理器', o.history, [{ k: 'cpu', n: '使用率' }], pc, 100),
+      chart('記憶體', o.history, [{ k: 'mem', n: bytes(o.memTotal - o.memAvail) + '／' + bytes(o.memTotal) }, ...(o.swapTotal > 0 ? [{ k: 'swap', n: 'SWAP' }] : [])], pc, 100, h('span', { class: 'small dim num' }, 'SWAP ' + (swap(o) || '未啟用'))),
+      chart('網路', o.history, [{ k: 'rx', n: '接收' }, { k: 'tx', n: '傳送' }], bs)),
+    h('h2', {}, '儲存空間和硬碟'), h('div', { class: 'cards' }, o.units.map(u => chart(title(u), u.read.map((r, i) => ({ r, w: u.write[i] })), [{ k: 'r', n: '讀取' }, { k: 'w', n: '寫入' }], bs, 0, space(u)))),
+    h('p', { class: 'small dim' }, '寫入是寫進儲存空間的量，不含 RAID 多存的份數。讀取只算真的從硬碟讀的，記憶體快取直接給的不算。'),
+    o.disks.length > 0 && h('details', {}, h('summary', {}, '每顆實體硬碟（' + o.disks.length + ' 顆）'), table(['硬碟', '屬於', '讀取', '寫入'], o.disks.map(d => tr([h('b', {}, d.name), h('div', { class: 'small dim break' }, [d.model, bytes(d.size)].filter(Boolean).join('，'))], d.of || h('span', { class: 'dim' }, '未使用'), h('span', { class: 'num' }, bs(d.r)), h('span', { class: 'num' }, bs(d.w)))))),
     h('h2', {}, '這台 NAS'), h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [['主機名稱', o.host], ['已開機', dur(o.uptime)], ['處理器', o.cpu + '，' + o.cores + ' 核心' + (o.temp ? '，' + o.temp + '°C' : '')], ['作業系統', o.os + '，核心 ' + o.kernel], ['版本', o.version], ...o.net.map(n => ['網路 ' + n.name, (n.up ? n.ips.join('，') : '沒有連線') + (n.speed > 0 ? '，' + n.speed + ' Mbps' : '')])].map(r => tr(h('span', { class: 'dim' }, r[0]), h('span', { class: 'break' }, r[1])))))) ]));
 }
 

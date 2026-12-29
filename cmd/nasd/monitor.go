@@ -46,25 +46,47 @@ func isMounted(p string) bool { _, ok := mounts()[p]; return ok }
 // ---- live statistics ----
 
 type Sample struct {
-	T     int64   `json:"t"`
-	CPU   float64 `json:"cpu"`
-	Mem   float64 `json:"mem"`
-	RX    float64 `json:"rx"`
-	TX    float64 `json:"tx"`
-	Read  float64 `json:"read"`
-	Write float64 `json:"write"`
+	T     int64             `json:"t"`
+	CPU   float64           `json:"cpu"`
+	Mem   float64           `json:"mem"`
+	Swap  float64           `json:"swap"`
+	RX    float64           `json:"rx"`
+	TX    float64           `json:"tx"`
+	Read  float64           `json:"read"`
+	Write float64           `json:"write"`
+	io    map[string]ioRate // by the ID of the unit
 }
 
 var samples struct {
 	sync.Mutex
-	list []Sample
+	list  []Sample
+	disks map[string]ioRate // the latest speed of each single disk
 }
 
 type counters struct {
-	at                        time.Time
-	busy, total               float64
-	rx, tx, readB, writeB     float64
-	memTotal, memAvail, swapU int64
+	at                    time.Time
+	busy, total           float64
+	rx, tx, readB, writeB float64
+	mem                   memory
+	units                 []ioUnit
+	io                    map[string]ioCount    // by the ID of the unit
+	disks                 map[string][2]float64 // by the name of the disk
+}
+
+func (c counters) since(p counters) (units, disks map[string]ioRate) {
+	sec := c.at.Sub(p.at).Seconds()
+	units, disks = map[string]ioRate{}, map[string]ioRate{}
+	for id, x := range c.io {
+		if old, ok := p.io[id]; ok {
+			units[id] = x.since(old, sec)
+		}
+	}
+	for n, x := range c.disks {
+		if old, ok := p.disks[n]; ok {
+			disks[n] = ioCount{r: x[0], w: x[1]}.since(ioCount{r: old[0], w: old[1]}, sec)
+		}
+	}
+	return
 }
 
 func readCounters() counters {
@@ -92,21 +114,19 @@ func readCounters() counters {
 			c.tx += t
 		}
 	}
-	b, _ = os.ReadFile("/proc/diskstats")
-	for _, l := range strings.Split(string(b), "\n") {
-		f := strings.Fields(l)
-		if len(f) < 10 {
-			continue
-		}
-		if _, err := os.Stat("/sys/block/" + f[2] + "/device"); err != nil {
-			continue
-		}
-		r, _ := strconv.ParseFloat(f[5], 64)
-		w, _ := strconv.ParseFloat(f[9], 64)
-		c.readB += r * 512
-		c.writeB += w * 512
+	us, disks := currentUnits()
+	t := sysTree{}
+	ds := t.diskstats()
+	c.units, c.io, c.disks = us, map[string]ioCount{}, map[string][2]float64{}
+	for _, d := range disks {
+		c.disks[d] = ds[d]
+		c.readB += ds[d][0]
+		c.writeB += ds[d][1]
 	}
-	c.memTotal, c.memAvail = memInfo()
+	for _, u := range us {
+		c.io[u.ID] = t.count(u, ds)
+	}
+	c.mem = memNow()
 	return c
 }
 
@@ -115,9 +135,20 @@ func physicalNIC(n string) bool {
 	return err == nil
 }
 
-func memInfo() (total, avail int64) {
+type memory struct{ total, avail, swapTotal, swapFree int64 }
+
+func memNow() memory {
 	b, _ := os.ReadFile("/proc/meminfo")
-	for _, l := range strings.Split(string(b), "\n") {
+	return parseMem(string(b))
+}
+
+func memInfo() (total, avail int64) {
+	m := memNow()
+	return m.total, m.avail
+}
+
+func parseMem(b string) (m memory) {
+	for _, l := range strings.Split(b, "\n") {
 		f := strings.Fields(l)
 		if len(f) < 2 {
 			continue
@@ -125,9 +156,13 @@ func memInfo() (total, avail int64) {
 		v, _ := strconv.ParseInt(f[1], 10, 64)
 		switch f[0] {
 		case "MemTotal:":
-			total = v * 1024
+			m.total = v * 1024
 		case "MemAvailable:":
-			avail = v * 1024
+			m.avail = v * 1024
+		case "SwapTotal:":
+			m.swapTotal = v * 1024
+		case "SwapFree:":
+			m.swapFree = v * 1024
 		}
 	}
 	return
@@ -142,10 +177,16 @@ func sampler() {
 		if d := c.total - p.total; d > 0 {
 			s.CPU = (c.busy - p.busy) / d * 100
 		}
-		if c.memTotal > 0 {
-			s.Mem = float64(c.memTotal-c.memAvail) / float64(c.memTotal) * 100
+		if m := c.mem; m.total > 0 {
+			s.Mem = float64(m.total-m.avail) / float64(m.total) * 100
 		}
+		if m := c.mem; m.swapTotal > 0 {
+			s.Swap = float64(m.swapTotal-m.swapFree) / float64(m.swapTotal) * 100
+		}
+		var single map[string]ioRate
+		s.io, single = c.since(p)
 		samples.Lock()
+		samples.disks = single
 		samples.list = append(samples.list, s)
 		if len(samples.list) > 180 {
 			samples.list = samples.list[1:]
@@ -168,7 +209,7 @@ func overview() map[string]any {
 	host, _ := os.Hostname()
 	up, _, _ := strings.Cut(sysStr("/proc/uptime"), ".")
 	upSec, _ := strconv.ParseInt(up, 10, 64)
-	total, avail := memInfo()
+	mem := memNow()
 	cpu, cores := "", 0
 	f, err := os.Open("/proc/cpuinfo")
 	if err == nil {
@@ -191,11 +232,12 @@ func overview() map[string]any {
 	}
 	temp := cpuTemp()
 	samples.Lock()
-	hist := append([]Sample{}, samples.list...)
+	hist, single := append([]Sample{}, samples.list...), samples.disks
 	samples.Unlock()
-	return map[string]any{"host": host, "uptime": upSec, "cpu": cpu, "cores": cores, "memTotal": total, "memAvail": avail,
+	units, disks := currentUnits()
+	return map[string]any{"host": host, "uptime": upSec, "cpu": cpu, "cores": cores, "memTotal": mem.total, "memAvail": mem.avail, "swapTotal": mem.swapTotal, "swapFree": mem.swapFree,
 		"os": osName, "kernel": sysStr("/proc/sys/kernel/osrelease"), "temp": temp, "load": strings.Fields(sysStr("/proc/loadavg") + " 0 0 0")[:3],
-		"history": hist, "version": version, "time": time.Now().Format(time.RFC3339), "net": interfaces()}
+		"history": hist, "units": unitHistories(units, hist), "disks": sysTree{}.speeds(units, disks, single), "version": version, "time": time.Now().Format(time.RFC3339), "net": interfaces()}
 }
 
 func interfaces() []map[string]any {

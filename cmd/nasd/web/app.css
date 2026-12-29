@@ -142,12 +142,21 @@ dialog footer{padding:12px 20px 16px;display:flex;gap:8px;justify-content:flex-e
 }
 @media (prefers-reduced-motion:no-preference){.win{animation:in .14s ease-out}@keyframes in{from{opacity:0;transform:scale(.985)}}}
 .lockmark svg{width:15px;height:15px;vertical-align:-2px;margin-left:6px;color:var(--warn)}
-.live{grid-column:1/-1;max-width:900px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px 18px;text-align:left;border:0;border-radius:14px;padding:12px 16px;background:var(--paper);color:var(--ink);box-shadow:0 6px 22px #0004}
+.live{grid-column:1/-1;max-width:900px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 18px;text-align:left;border:0;border-radius:14px;padding:12px 16px;background:var(--paper);color:var(--ink);box-shadow:0 6px 22px #0004}
 .live-top{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px}
 .live-p{display:grid;gap:3px;min-width:0;grid-template-rows:auto 46px auto}.live-n{display:flex;justify-content:space-between;gap:6px;align-items:baseline;white-space:nowrap}
 .live canvas{width:100%;height:46px;display:block;border-bottom:1px solid var(--line)}
-.live-p>.small{font-size:12px;overflow:hidden}
-@media (max-width:720px){.live{grid-template-columns:repeat(2,1fr);padding:10px 12px}}
+.live-p>.small{font-size:12px;overflow:hidden}.live-p>.small>span{display:inline-block;white-space:nowrap;margin-right:12px}
+/* a row for each volume or disk: name, curve, reading, writing, space */
+.live-disks{container-type:inline-size;grid-column:1/-1;display:grid;gap:6px;min-width:0;border-top:1px solid var(--line);padding-top:8px}
+.live-d{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) 124px 124px minmax(0,1.3fr);gap:0 14px;align-items:center;min-width:0}
+.live .live-d canvas{height:28px}.live-dn{display:flex;gap:6px;align-items:center;min-width:0}.live-dn b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-dn .tag{font-size:12px;padding:0 6px;flex:none}.live-io{white-space:nowrap}.live-sum{display:none;white-space:nowrap}
+.live-use{display:grid;gap:2px;min-width:0}.live-use .meter{display:block;height:5px}.live-use .small{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live-more{text-align:center}
+/* narrow: name and space, the curve below, then the speeds */
+@container (max-width:640px){.live-d{grid-template-columns:minmax(0,1fr) auto;gap:1px 12px}.live-use{grid-area:1/2;grid-template-columns:44px auto;align-items:center;gap:7px}.live-d canvas{grid-area:2/1/auto/-1}.live-io{grid-row:3;font-size:12px}}
+@media (max-width:720px){.live{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 12px}.live-p:nth-child(4){grid-column:1/-1}}
 .steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,1fr);gap:6px;font-size:13px;color:var(--dim)}
 .steps li{border-top:4px solid var(--line);padding-top:5px}.steps .done{border-color:var(--acc)}.steps .now{border-color:var(--acc);color:var(--ink);font-weight:600}
 .steps .done::after{content:" ✓"}
@@ -163,11 +172,13 @@ dialog footer{padding:12px 20px 16px;display:flex;gap:8px;justify-content:flex-e
 .dock-tools button,.dock-size{border:0;background:none;color:var(--dim);width:28px;height:28px;padding:5px;border-radius:7px;display:grid;place-items:center}
 .dock-tools button:hover,.dock-size:hover{background:var(--soft);color:var(--ink)}.dock-tools svg,.dock-size svg{width:18px;height:18px}
 .dock-move{cursor:move}.dock-size{position:absolute;right:0;bottom:0;width:22px;height:22px;padding:2px;cursor:nwse-resize}
-.dock.two .live{grid-template-columns:repeat(2,1fr)}.dock.slim .live-p>.small{display:none}
-.dock.free .live-p>.small{white-space:nowrap;text-overflow:ellipsis}
-.dock.sized .live{grid-template-rows:auto minmax(0,1fr)}.dock.sized.two .live{grid-template-rows:auto repeat(2,minmax(0,1fr))}
-.dock.sized .live-p{grid-template-rows:auto minmax(28px,1fr) auto}.dock.sized canvas{height:0;min-height:100%}
-.dock.mini .live{grid-template-columns:1fr 1fr;gap:2px 18px;padding:8px 14px}.dock.mini .live-p{display:block}
+.dock.two .live{grid-template-columns:repeat(2,minmax(0,1fr))}.dock.two .live-p:nth-child(4){grid-column:1/-1}
+.dock.slim .live-p>.small,.dock.slim .live-io,.dock.slim .live-use{display:none}.dock.slim .live-sum{display:block;grid-area:1/2}
+.dock.sized .live{grid-template-rows:auto minmax(0,1fr) auto}.dock.sized.two .live{grid-template-rows:auto repeat(2,minmax(0,1fr)) auto}
+.dock.sized .live-p{grid-template-rows:auto minmax(28px,1fr) auto}.dock.sized .live-p canvas{height:0;min-height:100%}
+.dock.mini .live{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 18px;padding:8px 14px}.dock.mini .live-p{display:block;grid-column:auto}
+.dock.mini .live-disks{display:contents}.dock.mini .live-d{display:flex;justify-content:space-between;gap:6px;align-items:baseline}.dock.mini .live-dn b{font-weight:400;font-size:13px;color:var(--dim)}
+.dock.mini .live-dn .tag,.dock.mini .live-io,.dock.mini .live-use,.dock.mini .live-rest{display:none}.dock.mini .live-sum{display:block}.dock.mini .live-more{text-align:left}
 .dock.mini canvas,.dock.mini .live-p>.small,.dock.mini .dock-size{display:none}.dock.mini .dock-tools{top:6px}
 @media (min-width:721px){.dock{touch-action:none}.dock.mini:not(.free){grid-column:span 3}.dock.busy,.dock.busy *{cursor:grabbing}.dock.busy>.live{box-shadow:0 14px 36px #0007}}
 @media (max-width:720px){.dock-move,.dock-reset,.dock-size{display:none!important}.dock .live-top{padding-right:38px}}

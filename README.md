@@ -119,6 +119,7 @@ sudo apt install ./wolfnet-nas_0.7.9_amd64.deb
 | 桌面圖示：拖動換順序（觸控先按住再拖，鍵盤按 Shift 加方向鍵），順序跟著 NAS 帳號，換電腦也一樣 | 桌面圖示 | 用模擬的網頁環境測過操作和記憶，還沒在實際的瀏覽器測過 |
 | 更新說明：有新版、更新完成或更新失敗時跳出視窗，也可以隨時看每一版的內容 | DSM 更新 | 資料在虛擬機實際更新時確認過；視窗用模擬的網頁環境測過操作，還沒在實際的瀏覽器測過 |
 | 記錄的搜尋和分類：事件、每個帳號的操作、系統記錄 | 日誌中心 | 用 9 萬筆記錄和虛擬機測過 |
+| 系統監控按每個儲存空間分開顯示讀寫速度和已用容量，系統碟和沒組成儲存空間的硬碟單獨列；記憶體加上 SWAP | 資源監控 | RAID 5 和 RAID-Z1 已在 Ubuntu 24.04、26.04 虛擬機寫入固定的量核對，也測過降級和離線；畫面用試用頁測試，實體機未測試 |
 | 系統監控、記錄、Telegram、LINE、Discord、Slack、Email 與 Webhook 通知 | 資源監控、通知 | 監控和記錄已測試，通訊軟體用模擬的伺服器測過，Email 未測試 |
 
 應用中心：Immich（照片）、Jellyfin（影音）、Navidrome（音樂）、Nextcloud（文件協作）、qBittorrent（下載）、Syncthing（同步）、Vaultwarden（密碼）、Home Assistant、Frigate（監視器）、AdGuard Home、WireGuard。

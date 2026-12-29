@@ -30,7 +30,8 @@ export function dock(card, home, user) {
 
   // What is remembered stays as it was when a smaller screen needs it elsewhere,
   // so the widget goes back once there is room again.
-  function layout() {
+  function layout() { own = true; try { place(); } finally { own = false; } }
+  function place() {
     const cw = home.clientWidth, ch = home.clientHeight;
     if (!cw) return;
     const small = phone(), free = !small && s.x !== undefined, mini = !!s.mini, sized = free && !mini && s.h !== undefined;
@@ -43,8 +44,14 @@ export function dock(card, home, user) {
     fold.title = mini ? '展開' : '縮小'; fold.setAttribute('aria-label', fold.title);
     box.classList.remove('sized');
     Object.assign(box.style, { width: w ? w + 'px' : '', height: '', left: '', top: '' });
+    card.limit(mini ? 2 + (card.count() === 3) : 0);
     if (sized) {
-      const least = box.offsetHeight - (two ? 2 : 1) * 18; // curves may shrink from 46 to 28 pixels
+      const need = n => { card.limit(n); return box.offsetHeight - (two ? 2 : 1) * 18; }; // curves may shrink from 46 to 28 pixels
+      // As many rows of storage as fit into the height that was chosen, at least one.
+      let few = 1, most = Math.max(1, card.count());
+      const h1 = Math.min(s.h, ch - 2 * EDGE);
+      while (few < most) { const n = Math.ceil((few + most) / 2); if (need(n) <= h1) few = n; else most = n - 1; }
+      const least = need(few);
       box.classList.add('sized');
       box.style.height = Math.max(least, Math.min(s.h, ch - 2 * EDGE)) + 'px';
     }
@@ -117,6 +124,8 @@ export function dock(card, home, user) {
   // The click that ends a drag must not open the monitor. A key press has detail 0.
   box.addEventListener('click', e => { if (moved && e.detail) { e.stopPropagation(); e.preventDefault(); } moved = false; }, true);
   new ResizeObserver(layout).observe(home);
+  let own = false; // the layout itself asks for other rows
+  card.addEventListener('rows', () => { if (!own) layout(); });
   home.addEventListener('sorted', layout);
   return box;
 }
