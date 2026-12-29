@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也
 
 ### 裝在現有的 Ubuntu Server 24.04 或 26.04
 
-下載 `wolfnet-nas_0.7.9_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.11_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.9_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.11_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
