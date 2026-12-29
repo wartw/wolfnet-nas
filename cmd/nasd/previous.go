@@ -179,7 +179,7 @@ func goBackMain(now string) error {
 	err := swapPrevious(now)
 	run("systemctl", "daemon-reload")
 	run("systemctl", "reset-failed", "nasd")
-	i := UpdateItem{Name: "NAS 主程式", From: now, To: to, Time: time.Now()}
+	i := UpdateItem{Name: selfName, From: now, To: to, Time: time.Now()}
 	if err == nil {
 		run("systemctl", "start", "nasd")
 		if err = answers(to); err != nil {
@@ -216,6 +216,11 @@ func fallback() error {
 			}
 			avoid(now)
 			event("error", "NAS 主程式 "+now+" 一直無法執行，已自動改回 "+to)
+			// For the page, once it works again. An update that is still at work
+			// notices this and writes the result itself.
+			if _, err := run("systemctl", "is-active", "--quiet", "nas-selfupdate"); err != nil {
+				putResult(UpdateItem{Name: selfName, From: to, To: now, Time: time.Now(), Err: "新版 " + now + " 一直無法執行", Told: true})
+			}
 			run("systemctl", "daemon-reload")
 			run("systemctl", "reset-failed", "nasd")
 			_, err := run("systemctl", "start", "--no-block", "nasd")

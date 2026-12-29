@@ -33,6 +33,8 @@ type User struct {
 	Gone   bool              `json:"gone,omitempty"` // no longer in the directory
 	// Icons is the order of the icons on this person's desktop.
 	Icons []string `json:"icons,omitempty"`
+	// Seen is which windows about updates this person has closed.
+	Seen Seen `json:"seen,omitzero"`
 }
 
 // off tells that an account must not be used for anything.
@@ -247,6 +249,8 @@ func loadState() error {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return err
 	}
+	stMu.Lock()
+	defer stMu.Unlock()
 	st = State{Services: Services{SMB: true, Workgroup: "WORKGROUP"}, S3: S3Conf{Port: 7070, Region: "us-east-1"}}
 	b, err := os.ReadFile(filepath.Join(stateDir, "state.json"))
 	if errors.Is(err, os.ErrNotExist) {

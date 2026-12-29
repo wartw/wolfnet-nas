@@ -178,7 +178,7 @@ func publicUser(u User) User {
 	if u.TOTP != "" {
 		u.TOTP = "on"
 	}
-	u.Hash, u.Icons = "", nil
+	u.Hash, u.Icons, u.Seen = "", nil, Seen{}
 	return u
 }
 
@@ -297,6 +297,16 @@ func routes() http.Handler {
 			u.Icons = q.Icons
 			return nil
 		}))
+	})
+
+	// What each version changed, and the windows about it
+	get("me/news", false, func(c *call) (any, error) { return news(c.u), nil })
+	post("me/news", false, func(c *call) (any, error) {
+		var q Seen
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(closeNews(c.u.Name, q))
 	})
 
 	// System
@@ -561,7 +571,12 @@ func routes() http.Handler {
 			return nil, errors.New("更新來源要是 https:// 開頭的網址")
 		}
 		audit(c, "變更自動更新設定")
-		return done(update(func(s *State) error { q.Bad = s.Updates.Bad; s.Updates = q; return nil }))
+		was := view().Updates.Source
+		err := update(func(s *State) error { q.Bad = s.Updates.Bad; s.Updates = q; return nil })
+		if err == nil && q.Source != was {
+			setNext(updHead{}) // the other source may not have it
+		}
+		return done(err)
 	})
 	get("updates/release", true, func(*call) (any, error) {
 		return map[string]any{"now": osRelease("PRETTY_NAME"), "blocks": releaseBlocks(), "tested": tested(updateStatus().Release.Found), "auto": releaseWait.Hours() / 24}, nil
@@ -2172,6 +2187,7 @@ func serve() error {
 	go updateLoop()
 	go rootLoop()
 	loadSessions(ranBefore())
+	afterUpdate(ranBefore())
 	followUpdate()
 	go followSuccess()
 	os.WriteFile(versionFile(), []byte(version+"\n"), 0o644)
