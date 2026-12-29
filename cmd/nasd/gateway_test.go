@@ -252,3 +252,22 @@ func TestFeedStops(t *testing.T) {
 		t.Fatal("a late connection stays open")
 	}
 }
+
+// The button of the page that shuts everyone out but the user.
+func TestOnlyMe(t *testing.T) {
+	f := Firewall{On: true, Deny: true, Rules: []FwRule{{Name: "me", Allow: true, Src: []string{"203.0.113.5"}, Proto: "tcp"}, {Off: true, Name: "lan", Allow: true, Src: []string{"192.168.0.0/16"}, Proto: "tcp"}}}
+	if err := f.check(State{}); err != nil {
+		t.Fatal(err)
+	}
+	for ip, want := range map[string]bool{"203.0.113.5": true, "203.0.113.6": false, "192.168.1.2": false, "2001:db8::1": false} {
+		for _, p := range []int{5001, 445, 22, 8080} {
+			if got := f.verdict(State{}, nil, netip.MustParseAddr(ip), "eth0", p); got != want {
+				t.Error(ip, p, got)
+			}
+		}
+	}
+	s := f.nft(State{}, nil, nil, time.Now())
+	if !strings.Contains(s, "ip saddr { 203.0.113.5 } ") && !strings.Contains(s, "ip saddr { 203.0.113.5/32 } ") || strings.Contains(s, "192.168.") {
+		t.Error(s)
+	}
+}

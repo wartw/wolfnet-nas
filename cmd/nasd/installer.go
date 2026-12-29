@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -139,21 +138,7 @@ func (q *installReq) check(ds []installDisk) error {
 		q.Gate, q.DNS = "", nil
 		return nil
 	}
-	a, err := netip.ParsePrefix(q.Addr)
-	if err != nil || !a.Addr().Is4() || a.Bits() < 8 || a.Bits() > 30 || a.Addr() == a.Masked().Addr() {
-		return errors.New("IP 要包含子網路長度，例如 192.168.1.10/24")
-	}
-	if q.Gate != "" {
-		if g, err := netip.ParseAddr(q.Gate); err != nil || !a.Contains(g) || g == a.Addr() {
-			return errors.New("閘道不正確，要和 IP 在同一個網段")
-		}
-	}
-	for _, d := range q.DNS {
-		if _, err := netip.ParseAddr(d); err != nil {
-			return errors.New("DNS 伺服器不正確：" + d)
-		}
-	}
-	return nil
+	return checkNet(q.Addr, q.Gate, q.DNS)
 }
 
 func partOf(disk string, n int) string {
@@ -295,7 +280,7 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 	}
 	fstab += id(boot) + " /boot ext4 defaults,nofail,x-systemd.device-timeout=60s 0 2\n" + id(parts(2)[0]) + " /boot/efi vfat umask=0077,nofail 0 1\n"
 	st := State{Services: Services{SMB: true, Workgroup: "WORKGROUP"}, S3: S3Conf{Port: 7070, Region: "us-east-1"}, RootLock: time.Now()}
-	plan := installPlan(q, netPorts())
+	plan := installPlan(q, portFirst(netPorts(), r.fixedNet().Port))
 	plan.addMACs(macs())
 	st.Net = plan
 	sj, _ := json.MarshalIndent(st, "", " ")
@@ -372,7 +357,7 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 	}
 	kernels, _ := filepath.Glob(target + "/boot/vmlinuz-*")
 	if len(kernels) == 0 {
-		return errors.New("安裝檔裡沒有核心")
+		return errNoKernel
 	}
 	for _, k := range kernels {
 		// The image comes without them, and "-u" only renews what is there.
@@ -381,7 +366,7 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 			return err
 		}
 		if i, err := os.Stat(target + "/boot/initrd.img-" + rel); err != nil || i.Size() < 10<<20 {
-			return errors.New("開機檔案沒有建立成功")
+			return errNoInitrd
 		}
 	}
 	for _, d := range q.Disks {
@@ -414,7 +399,7 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 		return err
 	}
 	if b, _ := os.ReadFile(target + "/boot/grub/grub.cfg"); !strings.Contains(string(b), "initrd") || strings.Contains(string(b), "root=ZFS=/") || q.Mode == "zfs" && !strings.Contains(string(b), "root=ZFS="+sysPool+"/") {
-		return errors.New("開機選單沒有建立成功")
+		return errNoMenu
 	}
 	stateDir = target + "/var/lib/nasd"
 	log("安裝完成。請拔掉安裝用的 USB 隨身碟，再重新開機。\n")
@@ -479,6 +464,32 @@ func netPorts() []string {
 
 const isoLabel = "NAS_INSTALL"
 
+var (
+	errNoMedium = errors.New("找不到安裝檔，請重新插上安裝用的隨身碟或光碟")
+	errNoKernel = errors.New("安裝檔裡沒有核心")
+	errNoInitrd = errors.New("開機檔案沒有建立成功")
+	errNoMenu   = errors.New("開機選單沒有建立成功")
+)
+
+// consoleErr is the error for the screen of the machine, which has no Chinese letters.
+func consoleErr(err error) string {
+	for e, s := range map[error]string{
+		errNoMedium: "installation files not found. Connect the USB stick or CD again.",
+		errNoKernel: "no kernel in the installation files.",
+		errNoInitrd: "the boot files were not created.",
+		errNoMenu:   "the boot menu was not created.",
+	} {
+		if errors.Is(err, e) {
+			return s
+		}
+	}
+	s := plainASCII(tail(err.Error(), 400))
+	if strings.Contains(s, "??") {
+		s += "\n  Open the address above in a browser to read the whole message."
+	}
+	return s
+}
+
 func (r *rescue) openMedium() error {
 	if _, err := os.Stat(medium + "/nas/system.squashfs"); err == nil {
 		return nil
@@ -495,6 +506,7 @@ func (r *rescue) openMedium() error {
 				dev = b.Path
 			}
 		})
+		// lsblk knows only what udev told it. Look at the disc itself when that is nothing.
 		if dev == "" && d.Type == "rom" {
 			if out, err := run("blkid", "-p", "-o", "value", "-s", "LABEL", d.Path); err == nil && strings.TrimSpace(out) == isoLabel {
 				dev = d.Path
@@ -511,16 +523,14 @@ func (r *rescue) openMedium() error {
 		}
 		run("umount", medium)
 	}
-	return errors.New("找不到安裝檔，請重新插上安裝用的隨身碟")
+	return errNoMedium
 }
 
 // ---- screen ----
 
 func (r *rescue) installScreen(ask func(string) string) {
 	fmt.Print("\033c\n  NAS INSTALLER  ", version, "\n\n")
-	for _, a := range addrs() {
-		fmt.Printf("  Easier in a browser: https://%s:5001\n", a)
-	}
+	r.showNet(ask)
 	devs, err := lsblk()
 	if err != nil {
 		fmt.Println(err)
@@ -538,7 +548,12 @@ func (r *rescue) installScreen(ask func(string) string) {
 			fmt.Printf("   -  %-12s %8s  %s\n", d.Path, d.GB(), whyEN[d.Why])
 		}
 	}
-	a := ask("\n  Number of the disk, two numbers for a mirror (1 2), R for rescue mode,\n  or Enter to refresh: ")
+	a := ask("\n  Number of the disk, two numbers for a mirror (1 2), N to set a fixed IP,\n  R for rescue mode, or Enter to refresh: ")
+	if strings.EqualFold(a, "n") {
+		r.askNet(ask, "")
+		time.Sleep(2 * time.Second)
+		return
+	}
 	if strings.EqualFold(a, "r") {
 		r.inst = false
 		r.mount()
@@ -561,9 +576,19 @@ func (r *rescue) installScreen(ask func(string) string) {
 			q.Mode = "zfs"
 		}
 	}
-	if q.Addr = ask("  IP address, Enter for automatic, or like 192.168.1.10/24: "); q.Addr != "" {
+	n := r.fixedNet()
+	l := "  IP address of the NAS, Enter for automatic, or like 192.168.1.10/24: "
+	if n.Port != "" {
+		l = "  IP address of the NAS, Enter to keep " + n.Addr + ", A for automatic: "
+	}
+	switch q.Addr = ask(l); {
+	case q.Addr == "" && n.Port != "":
+		q.Addr, q.Gate, q.DNS = n.Addr, n.Gate, n.DNS
+	case strings.EqualFold(q.Addr, "a"):
+		q.Addr = ""
+	case q.Addr != "":
 		q.Gate = ask("  Gateway: ")
-		q.DNS = strings.FieldsFunc(ask("  DNS servers: "), func(c rune) bool { return c == ' ' || c == ',' })
+		q.DNS = splitList(ask("  DNS servers: "))
 	}
 	if err := q.check(all); err != nil {
 		ask("  This does not fit together. Check the address, gateway and DNS. Press Enter. ")
@@ -578,7 +603,7 @@ func (r *rescue) installScreen(ask func(string) string) {
 
 func (r *rescue) finish(ask func(string) string, err error) {
 	if err != nil {
-		fmt.Println("\n  FAILED:", plainASCII(tail(err.Error(), 400)))
+		fmt.Println("\n  FAILED:", consoleErr(err))
 		ask("  Press Enter. ")
 		return
 	}
@@ -607,8 +632,8 @@ var installPage = template.Must(template.New("").Parse(`<!doctype html><html lan
 <div class="c"><b>1. 系統硬碟</b><p>選一顆，或選兩顆做鏡像，壞一顆仍能開機。這些硬碟只放系統，不能再放資料，建議用小容量 SSD。</p>
 {{range .Disks}}<label class="k"><input type="checkbox" name="d" value="{{.Path}}"{{if .Why}} disabled{{end}}><span>{{.Path}}　{{.GB}}　{{.Model}}{{if .Why}}<br><small>{{index $.Reason .Why}}</small>{{else if .Full}}<br><small>裡面有資料，安裝會清空</small>{{end}}</span></label>{{else}}<p>找不到硬碟。</p>{{end}}
 <label>選兩顆以上時<select name="m"><option value="raid1">RAID 1（建議）</option><option value="zfs">ZFS 鏡像</option></select></label></div>
-<div class="c"><b>2. 網路</b><label class="k"><input type="radio" name="n" value="auto" checked><span>自動取得 IP</span></label><label class="k"><input type="radio" name="n" value="fixed"><span>自己設定</span></label>
-<div class="f"><label>IP 與子網路長度<input name="ip" placeholder="192.168.1.10/24"></label><label>閘道<input name="gw" placeholder="192.168.1.1"></label><label>DNS 伺服器，用空格分開<input name="dns" placeholder="192.168.1.1 1.1.1.1"></label></div></div>
+<div class="c"><b>2. 網路</b><label class="k"><input type="radio" name="n" value="auto"{{if not .Net.Port}} checked{{end}}><span>自動取得 IP</span></label><label class="k"><input type="radio" name="n" value="fixed"{{if .Net.Port}} checked{{end}}><span>自己設定</span></label>
+<div class="f"><label>IP 與子網路長度<input name="ip" value="{{.Net.Addr}}" placeholder="192.168.1.10/24"></label><label>閘道<input name="gw" value="{{.Net.Gate}}" placeholder="192.168.1.1"></label><label>DNS 伺服器，用空格分開<input name="dns" value="{{range .Net.DNS}}{{.}} {{end}}" placeholder="192.168.1.1 1.1.1.1"></label></div></div>
 <div class="c"><b>3. 開始安裝</b><label class="k"><input type="checkbox" name="ok" value="1" required><span>我知道選擇的硬碟會全部清空，無法復原</span></label><button>清空並安裝</button></div></form>
 <div class="c"><b>其他用途</b><p>這支隨身碟也可以修復 NAS，或把備份在 NAS 的電腦還原到這台主機。</p><form method="post" action="/rescue"><button class="s">救援模式</button></form> <form method="get" action="/pc"><button class="s">還原備份的電腦</button></form></div>{{end}}</html>`))
 
@@ -637,7 +662,7 @@ func (r *rescue) installHandler(w http.ResponseWriter, q *http.Request) {
 		}
 		if q.FormValue("n") == "fixed" {
 			x.Addr, x.Gate = strings.TrimSpace(q.FormValue("ip")), strings.TrimSpace(q.FormValue("gw"))
-			x.DNS = strings.FieldsFunc(q.FormValue("dns"), func(c rune) bool { return c == ' ' || c == ',' })
+			x.DNS = splitList(q.FormValue("dns"))
 			if x.Addr == "" {
 				msg = "請填 IP，例如 192.168.1.10/24"
 			}
@@ -672,7 +697,7 @@ func (r *rescue) installHandler(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	r.lmu.Lock()
-	d := map[string]any{"Msg": msg, "Busy": r.busy != "", "Done": r.done, "Log": reCSI.ReplaceAllString(tail(r.log.String(), 8000), ""), "Reason": whyZH, "Addr": r.addr, "PC": r.pc != nil}
+	d := map[string]any{"Msg": msg, "Busy": r.busy != "", "Done": r.done, "Log": reCSI.ReplaceAllString(tail(r.log.String(), 8000), ""), "Reason": whyZH, "Addr": r.addr, "Net": r.net, "PC": r.pc != nil}
 	r.lmu.Unlock()
 	if d["Busy"] == false && !r.done {
 		if devs, err := lsblk(); err == nil {

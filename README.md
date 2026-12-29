@@ -1,4 +1,4 @@
-# NAS 系統 0.7.1
+# NAS 系統 0.7.2
 
 以 Ubuntu Server 24.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,10 +12,10 @@
 
 ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.7.1-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
-2. 主機螢幕會顯示網址。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
+1. 把 `wolfnet-nas-0.7.2-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+2. 主機螢幕會先等網路分配 IP，再顯示網址。沒有 DHCP 時，照畫面輸入固定 IP 和閘道，網址就會出現。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
-4. 選自動取得 IP，或自己填 IP、閘道和 DNS。
+4. 選自動取得 IP，或自己填 IP、閘道和 DNS。在主機螢幕上設過的固定 IP 會先幫你填好。
 5. 勾選確認後開始安裝。**選到的硬碟會全部清空。**
 6. 完成後拔掉隨身碟並重新開機，約 3 分鐘後開啟 `https://NAS的IP:5001`，建立管理員。
 
@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用
 
 ### 裝在現有的 Ubuntu Server 24.04
 
-下載 `wolfnet-nas_0.7.1_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.2_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.1_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.2_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -65,7 +65,7 @@ sudo apt install ./wolfnet-nas_0.7.1_amd64.deb
 | 使用者、權限組、資料夾權限、改名、容量上限、資源回收筒 | 控制台 | 已測試 |
 | Active Directory、LDAP 網域帳號 | 網域／LDAP | 用 Samba 網域控制站和 OpenLDAP 測過，未用 Windows Server 測 |
 | 網路：IP、DNS、網卡綁定、VLAN、路由 | 控制台 | IP 和自動還原已測試；綁定、VLAN 未測試 |
-| 時區與 NTP、DDNS、ACME 自動憑證 | 控制台 | 已測試；DDNS 和 ACME 用測試伺服器，未逐家測試 |
+| 時區與 NTP、DDNS（多張網卡、多個公開 IP）、ACME 自動憑證 | 控制台 | 已測試；DDNS 和 ACME 用測試伺服器，未逐家測試 |
 | 代理伺服器、套件來源、定時開關機、記錄轉送、診斷報告 | 控制台 | 已測試；定時開機未用實體主機測 |
 | root 鎖定，沒有人能登入作業系統 | （DSM 可以開 SSH） | 已測試 |
 | 救援模式與救援 USB | 重新安裝 DSM | 已測試：救援 USB 檢查硬碟、安裝更新、修復系統、改回上一版、重設密碼 |
@@ -95,7 +95,7 @@ sudo apt install ./wolfnet-nas_0.7.1_amd64.deb
 | UPS：網路卡（SNMP v1、v2c、v3） | 控制台 | v2c、v3 用模擬 UPS 測過 |
 | UPS：跟隨另一台 NAS 或 NUT 伺服器 | 控制台 | 未測試 |
 | Docker：應用中心、自訂容器、Compose 編輯、映像檔、記錄 | Container Manager | 部署流程已測試；應用中心的 11 個範本未逐一安裝 |
-| 防火牆：依來源 IP、國家、服務、連接埠允許或封鎖，也管制 Docker 容器 | 控制台「安全性」 | IP、國家、連接埠、Docker 已測試；依網路介面未測試 |
+| 防火牆：依來源 IP、國家、服務、連接埠允許或封鎖，也管制 Docker 容器。可以一鍵封鎖全部，只允許你現在的 IP | 控制台「安全性」 | IP、國家、連接埠、Docker 已測試；依網路介面未測試 |
 | 自動封鎖猜密碼的 IP（網頁、SSH、SMB、FTP）與手動封鎖 | 自動封鎖 | SSH、SMB、FTP 和手動封鎖已測試 |
 | HTTPS 反向代理：用網域名稱連到 NAS 網頁、Docker 容器或其他主機，支援 WebSocket | 反向代理伺服器 | 已測試 |
 | TCP／UDP 轉發到 Docker 容器或其他主機，可以轉一段範圍 | （DSM 只在路由器設定） | 已測試 |

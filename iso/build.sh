@@ -46,7 +46,10 @@ L=$(inroot lsinitramfs /root/initrd)
 for t in unsquashfs sfdisk wipefs mdadm zpool zfs mke2fs mkfs.vfat blkid chroot udevadm nasd; do
   grep -q "nas/bin/$t\$" <<< "$L" || { echo "安裝程式裡少了 $t"; exit 1; }
 done
-for t in sgdisk efibootmgr vgcreate mkfs.xfs mkfs.btrfs mkfs.vfat mkswap sfdisk blkdiscard /opt/nas/agent/restic-linux-amd64; do # 還原其他電腦用
+for t in udev/cdrom_id udev/rules.d/60-cdrom_id.rules; do # 少了就認不出掛成光碟的 ISO
+  grep -q "$t\$" <<< "$L" || { echo "安裝程式裡少了 $t"; exit 1; }
+done
+for t in nft iptables sgdisk efibootmgr vgcreate mkfs.xfs mkfs.btrfs mkfs.vfat mkswap sfdisk blkdiscard /opt/nas/agent/restic-linux-amd64; do # 防火牆和還原其他電腦用
   inroot sh -c "command -v $t" > /dev/null || { echo "系統裡少了 $t"; exit 1; }
 done
 mv "$R/root/initrd" "$I/nas/initrd"; cp "$R/boot/vmlinuz-$KREL" "$I/nas/vmlinuz"

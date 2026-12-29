@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +26,10 @@ type DDNS struct {
 	V4       bool      `json:"v4"`
 	V6       bool      `json:"v6"`
 	Off      bool      `json:"off"`
-	Last4    string    `json:"last4"`
+	From     string    `json:"from"`  // where the address comes from, see pickIP; "web": ask outside
+	Last4    string    `json:"last4"` // several with commas
 	Last6    string    `json:"last6"`
+	Own      []string  `json:"own"` // addresses in records that we made
 	At       time.Time `json:"at"`
 	Error    string    `json:"error"`
 	Fails    int       `json:"fails"`
@@ -134,10 +137,22 @@ func publicIP(v6 bool) (string, error) {
 	return "", fmt.Errorf("查不到對外的 %s 位址：%w", map[bool]string{false: "IPv4", true: "IPv6"}[v6], last)
 }
 
-func (d DDNS) push(ip4, ip6 string) error {
+// ddnsMulti are the services where a name can have several addresses.
+var ddnsMulti = []string{"cloudflare", "dnspod"}
+
+var cfAPI, dpAPI = "https://api.cloudflare.com/client/v4/zones", "https://dnsapi.cn/"
+
+func (d DDNS) push(ips4, ips6 []string) error {
+	ip4, ip6 := "", ""
+	if len(ips4) > 0 {
+		ip4 = ips4[0]
+	}
+	if len(ips6) > 0 {
+		ip6 = ips6[0]
+	}
 	switch d.Provider {
 	case "cloudflare":
-		return d.cloudflare(ip4, ip6)
+		return d.cloudflare(ips4, ips6)
 	case "duckdns":
 		q := url.Values{"domains": {strings.TrimSuffix(d.Host, ".duckdns.org")}, "token": {d.Secret}, "ip": {ip4}}
 		if ip6 != "" {
@@ -149,7 +164,7 @@ func (d DDNS) push(ip4, ip6 string) error {
 		}
 		return err
 	case "dnspod":
-		return d.dnspod(ip4, ip6)
+		return d.dnspod(ips4, ips6)
 	case "custom":
 		u := strings.NewReplacer("{ip}", url.QueryEscape(ip4), "{ip6}", url.QueryEscape(ip6), "{host}", url.QueryEscape(d.Host), "{secret}", url.QueryEscape(d.Secret)).Replace(d.URL)
 		c, b, err := webDo("GET", u, nil, nil)
@@ -185,10 +200,13 @@ func (d DDNS) push(ip4, ip6 string) error {
 	return fmt.Errorf("服務回答 %d：%.200s", c, b)
 }
 
-func (d DDNS) cloudflare(ip4, ip6 string) error {
-	api := "https://api.cloudflare.com/client/v4/zones"
+func (d DDNS) cloudflare(ip4, ip6 []string) error {
+	api := cfAPI
 	head := map[string]string{"Authorization": "Bearer " + d.Secret}
-	type item struct{ ID, Name, Content string }
+	type item struct {
+		ID, Name, Content string
+		Proxied           bool
+	}
 	do := func(m, u string, body any, out any) error {
 		_, b, err := webDo(m, u, body, head)
 		if err != nil {
@@ -225,32 +243,46 @@ func (d DDNS) cloudflare(ip4, ip6 string) error {
 		return errors.New("Cloudflare：這個 Token 看不到此網域")
 	}
 	recs := api + "/" + zone[0].ID + "/dns_records"
-	for _, x := range [][2]string{{"A", ip4}, {"AAAA", ip6}} {
-		if x[1] == "" {
+	for _, x := range []struct {
+		t    string
+		want []string
+	}{{"A", ip4}, {"AAAA", ip6}} {
+		if len(x.want) == 0 {
 			continue
 		}
 		var l []item
-		if err := do("GET", recs+"?type="+x[0]+"&name="+url.QueryEscape(d.Host), nil, &l); err != nil {
+		if err := do("GET", recs+"?per_page=100&type="+x.t+"&name="+url.QueryEscape(d.Host), nil, &l); err != nil {
 			return err
 		}
-		var err error
-		if len(l) == 0 {
-			err = do("POST", recs, map[string]any{"type": x[0], "name": d.Host, "content": x[1], "ttl": 60, "proxied": false}, nil)
-		} else if l[0].Content != x[1] {
-			err = do("PATCH", recs+"/"+l[0].ID, map[string]any{"content": x[1]}, nil)
+		have := []string{}
+		for _, r := range l {
+			have = append(have, r.Content)
 		}
-		if err != nil {
-			return err
+		change, add, drop := planRecords(have, x.want, d.ours())
+		for i, ip := range change {
+			if err := do("PATCH", recs+"/"+l[i].ID, map[string]any{"content": ip}, nil); err != nil {
+				return err
+			}
+		}
+		for _, ip := range add {
+			if err := do("POST", recs, map[string]any{"type": x.t, "name": d.Host, "content": ip, "ttl": 60, "proxied": len(l) > 0 && l[0].Proxied}, nil); err != nil {
+				return err
+			}
+		}
+		for _, i := range drop {
+			if err := do("DELETE", recs+"/"+l[i].ID, nil, nil); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func (d DDNS) dnspod(ip4, ip6 string) error {
+func (d DDNS) dnspod(ip4, ip6 []string) error {
 	call := func(act string, q url.Values, out any) error {
 		q.Set("login_token", d.Secret)
 		q.Set("format", "json")
-		_, b, err := webDo("POST", "https://dnsapi.cn/"+act, q, nil)
+		_, b, err := webDo("POST", dpAPI+act, q, nil)
 		if err != nil {
 			return err
 		}
@@ -271,8 +303,11 @@ func (d DDNS) dnspod(ip4, ip6 string) error {
 		}
 		done := 0
 		last = nil
-		for _, x := range [][2]string{{"A", ip4}, {"AAAA", ip6}} {
-			if x[1] == "" {
+		for _, x := range []struct {
+			t    string
+			want []string
+		}{{"A", ip4}, {"AAAA", ip6}} {
+			if len(x.want) == 0 {
 				continue
 			}
 			var l struct {
@@ -281,12 +316,34 @@ func (d DDNS) dnspod(ip4, ip6 string) error {
 					LineID    string `json:"line_id"`
 				}
 			}
-			if last = call("Record.List", url.Values{"domain": {dom}, "sub_domain": {sub}, "record_type": {x[0]}}, &l); last != nil || len(l.Records) == 0 {
+			if last = call("Record.List", url.Values{"domain": {dom}, "sub_domain": {sub}, "record_type": {x.t}}, &l); last != nil || len(l.Records) == 0 {
 				break
 			}
 			done++
-			if r := l.Records[0]; r.Value != x[1] {
-				if err := call("Record.Modify", url.Values{"domain": {dom}, "sub_domain": {sub}, "record_id": {r.ID}, "record_type": {x[0]}, "record_line_id": {r.LineID}, "value": {x[1]}}, &struct{}{}); err != nil {
+			have := []string{}
+			for _, r := range l.Records {
+				have = append(have, r.Value)
+			}
+			set := func(act, id, line, ip string) error {
+				q := url.Values{"domain": {dom}, "sub_domain": {sub}, "record_type": {x.t}, "record_line_id": {line}, "value": {ip}}
+				if id != "" {
+					q.Set("record_id", id)
+				}
+				return call(act, q, &struct{}{})
+			}
+			change, add, drop := planRecords(have, x.want, d.ours())
+			for i, ip := range change {
+				if err := set("Record.Modify", l.Records[i].ID, l.Records[i].LineID, ip); err != nil {
+					return err
+				}
+			}
+			for _, ip := range add {
+				if err := set("Record.Create", "", firstOf(l.Records[0].LineID, "0"), ip); err != nil {
+					return err
+				}
+			}
+			for _, i := range drop {
+				if err := call("Record.Remove", url.Values{"domain": {dom}, "record_id": {l.Records[i].ID}}, &struct{}{}); err != nil {
 					return err
 				}
 			}
@@ -314,17 +371,25 @@ func saveDDNS(d DDNS) error {
 	case oneLine("帳號", d.User+d.Secret+d.URL) != nil:
 		return errors.New("帳號、密碼或網址有不能用的字元")
 	}
+	if err := checkFrom(d.From); err != nil {
+		return err
+	}
 	if k.ID == "custom" || k.ID == "dyndns2" {
 		if u, err := url.Parse(d.URL); err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
 			return errors.New("請填更新網址")
 		}
 	}
+	d.Own = nil
 	d.Last4, d.Last6, d.Error, d.Fails, d.At = "", "", "", 0, time.Time{}
 	err := update(func(s *State) error {
 		for i := range s.DDNS {
 			if s.DDNS[i].ID == d.ID {
+				old := s.DDNS[i]
 				if d.Secret == "" {
-					d.Secret = s.DDNS[i].Secret
+					d.Secret = old.Secret
+				}
+				if old.Host == d.Host && old.Provider == d.Provider {
+					d.Own = old.ours()
 				}
 				s.DDNS[i] = d
 				return nil
@@ -352,27 +417,42 @@ func runDDNS() {
 	ddnsMu.Lock()
 	defer ddnsMu.Unlock()
 	ips, errs := map[bool]string{}, map[bool]error{}
+	own := portIPs()
 	for _, d := range view().DDNS {
 		if d.Off {
 			continue
 		}
 		var err error
-		get := func(v6 bool) string {
+		get := func(v6 bool, last string) []string {
+			if d.From != "web" {
+				l, e := pickIPs(own, d.From, v6)
+				if e != nil {
+					err = e
+				}
+				if len(l) > 1 && !slices.Contains(ddnsMulti, d.Provider) {
+					l = l[max(0, slices.Index(l, last)):][:1] // the one in use stays
+				}
+				if len(l) > 0 || e != nil {
+					return l
+				}
+			}
 			if _, ok := ips[v6]; !ok {
 				ips[v6], errs[v6] = publicIP(v6)
 			}
 			if errs[v6] != nil {
 				err = errs[v6]
+				return nil
 			}
-			return ips[v6]
+			return []string{ips[v6]}
 		}
-		var a, b string
+		var l4, l6 []string
 		if d.V4 {
-			a = get(false)
+			l4 = get(false, d.Last4)
 		}
 		if d.V6 {
-			b = get(true)
+			l6 = get(true, d.Last6)
 		}
+		a, b := strings.Join(l4, ","), strings.Join(l6, ",")
 		if err == nil && d.Error == "" && a == d.Last4 && b == d.Last6 && time.Since(d.At) < 25*24*time.Hour {
 			continue
 		}
@@ -381,7 +461,7 @@ func runDDNS() {
 			continue
 		}
 		if err == nil {
-			err = d.push(a, b)
+			err = d.push(l4, l6)
 		}
 		n := d.Fails + 1
 		if err == nil {
@@ -400,7 +480,7 @@ func runDDNS() {
 				if err != nil {
 					x.Error = err.Error()
 				} else {
-					x.Last4, x.Last6 = a, b
+					x.Last4, x.Last6, x.Own = a, b, append(slices.Clone(l4), l6...)
 				}
 			}
 			return nil

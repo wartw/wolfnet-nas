@@ -75,15 +75,20 @@ export function time(b) {
 }
 
 export function ddns(b) {
-  live(b, () => api('ddns'), ({ list, kinds }, again) => {
+  live(b, () => api('ddns'), ({ list, kinds, ips, multi }, again) => {
+    const ports = [...new Set(ips.map(i => i.if))], open = ips.filter(i => i.public);
+    const froms = x => {
+      const l = [['', '自動（建議）'], ...ports.map(p => ['if:' + p, '網卡 ' + p + '：' + (open.filter(i => i.if === p).map(i => i.ip).join('、') || '沒有公開 IP')]), ...(open.length > 1 ? open.map(i => ['ip:' + i.ip, '固定用 ' + i.ip]) : []), ['web', '向外查詢（NAS 在路由器後面時）']];
+      return !x || l.some(([v]) => v === x) ? l : [...l, [x, x.slice(3) + '（目前不在）']];
+    };
     const name = id => kinds.find(k => k.id === id)?.name;
     const edit = (x = { provider: 'cloudflare', host: '', user: '', v4: true }) => {
       const p = select('pr', kinds.map(k => [k.id, k.name]), x.provider, { onchange: () => sync() }), us = input('us', x.user), se = input('se', '', { type: 'password', autocomplete: 'off', placeholder: x.id ? '不改請留空' : '' }), ur = input('ur', x.url, { placeholder: 'https://…' }), hint = h('p', { class: 'small dim' });
-      const U = field('帳號', us), S = field('密碼', se), R = field('更新網址', ur), sync = () => { const k = kinds.find(k => k.id === p.value); U.hidden = !k.user; S.querySelector('.lab, span').textContent = k.secret; if (k.user) U.querySelector('.lab, span').textContent = k.user; R.hidden = !['custom', 'dyndns2'].includes(k.id); hint.textContent = k.hint; }; sync();
-      return dialog(x.id ? '編輯 DDNS' : '新增 DDNS', [field('服務', p), hint, field('主機名稱', input('ho', x.host, { required: true, autocapitalize: 'off', placeholder: 'nas.example.com' })), U, S, R, h('div', {}, check('v4', '更新 IPv4（A 記錄）', x.v4), check('v6', '更新 IPv6（AAAA 記錄）', x.v6), check('on', '啟用', !x.off))], { ok: '儲存', onok: f => api('ddns', { id: x.id || '', provider: p.value, host: f.ho.value.trim(), user: us.value.trim(), secret: se.value, url: ur.value.trim(), v4: f.v4.checked, v6: f.v6.checked, off: !f.on.checked }) }).then(r => r && setTimeout(again, 4000)).then(again);
+      const U = field('帳號', us), S = field('密碼', se), R = field('更新網址', ur), sync = () => { const k = kinds.find(k => k.id === p.value); U.hidden = !k.user; S.querySelector('.lab, span').textContent = k.secret; if (k.user) U.querySelector('.lab, span').textContent = k.user; R.hidden = !['custom', 'dyndns2'].includes(k.id); hint.textContent = [k.hint, open.length > 1 && !multi.includes(k.id) && '這個服務一個名稱只能有一個 IP，會用其中一個，也可以在下面指定'].filter(Boolean).join('。'); }; sync();
+      return dialog(x.id ? '編輯 DDNS' : '新增 DDNS', [field('服務', p), hint, field('主機名稱', input('ho', x.host, { required: true, autocapitalize: 'off', placeholder: 'nas.example.com' })), U, S, R, h('div', {}, field('使用哪個 IP', select('fr', froms(x.from), x.from || ''), '自動：網卡上所有的公開 IP，跳過內網 IP。都沒有時向外查詢'), check('v4', '更新 IPv4（A 記錄）', x.v4), check('v6', '更新 IPv6（AAAA 記錄）', x.v6), check('on', '啟用', !x.off))], { ok: '儲存', onok: f => api('ddns', { id: x.id || '', provider: p.value, host: f.ho.value.trim(), user: us.value.trim(), secret: se.value, url: ur.value.trim(), v4: f.v4.checked, v6: f.v6.checked, off: !f.on.checked, from: f.fr.value }) }).then(r => r && setTimeout(again, 4000)).then(again);
     };
-    return [head('DDNS', btn('新增', () => edit(), 'main')), h('p', { class: 'small' }, '家裡的對外 IP 改變時，自動把網域名稱指到新的 IP。每 5 分鐘檢查一次。'),
-      list.length ? table(['主機名稱', '狀態', ''], list.map(x => tr([h('b', { class: 'break' }, x.host), h('div', { class: 'small dim' }, name(x.provider))], [x.off ? tag('已停用') : x.error ? tag('失敗', 'bad') : x.last4 || x.last6 ? tag('正常', 'ok') : tag('更新中', 'warn'), h('div', { class: 'small break num' }, x.error || [x.last4, x.last6].filter(Boolean).join('、')), when(x.at) && h('div', { class: 'small dim' }, when(x.at))], { act: [btn('編輯', () => edit(x), 'sm'), ' ', btn('刪除', () => confirmBox('刪除 ' + x.host + '？', '之後不會再更新這個名稱。', '刪除', () => del('ddns/' + x.id)).then(again), 'sm bad')] }))) : empty('還沒有 DDNS。')];
+    return [head('DDNS', btn('新增', () => edit(), 'main')), h('p', { class: 'small' }, '對外 IP 改變時，自動把網域名稱指到新的 IP。每 5 分鐘檢查一次。' + (open.length ? '網卡上的公開 IP：' + open.map(i => i.ip + '（' + i.if + '）').join('、') + '。' : '')),
+      list.length ? table(['主機名稱', '狀態', ''], list.map(x => tr([h('b', { class: 'break' }, x.host), h('div', { class: 'small dim' }, name(x.provider))], [x.off ? tag('已停用') : x.error ? tag('失敗', 'bad') : x.last4 || x.last6 ? tag('正常', 'ok') : tag('更新中', 'warn'), h('div', { class: 'small break num' }, x.error || [x.last4, x.last6].filter(Boolean).join(',').split(',').join('、')), when(x.at) && h('div', { class: 'small dim' }, when(x.at))], { act: [btn('編輯', () => edit(x), 'sm'), ' ', btn('刪除', () => confirmBox('刪除 ' + x.host + '？', '之後不會再更新這個名稱。', '刪除', () => del('ddns/' + x.id)).then(again), 'sm bad')] }))) : empty('還沒有 DDNS。')];
   });
 }
 

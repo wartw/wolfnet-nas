@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -48,6 +47,10 @@ type rescue struct {
 	done bool   // installed
 	addr string // of the new system, if fixed
 	cert string // folder with the certificate of the page
+
+	net      rescueNet // set on the screen
+	dhcpStop func()
+	dhcpDone chan struct{}
 
 	pc   *pcRestore // a computer is being restored, not a NAS installed
 	look *pcOffer
@@ -448,8 +451,12 @@ func (r *rescue) screen(ask func(string) string) {
 			fmt.Println("  No NAS system disk found. If it is broken, install Ubuntu and the\n  NAS software on a new one. The volumes are kept.")
 		}
 	}
-	for _, a := range addrs() {
-		fmt.Printf("  In a browser: https://%s:5001\n", a)
+	if r.usb {
+		r.showNet(ask)
+	} else {
+		for _, a := range addrs() {
+			fmt.Printf("  Open in a browser:  https://%s:5001\n", a)
+		}
 	}
 	fmt.Println()
 	ts := []rescueTask{}
@@ -821,15 +828,6 @@ func setupRescue() error {
 // ---- from the stick ----
 
 const mnt = "/mnt/nas"
-
-func (r *rescue) network() {
-	es, _ := os.ReadDir("/sys/class/net")
-	for _, e := range es {
-		if _, err := os.Stat("/sys/class/net/" + e.Name() + "/device"); err == nil {
-			go exec.Command("ipconfig", "-c", "dhcp", "-t", "60", "-d", e.Name()).Run()
-		}
-	}
-}
 
 // mount looks for the disk with the NAS software. It leaves the volumes alone.
 func (r *rescue) mount() {

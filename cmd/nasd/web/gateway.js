@@ -8,6 +8,11 @@ const dn = new Intl.DisplayNames(['zh-Hant'], { type: 'region' }), country = c =
 const lan = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7', 'fe80::/10'];
 const isLan = l => l.length === lan.length && lan.every(x => l.includes(x));
 
+const onlyName = '只允許這些 IP';
+// The other rules stay in the list, switched off, so that this can be undone.
+export const lockTo = (conf, ips) => ({ ...conf, on: true, deny: true, ping: false, rules: [{ off: false, name: onlyName, allow: true, services: [], src: ips, countries: [], proto: 'tcp', ports: '', if: '' },
+  ...(conf.rules || []).filter(r => r.name !== onlyName).map(r => ({ ...r, off: true }))] });
+
 export function firewall(b) {
   live(b, () => api('firewall'), ({ conf, services, ifs, you, autoBlock, blocks }, again) => {
     conf.rules ||= [];
@@ -17,11 +22,16 @@ export function firewall(b) {
     const where = r => [r.src?.length ? (isLan(r.src) ? '區域網路' : r.src.join('、')) : '', ...(r.countries || []).map(country), ].filter(Boolean).join('、') || '任何來源';
     const what = r => [...(r.services || []).map(svc), r.ports && (r.proto === 'both' ? 'TCP＋UDP' : r.proto.toUpperCase()) + ' ' + r.ports].filter(Boolean).join('、') || '所有服務';
     const edit = i => ruleDialog(i < 0 ? { name: '', allow: true, services: [], src: lan, countries: [], proto: 'tcp', ports: '' } : conf.rules[i], services, ifs, r => { const c = structuredClone(conf); if (i < 0) c.rules.push(r); else c.rules[i] = r; return save(c); }).then(again);
+    const me = you.split('%')[0];
+    const only = () => dialog('封鎖全部，只允許我', [h('p', {}, '只有下面的 IP 連得到 NAS，其他連線全部封鎖，包含區域網路、Docker 應用和 ping。已經連上的裝置，中斷後才連不回來。'),
+      field('允許的 IP 或網段', input('ip', me, { required: true }), '已填入你現在的 IP。要加其他電腦，用逗號分開'),
+      h('p', { class: 'small dim' }, '如果你的 IP 會變動，換了之後就連不上，要到 NAS 的螢幕關閉防火牆。' + (conf.rules.length ? '原本的規則會停用，不會刪除。' : ''))],
+    { ok: '封鎖全部', danger: true, onok: f => save(lockTo(conf, words(f.ip.value))) }).then(again);
     const start = () => dialog('開啟防火牆', [h('p', {}, '還沒有規則，先選一種開始。之後都可以改。'),
       ...[['lan', '只允許區域網路（建議）', '區域網路的設備可以使用所有服務，網際網路連不進來。用路由器轉埠或 DDNS 的服務要另外加規則。'], ['open', '全部允許，只擋我指定的', '先不擋任何連線，再加規則封鎖特定的 IP 或國家。']].map(([v, t, s], n) => h('label', { class: 'c pick' }, h('input', { type: 'radio', name: 'k', value: v, checked: !n }), h('span', {}, h('b', {}, t), h('div', { class: 'small dim' }, s))))],
     { ok: '開啟', onok: f => save(f.k.value === 'lan' ? { on: true, deny: true, ping: true, rules: [{ name: '區域網路', allow: true, services: [], src: lan, countries: [], proto: 'tcp', ports: '' }] } : { on: true, deny: false, ping: true, rules: [] }) }).then(again);
     const move = (i, d) => change(c => { const [x] = c.rules.splice(i, 1); c.rules.splice(i + d, 0, x); });
-    return [head('防火牆', conf.on ? btn('新增規則', () => edit(-1), 'main') : null, btn(conf.on ? '關閉防火牆' : '開啟防火牆', () => conf.on ? confirmBox('關閉防火牆？', '規則會保留，但不再擋任何連線。', '關閉', () => save({ ...conf, on: false })).then(again) : conf.rules.length ? change(c => { c.on = true; }) : start(), conf.on ? '' : 'main')),
+    return [head('防火牆', conf.on ? btn('新增規則', () => edit(-1), 'main') : null, btn('只允許我的 IP', only), btn(conf.on ? '關閉防火牆' : '開啟防火牆', () => conf.on ? confirmBox('關閉防火牆？', '規則會保留，但不再擋任何連線。', '關閉', () => save({ ...conf, on: false })).then(again) : conf.rules.length ? change(c => { c.on = true; }) : start(), conf.on ? '' : 'main')),
       h('p', { class: 'small' }, '由上往下比對，第一條符合的規則決定允許或封鎖。Docker 容器開放的連接埠也受這些規則管制。'),
       conf.rules.length ? table(['規則', '來源和服務', ''], conf.rules.map((r, i) => tr([h('b', { class: 'break' }, r.name), h('div', {}, r.off ? tag('已停用') : r.allow ? tag('允許', 'ok') : tag('封鎖', 'bad'))], [h('div', { class: 'break' }, where(r)), h('div', { class: 'small dim break' }, what(r) + (r.if ? '，介面 ' + r.if : ''))], { act: [i > 0 && btn('上移', () => move(i, -1), 'sm'), ' ', btn('編輯', () => edit(i), 'sm'), ' ', btn('刪除', () => confirmBox('刪除規則「' + r.name + '」？', '刪除後立刻生效。', '刪除', () => { const c = structuredClone(conf); c.rules.splice(i, 1); return save(c); }).then(again), 'sm bad')] }))) : conf.on && empty('還沒有規則。'),
       conf.on && h('div', { class: 'card' }, h('div', { class: 'row between' }, h('div', {}, '不符合任何規則的連線：', h('b', {}, conf.deny ? '封鎖' : '允許')), btn(conf.deny ? '改成允許' : '改成封鎖', () => change(c => { c.deny = !c.deny; }), 'sm')), h('div', { class: 'row between' }, h('div', {}, '回應 ping：', h('b', {}, conf.ping ? '是' : '否')), btn('更改', () => change(c => { c.ping = !c.ping; }), 'sm'))),

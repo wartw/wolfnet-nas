@@ -495,6 +495,9 @@ func applyFirewall() error {
 	}
 	if _, err := runOpt(cmdOpt{Timeout: 2 * time.Minute}, "nft", "-f", t); err != nil {
 		os.Remove(t)
+		if _, e := exec.LookPath("nft"); e != nil {
+			return errors.New("套用防火牆失敗：系統少了 nftables 套件，防火牆沒有作用。請更新 NAS")
+		}
 		return fmt.Errorf("套用防火牆失敗：%w", err)
 	}
 	return os.Rename(t, fwFile)
@@ -599,7 +602,7 @@ func firewallInfo(ip string) map[string]any {
 	ifs := []string{}
 	l, _ := net.Interfaces()
 	for _, i := range l {
-		if i.Name != "lo" && !strings.HasPrefix(i.Name, "veth") && !strings.HasPrefix(i.Name, "br-") && i.Name != "docker0" && !strings.HasPrefix(i.Name, "vnet") && !strings.HasPrefix(i.Name, "virbr") && !strings.HasPrefix(i.Name, "vb-") && !strings.HasPrefix(i.Name, "macvtap") {
+		if realPort(i.Name) {
 			ifs = append(ifs, i.Name)
 		}
 	}

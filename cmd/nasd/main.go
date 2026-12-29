@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.1"
+var version = "0.7.2"
 
 //go:embed web
 var webFS embed.FS
@@ -1072,7 +1072,7 @@ func routes() http.Handler {
 		for i := range l {
 			l[i].Secret = ""
 		}
-		return map[string]any{"list": l, "kinds": ddnsKinds}, nil
+		return map[string]any{"list": l, "kinds": ddnsKinds, "ips": portIPs(), "multi": ddnsMulti}, nil
 	})
 	post("ddns", true, func(c *call) (any, error) {
 		var q DDNS

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -58,5 +59,24 @@ func TestInstallDisks(t *testing.T) {
 	}
 	if partOf("/dev/nvme0n1", 2) != "/dev/nvme0n1p2" || partOf("/dev/sda", 2) != "/dev/sda2" {
 		t.Error("partition names")
+	}
+}
+
+func TestConsoleErr(t *testing.T) {
+	for _, e := range []error{errNoMedium, errNoKernel, errNoInitrd, errNoMenu, errors.New("busy")} {
+		if s := consoleErr(e); s == "" || strings.Contains(s, "?") {
+			t.Errorf("%v: %q", e, s)
+		}
+	}
+	if s := consoleErr(errors.New("找不到硬碟 /dev/vda")); !strings.Contains(s, "/dev/vda") || !strings.Contains(s, "browser") {
+		t.Error(s)
+	}
+}
+
+func TestRescueHookReadsCDs(t *testing.T) {
+	for _, s := range []string{"copy_exec /usr/lib/udev/cdrom_id", "60-cdrom_id.rules", "sr_mod", "isofs"} {
+		if !strings.Contains(rescueHook, s) {
+			t.Error("missing", s)
+		}
 	}
 }

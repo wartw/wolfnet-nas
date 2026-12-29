@@ -28,6 +28,7 @@ for b in mount umount findmnt lsblk blkid findfs chroot cp mkdir tar gzip rm syn
 done
 ln -s mke2fs "$DESTDIR/nas/bin/mkfs.ext4"
 cp /etc/mke2fs.conf "$DESTDIR/etc/" 2>/dev/null || true
+# Without these udev never looks at what is in a CD drive, and the ISO is not found when it is a CD.
 mkdir -p "$DESTDIR/usr/lib/udev/rules.d"
 copy_exec /usr/lib/udev/cdrom_id
 cp /usr/lib/udev/rules.d/60-cdrom_id.rules "$DESTDIR/usr/lib/udev/rules.d/"
