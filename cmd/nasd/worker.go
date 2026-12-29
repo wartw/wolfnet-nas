@@ -87,6 +87,7 @@ func workerMain() error {
 	m.HandleFunc("GET /stat", w.stat)
 	m.HandleFunc("GET /versions", w.versions)
 	m.HandleFunc("PUT /put", w.put)
+	m.HandleFunc("POST /have", w.have)
 	m.HandleFunc("GET /part", w.partInfo)
 	m.HandleFunc("PUT /part", w.partPut)
 	m.HandleFunc("DELETE /part", w.partDrop)
@@ -132,6 +133,10 @@ func wfail(w http.ResponseWriter, err error) {
 		code, msg = 403, "沒有權限，或檔案已上鎖"
 	case errors.Is(err, fs.ErrExist):
 		code, msg = 409, "已有同名的檔案或資料夾"
+	case errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EISDIR):
+		code, msg = 400, "已有同名的檔案或資料夾，但種類不同，不能取代"
+	case errors.Is(err, syscall.ENAMETOOLONG):
+		code, msg = 400, "檔名太長，NAS 存不下（中文大約 85 個字）"
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		code, msg = 507, "儲存空間不足，或已達容量上限"
 	}
@@ -446,8 +451,9 @@ func (w *worker) put(rw http.ResponseWriter, r *http.Request) {
 	// Not FormValue: that would swallow the upload when a client labels it
 	// as a form.
 	q := r.URL.Query()
+	defer drain(r)
 	s, rel, err := w.resolve(q.Get("path"), true)
-	if err == nil && rel == "." {
+	if err == nil && (rel == "." || hidden(path.Base(rel))) {
 		err = fs.ErrPermission
 	}
 	if err != nil {
@@ -455,7 +461,7 @@ func (w *worker) put(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.Get("mkdir") != "" {
-		if err := s.root.MkdirAll(path.Dir(rel), 0o770); err != nil {
+		if err := mkdirs(s.root, path.Dir(rel)); err != nil {
 			wfail(rw, err)
 			return
 		}
@@ -538,6 +544,13 @@ func (w *worker) op(rw http.ResponseWriter, r *http.Request) {
 				return errors.New("不能更改共享資料夾本身，請到「共享資料夾」設定")
 			}
 			switch q.Op {
+			case "mkdirs":
+				if hidden(path.Base(rel)) {
+					return fs.ErrPermission
+				}
+				if err := mkdirs(s.root, rel); err != nil {
+					return err
+				}
 			case "rename":
 				if err := validName(q.Name); err != nil {
 					return err

@@ -1,5 +1,6 @@
 import { liveCard } from './live.js';
-import { h, api, upload, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
+import { h, api, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
+import { addAlone, left, reload } from './uploads.js';
 import { schedule, network, time, ddns, certs, domain, machine, care, recovery } from './system.js';
 import { firewall, gateway } from './gateway.js';
 import { remote } from './remote.js';
@@ -545,20 +546,17 @@ function updatesView(b, ctx) {
   }));
 }
 function pickUpdate(from) {
-  return new Promise((ok, no) => {
-    const i = h('input', { type: 'file', onchange: async () => {
-      const f = i.files[0]; if (!f) return ok();
-      try {
-        if (!await confirmBox('安裝 ' + f.name + '？', '會先檢查簽章。安裝時網頁和檔案服務會短暫中斷。', '安裝', () => true)) return ok();
-        toast('上傳中，請不要關閉網頁'); await upload('updates/upload', f); toast('檔案檢查通過，開始更新'); ok(); waitVersion(from);
-      } catch (e) { no(e); }
-    } });
-    i.addEventListener('cancel', () => ok()); i.click();
-  });
+  const i = h('input', { type: 'file', onchange: async () => {
+    const f = i.files[0]; if (!f) return;
+    const n = left();
+    if (!await confirmBox('安裝 ' + f.name + '？', '會先檢查簽章。安裝時網頁和檔案服務會短暫中斷。' + (n ? '還有 ' + n.toLocaleString() + ' 個檔案正在上傳，會等全部傳完再開始更新。' : ''), '安裝', () => true)) return;
+    addAlone(f, 'updates/upload', 'NAS 更新檔', 'NAS 正在檢查更新檔', () => { toast('更新檔已送到 NAS，開始更新'); waitVersion(from); });
+  } });
+  i.click();
 }
 // The page reloads once the other version answers.
 async function waitVersion(from) {
-  for (const end = Date.now() + 15 * 6e4; Date.now() < end;) { await new Promise(r => setTimeout(r, 5000)); try { if ((await api('updates')).versions.nasd !== from) { location.reload(); return; } } catch {} }
+  for (const end = Date.now() + 15 * 6e4; Date.now() < end;) { await new Promise(r => setTimeout(r, 5000)); try { if ((await api('updates')).versions.nasd !== from) { reload(); return; } } catch {} }
 }
 async function usbUpdate(from) {
   const l = await api('updates/usb');

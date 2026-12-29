@@ -7,6 +7,8 @@ import { dock } from './widget.js';
 import { arrange, merge, sender, sortable } from './icons.js';
 import { releaseChip } from './release.js';
 import { allNews, newsWatch } from './news.js';
+import { signedIn, cancelAll, left } from './uploads.js';
+import { uploadBar } from './uploadview.js';
 
 const root = document.getElementById('root');
 let me = null, host = 'NAS';
@@ -17,7 +19,7 @@ async function boot() {
   host = r.host; document.title = host; me = r.user; if (me) { me.manage = r.manage; me.files = r.files; me.guide = r.guide; me.icons = r.icons || []; }
   if (r.setup) setup(); else if (!me) login(); else { desk(); ear?.abort(); if (!hearing) { hearing = true; hear().finally(() => { hearing = false; }); } if (me.guide) guide(me); }
 }
-document.addEventListener('signed-out', () => { if (me) { me = null; wins.clear(); login('登入已過期，請重新登入'); } });
+document.addEventListener('signed-out', () => { if (me) { me = null; wins.clear(); login('登入已過期，請重新登入' + (left() ? '。上傳會在登入後自動接著傳' : '')); } });
 
 function gate(title, text, fields, label, submit) {
   const b = h('button', { class: 'btn main' }, label);
@@ -55,7 +57,7 @@ function login(text) {
 
 // ---- windows ----
 const wins = new Map();
-let z = 1, area, tabs, sorted, ear = null, hearing = false;
+let z = 1, area, tabs, sorted, bar, ear = null, hearing = false;
 
 // Tells every open window at once when something on the NAS changed.
 async function hear() {
@@ -87,23 +89,30 @@ function desk() {
   if (me.admin || me.manage.includes('monitor')) home.prepend(dock(liveCard(() => open(app('monitor'))), home, me.name));
   sorted = sortable(home, ids => { me.icons = merge(me.icons, ids); keepOrder(me.icons); });
   area = h('div', { class: 'area' }, home);
+  bar = uploadBar({ go: dir => { close('files'); open(files, dir); }, resized: () => makeRoom() });
   root.replaceChildren(h('div', { class: 'desk' },
-    h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, me.admin && releaseChip(() => { close('settings'); open(app('settings'), '更新'); }), h('span', { class: 'small' }, me.name)), area));
+    h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, bar.chip, me.admin && releaseChip(() => { close('settings'); open(app('settings'), '更新'); }), h('span', { class: 'small' }, me.name)), area, bar.strip));
   newsWatch(home, () => { close('settings'); open(app('settings'), '更新'); });
+  signedIn(me.name);
 }
 
 const app = id => apps.find(a => a.id === id);
-const logout = async () => { await api('logout', {}); location.reload(); };
+const logout = async () => {
+  if (left() && !await confirmBox('登出會停止上傳', '還有 ' + left().toLocaleString() + ' 個檔案沒有傳完。大檔案已經傳好的部分會保留 7 天，再選一次同一個檔案就會接著傳。', '停止並登出', () => true)) return;
+  cancelAll(true); await api('logout', {}); location.reload();
+};
 // Everything about the NAS as a whole, behind its name at the top left.
 function mainMenu() {
   const to = page => () => { close('settings'); open(app('settings'), page); };
+  const cut = left() ? '還有 ' + left().toLocaleString() + ' 個檔案正在上傳，會停止。' : '';
   return [
+    bar.entry(), null,
     me.admin && ['關於這台 NAS', about], me.admin && ['設定引導', () => guide(me)], null,
     ['我的帳號', to('我的帳號')], me.admin && ['設定', () => open(app('settings'))], me.admin && ['檢查更新', to('更新')], ['版本更新說明', allNews], me.admin && ['定時開關機', () => open(app('power'))], null,
     me.icons.length > 0 && ['桌面圖示恢復預設順序', () => { me.icons = []; sorted(icons().map(a => a.id)); keepOrder([]); }], null,
     wins.size > 0 && ['縮小所有視窗', () => { for (const w of wins.values()) { w.el.hidden = true; w.el.style.display = 'none'; } mark(); }], wins.size > 0 && ['關閉所有視窗', () => [...wins.keys()].forEach(id => close(id, true))], null,
-    me.admin && ['重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘，執行中的虛擬機和應用程式也會重新啟動。', '重新開機', async () => { await api('power', { action: 'reboot' }); away('NAS 正在重新開機', true); })],
-    me.admin && ['關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', async () => { await api('power', { action: 'poweroff' }); away('NAS 正在關機'); }), 'bad'],
+    me.admin && ['重新開機', () => confirmBox('重新開機？', cut + '所有連線會中斷幾分鐘，執行中的虛擬機和應用程式也會重新啟動。', '重新開機', async () => { await api('power', { action: 'reboot' }); away('NAS 正在重新開機', true); })],
+    me.admin && ['關機', () => confirmBox('關機？', cut + '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', async () => { await api('power', { action: 'poweroff' }); away('NAS 正在關機'); }), 'bad'],
     ['登出', logout],
   ];
 }
@@ -113,6 +122,7 @@ async function about() {
 }
 // Covers the page while the NAS is away, and comes back with it.
 async function away(text, back) {
+  cancelAll(true);
   me = null; ear?.abort();
   root.replaceChildren(h('div', { class: 'gate' }, h('form', {}, h('h1', {}, text), h('p', { class: 'dim' }, back ? '好了會自動回到登入畫面，通常要 2 到 5 分鐘。' : '電源燈熄滅後就完成了，可以關閉這個網頁。'))));
   if (!back) return;
@@ -145,6 +155,21 @@ export function open(a, arg) {
   front(w);
 }
 function front(w) { w.el.hidden = false; w.el.style.display = ''; w.el.style.zIndex = ++z; mark(w); }
+// The strip with the uploads takes some room at the bottom. The windows that
+// reach into it make way, and go back when it is gone.
+function makeRoom() {
+  const H = area.clientHeight, room = bar.strip.offsetHeight;
+  if (!H || matchMedia('(max-width:720px)').matches) return;
+  for (const w of wins.values()) {
+    const s = w.el.style, top = parseFloat(s.top), height = parseFloat(s.height);
+    if (!room) { if (w.was && s.top === w.now[0] && s.height === w.now[1]) [s.top, s.height] = w.was; w.was = null; continue; }
+    if (w.was || top + height <= H || top + height > H + room) continue; // fits, or was moved out on purpose
+    w.was = [s.top, s.height];
+    const t = Math.max(0, H - height - 6);
+    s.top = t + 'px'; s.height = Math.min(height, H - t) + 'px';
+    w.now = [s.top, s.height];
+  }
+}
 function mark(on) { for (const w of wins.values()) w.tab.classList.toggle('on', w === on); }
 function close(id, viaBack) {
   const w = wins.get(id); if (!w) return;

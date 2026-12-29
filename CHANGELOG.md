@@ -13,6 +13,10 @@
 - **系統監控的硬碟**：按組好 RAID 或 ZFS 之後的每個儲存空間分開顯示讀寫速度、曲線和已用容量，不再加成一個數字。系統碟和沒組成儲存空間的硬碟單獨列，每顆實體硬碟的速度在詳細頁。（[#16](https://github.com/wartw/wolfnet-nas/pull/16)）
 - **SWAP**：系統監控的記憶體加上 SWAP 的使用量，沒有 SWAP 時寫「未啟用」。（[#16](https://github.com/wartw/wolfnet-nas/pull/16)）
 - **系統監控小工具**：放不下時先列有問題的和最忙的儲存空間，並註明還有幾個，拉高小工具就會多列幾個。降級、重建和無法使用會直接標出來。（[#16](https://github.com/wartw/wolfnet-nas/pull/16)）
+- **上傳檔案和資料夾**：兩種都能選，也能一起拖進來，資料夾的層級會保留。（[#17](https://github.com/wartw/wolfnet-nas/pull/17)）
+- **背景上傳**：關掉檔案視窗也會繼續。電腦在右下角看進度，手機在最上面看，可以取消或重試。登入過期後重新登入，會自動接著傳。（[#17](https://github.com/wartw/wolfnet-nas/pull/17)）
+- **同名檔案**：整批只問一次，可以全部取代、全部略過，或只取代不同的。（[#17](https://github.com/wartw/wolfnet-nas/pull/17)）
+- **上傳更新檔**：會等其他檔案傳完才更新 NAS。（[#17](https://github.com/wartw/wolfnet-nas/pull/17)）
 
 ## 0.7.9
 

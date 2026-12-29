@@ -1,4 +1,5 @@
-import { menuAt, h, api, del, act, btn, bytes, when, icon, input, field, dialog, confirmBox, toast, copy, secretRow, select, check, confirmLock, span } from './core.js';
+import { menuAt, h, api, act, btn, bytes, when, icon, input, field, dialog, confirmBox, toast, copy, secretRow, select, check, confirmLock, span } from './core.js';
+import { addFiles, addDropped, left } from './uploads.js';
 
 const kind = n => { const e = n.split('.').pop().toLowerCase();
   if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp'].includes(e)) return 'image';
@@ -13,10 +14,11 @@ export const files = { id: 'files', name: '檔案', icon: 'folder', color: '#b26
 function render(body, ctx) {
   let cur = '/', data = { entries: [] }, sel = new Set(), clip = null, found = null, anchor = null, ear = null, stale = false, boxing = false;
   const crumbs = h('div', { class: 'crumbs' }), tools = h('div', { class: 'row' }), list = h('div', { class: 'files', tabindex: '0', 'aria-label': '檔案清單' }), prog = h('div', { class: 'stack' });
-  const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { upload([...pick.files].map(f => [f, f.name])); pick.value = ''; } });
+  const chooser = more => { const i = h('input', { type: 'file', multiple: true, hidden: true, ...more, onchange: () => { upload([...i.files]); i.value = ''; } }); return i; };
+  const pick = chooser(), pickDir = 'webkitdirectory' in pick && chooser({ webkitdirectory: true });
   const find = input('q', '', { type: 'search', placeholder: '搜尋檔名', style: 'width:170px', 'aria-label': '搜尋檔名', onkeydown: act2(e => e.key === 'Enter' && search()) });
   function act2(fn) { return e => Promise.resolve(fn(e)).catch(x => toast(x.message, true)); }
-  body.append(crumbs, h('div', { class: 'row between' }, tools, find), prog, list, pick);
+  body.append(crumbs, h('div', { class: 'row between' }, tools, find), prog, list, pick, pickDir || []);
 
   async function go(p) { data = await api('files/list?' + new URLSearchParams({ path: p })); const moved = cur !== data.path || !ear; cur = data.path; sel.clear(); anchor = null; found = null; draw(); if (moved) listen(); }
   // The same folder again, because something changed in it. What is selected stays.
@@ -45,7 +47,7 @@ function render(body, ctx) {
           const { done, value } = await rd.read();
           if (done || !ctx.alive()) { c.abort(); if (done && ctx.alive()) { ear = null; setTimeout(listen, 1000); } return; }
           const t = dec.decode(value);
-          if (t.includes('changed') || t.includes('ready') && wait > 1000) { clearTimeout(again); again = setTimeout(refresh, 80); }
+          if (t.includes('changed') || t.includes('ready') && wait > 1000) again ||= setTimeout(() => { again = 0; refresh(); }, left() > 3 ? 3000 : 80); // not for each of many files
           if (t.includes('ready')) wait = 1000;
         }
       } catch { /* again below */ }
@@ -67,7 +69,7 @@ function render(body, ctx) {
     crumbs.replaceChildren(h('button', { onclick: act(() => go('/')) }, '所有資料夾'), ...parts.flatMap((p, i) => ['/', h('button', { onclick: act(() => go('/' + parts.slice(0, i + 1).join('/'))) }, p)]));
     const rows = found ? found.entries : data.entries;
     list.replaceChildren(...rows.map(row));
-    if (!rows.length) list.append(h('p', { class: 'note' }, found ? '找不到符合的檔案。' : cur === '/' ? (ctx.me.admin ? '還沒有共享資料夾。請先到「儲存空間」建立磁碟區，再到「共享資料夾」新增。' : '目前沒有你能開啟的資料夾，請聯絡管理員。') : data.rw ? '這裡是空的。按「上傳」或把檔案拖進來。' : '這裡是空的。'));
+    if (!rows.length) list.append(h('p', { class: 'note' }, found ? '找不到符合的檔案。' : cur === '/' ? (ctx.me.admin ? '還沒有共享資料夾。請先到「儲存空間」建立磁碟區，再到「共享資料夾」新增。' : '目前沒有你能開啟的資料夾，請聯絡管理員。') : data.rw ? '這裡是空的。按「上傳檔案」，或把檔案和資料夾拖進來。' : '這裡是空的。'));
     if (found?.partial) list.append(h('p', { class: 'note' }, '結果太多或搜尋太久，只顯示一部分。'));
     mark();
   }
@@ -77,7 +79,8 @@ function render(body, ctx) {
     for (const e of list.children) if (e.dataset.path) { const on = sel.has(e.dataset.path), c = e.querySelector('input'); e.classList.toggle('sel', on); if (c) c.checked = on; }
     const rw = data.rw && !found, some = sel.size > 0;
     tools.replaceChildren(...[
-      rw && !some && btn('上傳', () => pick.click(), 'main'),
+      rw && !some && btn('上傳檔案', () => pick.click(), 'main'),
+      rw && !some && pickDir && btn('上傳資料夾', () => pickDir.click()),
       rw && !some && btn('新資料夾', newFolder),
       rw && !some && clip && btn((clip.op === 'copy' ? '貼上 ' : '移到這裡 ') + clip.paths.length + ' 個', paste),
       some && h('span', {}, '已選 ' + sel.size + ' 個'),
@@ -205,7 +208,7 @@ function render(body, ctx) {
       one && !e.dir && data.versions && ['先前的版本', () => older(e)], one && ['建立分享連結', () => shareLink(e)], rw && [one && e.lock ? '延長上鎖' : '上鎖', () => lockAll(chosen())], one && ['內容', () => about(e)], null,
       rw && free && ['刪除', () => removeAll(chosen()), 'bad'],
     ] : [
-      rw && !found && ['上傳檔案', () => pick.click()], rw && !found && ['新資料夾', newFolder], rw && !found && clip && ['貼上 ' + clip.paths.length + ' 個', paste], null,
+      rw && !found && ['上傳檔案', () => pick.click()], rw && !found && pickDir && ['上傳資料夾', () => pickDir.click()], rw && !found && ['新資料夾', newFolder], rw && !found && clip && ['貼上 ' + clip.paths.length + ' 個', paste], null,
       ['全選', () => { rowsNow().forEach(z => sel.add(z.path)); mark(); }], !found && data.versions && ['找回刪除的檔案', () => older({ name: cur.split('/').pop(), path: cur }, true)], ['重新整理', () => go(cur)],
     ];
     menuAt(x, y, items, n > 1 && e && '已選 ' + n + ' 個');
@@ -280,77 +283,12 @@ function render(body, ctx) {
   const shareLink = e => dialog('分享「' + e.name + '」', [h('p', { class: 'dim' }, '拿到連結的人不用帳號就能下載。'), field('有效期限', select('d', [['1', '1 天'], ['7', '7 天'], ['30', '30 天'], ['365', '1 年']], '7')), field('密碼（可不設）', input('p', '', { type: 'password', autocomplete: 'new-password' }))], {
     ok: '建立連結', onok: async f => { const r = await api('links', { path: e.path, days: +f.d.value, password: f.p.value }); setTimeout(() => dialog('分享連結', secretRow('連結', location.origin + '/s/' + r.token))); } });
 
-  // Uploads run one after another; each shows its own progress. A big file goes
-  // in pieces. After a break the NAS says how much it has, also days later.
-  const PIECE = 16 << 20, pause = ms => new Promise(r => { const t = setTimeout(r, ms); addEventListener('online', () => { clearTimeout(t); r(); }, { once: true }); });
-  let queue = Promise.resolve();
-  function upload(items) {
-    const dir = cur;
-    if (!data.rw) return toast('這裡不能上傳', true);
-    for (const [f, name] of items) {
-      const bar = h('i', { style: 'width:0' }), note = h('span', { class: 'small dim num' }, '等待中'), big = f.size > PIECE / 2;
-      let stop = false, x = null;
-      const line = h('div', {}, h('div', { class: 'row between' }, h('span', { class: 'small break' }, name), h('span', { class: 'row' }, note, btn('取消', () => { stop = true; x?.abort(); }, 'sm'))), h('div', { class: 'meter' }, bar));
-      prog.append(line);
-      const base = { path: dir + '/' + name, mtime: f.lastModified || '', ...(name.includes('/') ? { mkdir: 1 } : {}) }, id = { ...base, size: f.size };
-      let speed = 0, seen = 0, seenAt = 0;
-      const show = n => {
-        const now = performance.now();
-        if (!seenAt || n < seen) { seen = n; seenAt = now; } else if (now - seenAt > 700) { const v = (n - seen) / (now - seenAt) * 1000; speed = speed ? speed * .7 + v * .3 : v; seen = n; seenAt = now; }
-        bar.style.width = n / (f.size || 1) * 100 + '%'; note.textContent = bytes(n) + '／' + bytes(f.size) + (speed ? '，' + bytes(speed) + '/s' : '');
-      };
-      const put = (url, blob, from) => new Promise((ok, no) => {
-        x = new XMLHttpRequest();
-        x.open('PUT', url);
-        x.setRequestHeader('X-NAS', '1');
-        // A line that is dead without saying so ends here.
-        let last = Date.now(); const dead = setInterval(() => { if (Date.now() - last > 45000) x.abort(); }, 5000), fin = fn => a => { clearInterval(dead); fn(a); };
-        x.upload.onprogress = e => { last = Date.now(); show(from + e.loaded); };
-        x.onload = fin(() => { let r = {}; try { r = JSON.parse(x.responseText); } catch { /* not ours */ } if (x.status < 300) return ok(r); no(Object.assign(new Error(r.error || '上傳失敗'), { status: x.status })); });
-        x.onerror = x.onabort = fin(() => no(Object.assign(new Error('連線中斷'), { status: 0 })));
-        x.send(blob);
-      });
-      // Runs fn until the NAS answers. Only a clear no ends it.
-      const until = async fn => {
-        for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
-          if (stop) throw new Error('已取消');
-          try { return await fn(); }
-          catch (e) { if (stop) throw new Error('已取消'); if (e.status && ![502, 503, 504].includes(e.status)) throw e; note.textContent = '連線中斷，恢復後會自動接著傳'; await pause(wait); }
-        }
-      };
-      queue = queue.then(async () => {
-        let over = {};
-        const info = await until(() => api('files/part?' + new URLSearchParams({ ...id, size: f.size || 1 })));
-        if (info.exists) { if (!await confirmBox('已有同名檔案', '「' + name + '」已存在，要取代嗎？', '取代', () => true)) return; over = { overwrite: 1 }; }
-        if (!big) { await until(() => put(q('put', { ...base, ...over }), f, 0)); return; }
-        let have = info.have;
-        if (have) toast('「' + name + '」從 ' + bytes(have) + ' 接著傳');
-        for (let done = false; !done;) {
-          show(have);
-          const r = await until(async () => {
-            try { return await put(q('part', { ...id, ...over, at: have }), f.slice(have, have + PIECE), have); }
-            catch (e) { if (e.status === 0 && !stop) { note.textContent = '連線中斷，恢復後會自動接著傳'; const i = await api('files/part?' + new URLSearchParams(id)); if (i.exists && !i.have && !over.overwrite) return { done: true }; have = i.have; seenAt = 0; } throw e; }
-          });
-          done = r.done; if (!done) have = r.have;
-        }
-      }).catch(async e => {
-        if (stop && big) await del('files/part?' + new URLSearchParams(id)).catch(() => {});
-        toast(name + '：' + (e.status === 401 ? '登入已過期。重新登入後再選一次同一個檔案，就會接著傳' : e.message), true);
-      }).finally(() => { line.remove(); if (!prog.querySelector('.meter') && ctx.alive()) refresh(); });
-    }
-  }
-  addEventListener('beforeunload', e => { if (prog.querySelector('.meter') && ctx.alive()) e.preventDefault(); });
+  // The uploads themselves live in uploads.js and go on without this window.
+  const upload = list => data.rw ? addFiles(list, cur) : toast('這裡不能上傳', true);
+  const arrived = e => { if (!ctx.alive()) document.removeEventListener('nas-uploaded', arrived); else if ((cur + '/').startsWith(e.detail + '/')) refresh(); };
+  document.addEventListener('nas-uploaded', arrived);
   body.addEventListener('dragover', e => { e.preventDefault(); body.classList.add('drop'); });
   body.addEventListener('dragleave', e => { if (!body.contains(e.relatedTarget)) body.classList.remove('drop'); });
-  body.addEventListener('drop', async e => {
-    e.preventDefault(); body.classList.remove('drop');
-    const out = [];
-    const read = async (en, pre) => {
-      if (en.isFile) out.push([await new Promise((a, b) => en.file(a, b)), pre + en.name]);
-      else { const r = en.createReader(); for (;;) { const l = await new Promise((a, b) => r.readEntries(a, b)); if (!l.length) break; for (const c of l) await read(c, pre + en.name + '/'); } }
-    };
-    for (const en of [...e.dataTransfer.items].map(i => i.webkitGetAsEntry()).filter(Boolean)) await read(en, '');
-    upload(out);
-  });
-  go('/').catch(e => toast(e.message, true));
+  body.addEventListener('drop', e => { e.preventDefault(); body.classList.remove('drop'); if (data.rw) addDropped(e.dataTransfer, cur); else toast('這裡不能上傳', true); });
+  go(ctx.arg || '/').catch(e => { toast(e.message, true); if (ctx.arg) go('/').catch(() => {}); });
 }

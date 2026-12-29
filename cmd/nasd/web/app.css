@@ -209,3 +209,18 @@ dialog footer{padding:12px 20px 16px;display:flex;gap:8px;justify-content:flex-e
 @container (max-width:620px){.log-list li,.log-list.sys li{grid-template-columns:auto auto minmax(0,1fr)}.log-list li>.msg{grid-column:1/-1}}
 @media (max-width:720px){.log-bar>input[type=search]{flex-basis:100%}.log-bar>select{flex:1 1 30%}.log-days{flex:1 1 100%}.log-days input{flex:1;min-width:0}
   .log-cats{flex-wrap:nowrap;overflow-x:auto;margin:0 -14px;padding:2px 14px}.log-cats button{flex:none;min-height:38px}}
+/* uploads: a strip under the windows, so that it covers nothing; the list opens above it */
+.ups{position:relative;z-index:90000;flex:none;padding:6px 12px 10px;display:flex;justify-content:flex-end}
+.up-head,.up-pop{background:var(--paper);color:var(--ink);border-radius:12px;box-shadow:0 6px 22px #0005}
+.ups>.up-head{width:min(440px,100%);padding:9px 12px}.up-head{display:grid;gap:7px}.up-head .btn{white-space:nowrap}
+.up-pop{position:absolute;right:12px;bottom:calc(100% - 2px);width:min(440px,calc(100% - 24px));max-height:min(440px,60vh);overflow:auto;padding:4px 14px}
+.up-line{display:flex;gap:8px;align-items:center}.up-name{flex:1;min-width:0}
+.up-batch{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}.up-batch:last-child{border:0}
+.up-items{display:grid;gap:10px}.up-items:empty{display:none}.up-item{display:grid;gap:5px}.up-item .meter,.up-head .meter,.up-batch .meter{height:6px}
+.up-to{border:0;background:none;padding:0;color:var(--acc);text-align:left;text-decoration:underline}.up-bad{color:var(--bad)}
+.upchip,.up-sheet .up-head{box-shadow:none}.up-sheet .up-head{border-radius:0}
+.top .upchip{display:none;position:relative;overflow:hidden;background:#fff2;font-variant-numeric:tabular-nums}.top .upchip.bad{background:#8c2413}
+.upchip::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:var(--up,0);background:#ffd166}
+@media (min-width:721px){body:has(.ups:not([hidden])) #toasts{bottom:84px}}
+@media (min-width:1000px){body:has(.up-pop:not([hidden])) #toasts{right:466px;bottom:14px}}
+@media (max-width:720px){.ups{display:none}.top .upchip{display:block}}

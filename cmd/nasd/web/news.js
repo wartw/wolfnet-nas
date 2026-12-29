@@ -3,6 +3,7 @@
 // The NAS sends plain text and numbers. Everything here goes in as text, and
 // the only address is the one below with a number behind it.
 import { h, api, btn, dialog, toast } from './core.js';
+import { reload } from './uploads.js';
 
 const PR = 'https://github.com/wartw/wolfnet-nas/pull/';
 const mark = (text, cls) => h('span', { class: 'tag ' + cls }, text);
@@ -45,7 +46,7 @@ export async function offer(n) {
 
 async function updated(n, stale) {
   await dialog('NAS 已更新到 ' + n.version, [h('p', lead, '從 ' + n.done.from + ' 更新完成。這次改了這些：'), parts(n.done.notes, n.version), h('p', { class: 'small dim' }, '之後可以按左上角的 NAS 名稱，選「版本更新說明」再看一次。')],
-    stale ? { wide: true, ok: '重新載入網頁', cancel: '關閉', onok: async () => { await seen({ read: n.version }); location.reload(); } } : { wide: true });
+    stale ? { wide: true, ok: '重新載入網頁', cancel: '關閉', onok: async () => { await seen({ read: n.version }); reload(); } } : { wide: true });
   await seen({ read: n.version });
 }
 
@@ -71,7 +72,7 @@ function working(j, from, to) {
       for (let idle = 0; d.isConnected; await new Promise(r => setTimeout(r, 2500))) {
         try {
           const n = await api('me/news');
-          if (n.version !== from) { location.reload(); return; }
+          if (n.version !== from) { d.close(); reload(); return; }
           if (n.fail && n.fail.to === to) { d.close(); return; } // its own window tells why
           const x = (await api('jobs')).find(x => x.id === j.id);
           if (x?.state === 'running') continue;

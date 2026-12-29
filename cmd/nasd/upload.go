@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -64,8 +65,107 @@ func (w *worker) partInfo(rw http.ResponseWriter, r *http.Request) {
 	if i, err := p.s.root.Lstat(p.tmp); err == nil && i.Mode().IsRegular() && i.Size() <= p.size {
 		have = i.Size()
 	}
-	_, err = p.s.root.Lstat(p.rel)
-	wjson(rw, map[string]any{"have": have, "exists": err == nil})
+	out := map[string]any{"have": have, "exists": false}
+	if i, err := p.s.root.Lstat(p.rel); err == nil {
+		out["exists"], out["dir"], out["size"], out["mtime"] = true, i.IsDir(), i.Size(), i.ModTime().UnixMilli()
+	}
+	wjson(rw, out)
+}
+
+// mkdirs makes a folder with all above it. A file in the way is an error of its
+// own: for the page a plain "exists" would mean the file that is uploaded.
+func mkdirs(r *os.Root, dir string) error {
+	err := r.MkdirAll(dir, 0o770)
+	if errors.Is(err, fs.ErrExist) {
+		return syscall.ENOTDIR
+	}
+	return err
+}
+
+// drain reads what the browser still sends after a refusal. Many browsers show
+// the answer only then, and would otherwise report a broken line.
+func drain(r *http.Request) { io.CopyN(io.Discard, r.Body, partPiece) }
+
+type haveFile struct {
+	Name  string `json:"name"`
+	Dir   bool   `json:"dir"`
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"`
+	Lock  bool   `json:"lock"`
+}
+
+// have tells before an upload which of its files exist already, and how much
+// room there is, so that the page asks once and not for every file.
+func (w *worker) have(rw http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Dest  string   `json:"dest"`
+		Names []string `json:"names"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(&q); err != nil {
+		wfail(rw, err)
+		return
+	}
+	s, rel, err := w.resolve(q.Dest, true)
+	if err != nil {
+		wfail(rw, err)
+		return
+	}
+	d, err := s.root.Open(rel)
+	if err != nil {
+		wfail(rw, err)
+		return
+	}
+	defer d.Close()
+	i, err := d.Stat()
+	if err == nil && !i.IsDir() {
+		err = syscall.ENOTDIR
+	}
+	if err != nil {
+		wfail(rw, err)
+		return
+	}
+	free := int64(-1)
+	var v syscall.Statfs_t
+	if syscall.Fstatfs(int(d.Fd()), &v) == nil {
+		free = int64(v.Bavail) * int64(v.Bsize)
+	}
+	out := []haveFile{}
+	// Most files of a new folder have a parent that is not there either.
+	gone := map[string]bool{}
+	for _, n := range q.Names {
+		_, p, err := w.resolve(path.Join(q.Dest, path.Clean("/"+n)), true)
+		if err != nil {
+			wfail(rw, err)
+			return
+		}
+		dir := path.Dir(p)
+		if dir != rel {
+			g, ok := gone[dir]
+			if !ok {
+				_, err := s.root.Stat(dir)
+				g = err != nil
+				gone[dir] = g
+			}
+			if g {
+				continue
+			}
+		}
+		i, err := s.root.Lstat(p)
+		if err != nil {
+			continue
+		}
+		out = append(out, haveFile{n, i.IsDir(), i.Size(), i.ModTime().UnixMilli(), lockedAt(s, p)})
+	}
+	wjson(rw, map[string]any{"free": free, "locked": immutable(d, "."), "have": out})
+}
+
+func lockedAt(s *wshare, rel string) bool {
+	d, err := s.root.Open(path.Dir(rel))
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	return immutable(d, path.Base(rel))
 }
 
 // partDrop forgets an upload that nobody wants to finish.
@@ -87,6 +187,7 @@ func (w *worker) partDrop(rw http.ResponseWriter, r *http.Request) {
 func (w *worker) partPut(rw http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	have, done, err := w.addPart(q, r)
+	defer drain(r)
 	if err != nil {
 		wfail(rw, err)
 		return
@@ -104,7 +205,7 @@ func (w *worker) addPart(q url.Values, r *http.Request) (have int64, done bool, 
 		return 0, false, errors.New("位置不正確")
 	}
 	if q.Get("mkdir") != "" {
-		if err := p.s.root.MkdirAll(path.Dir(p.rel), 0o770); err != nil {
+		if err := mkdirs(p.s.root, path.Dir(p.rel)); err != nil {
 			return 0, false, err
 		}
 	}

@@ -193,6 +193,8 @@ func loggedAsUser(w http.ResponseWriter, r *http.Request, user, via, to string, 
 				add("rename", p, dst)
 			case "rename":
 				add("rename", p, path.Join(path.Dir(p), o.Name))
+			case "mkdirs":
+				add("mkdir", p, "")
 			default:
 				add(o.Op, p, "")
 			}
