@@ -428,6 +428,7 @@ func pauseServices() {
 	run("targetcli", "clearconfig", "confirm=True")
 	resetWorkers()
 	stopClouds("")
+	stopFns("")
 	if es, err := os.ReadDir(bindRoot); err == nil {
 		for _, e := range es {
 			unbind(e.Name())
@@ -441,6 +442,7 @@ func resumeServices() {
 		event("error", "套用檔案服務設定失敗："+err.Error())
 	}
 	go startClouds("")
+	go startFns("")
 	if s := view(); s.S3.Enabled {
 		if err := startS3(); err != nil {
 			event("error", err.Error())

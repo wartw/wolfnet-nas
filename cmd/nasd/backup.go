@@ -451,7 +451,7 @@ func doTask(t Task, log func(string)) error {
 		return nil
 	case "sync":
 		from, to := paths[0], t.Remote+":"+strings.Trim(t.Path, "/")
-		a := []string{"--config", rcloneConf, t.Mode, "--stats", "30s", "--stats-one-line", "-v", "--exclude", "/" + recycleDir + "/**", "--exclude", ".~upload-*", "--exclude", "/.zfs/**"}
+		a := []string{"--config", rcloneConf, t.Mode, "--stats", "30s", "--stats-one-line", "-v", "--exclude", "/" + recycleDir + "/**", "--exclude", ".~upload-*", "--exclude", "/.zfs/**", "--exclude", "/" + fnDir + "/**"}
 		for _, c := range s.cloudsIn(t.Shares[0]) {
 			a = append(a, "--exclude", "/"+rcloneGlob.Replace(c.Name)+"/**") // it is outside already
 		}
@@ -648,7 +648,16 @@ func restoreBackup(id, version, share string) (*Job, error) {
 		if _, err := run("chown", "-R", "-h", "root:root", dst); err != nil {
 			return err
 		}
-		_, err := runOpt(cmdOpt{Timeout: 6 * time.Hour}, "setfacl", "-R", "-P", "--set", aclSpec(*h), dst)
-		return err
+		if _, err := runOpt(cmdOpt{Timeout: 6 * time.Hour}, "setfacl", "-R", "-P", "--set", aclSpec(*h), dst); err != nil {
+			return err
+		}
+		for _, n := range t.Shares { // the data of functions stays closed, see fnCopies
+			if x := s.share(n); x != nil && exists(dst+x.path()+"/"+fnDir) {
+				if err := steps(func(string) {}, []string{"setfacl", "-b", dst + x.path() + "/" + fnDir}, []string{"chmod", "700", dst + x.path() + "/" + fnDir}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}), nil
 }

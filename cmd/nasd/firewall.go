@@ -109,6 +109,9 @@ func fwServices(s State) []fwService {
 		}
 		l = append(l, fwService{"fw-" + f.ID, "轉發：" + f.Name, p})
 	}
+	for _, f := range s.Fns {
+		l = append(l, fwService{"fn-" + f.ID, "函式：" + f.Name, []string{fmt.Sprintf("tcp:%d", f.Port)}})
+	}
 	for _, a := range s.Apps {
 		if a.Port > 0 {
 			l = append(l, fwService{"app-" + a.ID, "Docker：" + a.ID, []string{fmt.Sprintf("tcp:%d", a.Port)}})

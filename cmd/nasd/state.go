@@ -198,6 +198,7 @@ type State struct {
 	Shares    []Share           `json:"shares"`
 	Remotes   []Remote          `json:"remotes"`
 	Clouds    []CloudDir        `json:"clouds,omitempty"`
+	Fns       []Fn              `json:"fns,omitempty"`
 	Tasks     []Task            `json:"tasks"`
 	RootLock  time.Time         `json:"rootLock"` // nobody but nasd gets root since then
 	Links     []Link            `json:"links"`

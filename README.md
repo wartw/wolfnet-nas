@@ -1,4 +1,4 @@
-# NAS 系統 0.7.6
+# NAS 系統 0.7.7
 
 以 Ubuntu Server 26.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,7 +12,7 @@
 
 ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.7.6-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.7.7-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會先等網路分配 IP，再顯示網址。沒有 DHCP 時，照畫面輸入固定 IP 和閘道，網址就會出現。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。在主機螢幕上設過的固定 IP 會先幫你填好。
@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也
 
 ### 裝在現有的 Ubuntu Server 24.04 或 26.04
 
-下載 `wolfnet-nas_0.7.6_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.7_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.6_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.7_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -88,6 +88,7 @@ sudo apt install ./wolfnet-nas_0.7.6_amd64.deb
 | 快照與還原、Windows「以前的版本」 | Snapshot Replication | ZFS 已測試；不含複製到另一台 |
 | S3 伺服器（儲存桶、版本、金鑰） | （DSM 沒有內建） | 已用 AWS 官方 SDK 測試 |
 | S3 金鑰的權限：每個儲存桶可設唯讀或可讀寫，可停用、可設到期日 | （DSM 沒有內建） | 已測試 |
+| 無伺服器（實驗性）：在網頁寫 JavaScript 或 TypeScript，用網址、定時或新檔案觸發，有 KV、D1 和 R2 | （DSM 沒有內建） | 已測試：Ubuntu 24.04、26.04 和 ISO 安裝；隔離、KV、D1、R2、三種觸發、快照和備份還原都實測過。大量資料和長時間執行未測試 |
 | 把外部 S3 的儲存桶（或其他雲端）掛成共享資料夾裡的一個資料夾 | File Station 遠端連線 | 用自己的 S3 測過讀寫、改名、刪除、斷線和重新開機，未逐家測試 |
 | 連接 S3 與其他雲端，自動上傳或下載（不含雙向同步） | Cloud Sync | 用自己的 S3 測過，未逐家測試 |
 | 加密、去除重複的版本備份，從快照讀取，備份期間檔案變動也不影響 | Hyper Backup | 已測試備份與還原 |
@@ -122,6 +123,26 @@ sudo apt install ./wolfnet-nas_0.7.6_amd64.deb
 - 傳統 RAID 的 SSD 快取（ZFS 有）
 - 不用設定就能從外面連線（QuickConnect、FN Connect）
 - 專屬手機 App；照片與影音可先用 Immich 和 Jellyfin 的 App
+
+## 無伺服器（實驗性）
+
+在「無伺服器」新增函式，選一個範例，按「儲存並執行」就能用網址呼叫。寫法和 Cloudflare Workers 相同，用的也是 Cloudflare 的開源執行程式 [workerd](https://github.com/cloudflare/workerd)。
+
+| 功能 | 說明 |
+|---|---|
+| 網址 | 每個函式有自己的連接埠，用 HTTPS。預設要有金鑰才能呼叫：`?key=金鑰` 或標頭 `X-Function-Key` |
+| 定時 | 時間到執行 `scheduled()`。格式和 Cloudflare 相同，用 UTC 時間，設定頁會換算成你的時間 |
+| 新檔案 | 選一個資料夾，新增或修改檔案時執行 `queue()`，訊息的格式和 R2 的事件通知相同。約 20 到 30 秒內執行，失敗會重試，最多 3 次 |
+| KV、D1 | 每個函式各自一份。網頁上可以看 KV、下 SQL、匯入和匯出 `.sql` |
+| R2 | 接到這台 NAS 的 S3 儲存桶，或共享資料夾裡的一個資料夾。檔案就是一般的檔案，其他人看得到也能改 |
+| 記錄 | `console.log()` 的內容和錯誤 |
+
+- **「實驗性」的意思：** workerd 官方把 KV、D1、R2 和定時都標示為實驗性，以後的版本可能會改。所以 NAS 只附測試過的固定版本，跟著 NAS 更新，不會自己換新。
+- **請只執行你信任的程式。** workerd 的官方說明寫明它不是強化過的沙箱。所以每個函式另外用自己的帳號和行程執行，看不到 NAS 的檔案，連不到 NAS 本身和家裡的網路，也有記憶體、處理器、時間和資料大小的上限。這能擋住大部分的問題，但不是保證。
+- **只有管理員能新增和修改。** 函式存取儲存桶和資料夾時，用的是最後儲存它的管理員的權限。
+- **資料放在哪裡：** 程式、KV 和 D1 都在你選的共享資料夾裡，看不到，但會跟著它的快照和版本備份。還原在函式的「其他」頁。
+- **一個函式是一個檔案。** 用到 npm 套件的程式，要先用 esbuild 之類的工具打包成一個檔案再載入。
+- **和 Cloudflare 不同的地方：** 不支援 Python、Durable Objects、Workflows、Queues（只有新檔案的觸發）和其他綁定。KV、D1 不能讓兩個函式共用。資料夾當作 R2 用時，不支援分段上傳。
 
 ## 虛擬機
 
@@ -310,7 +331,7 @@ RAID 0、單碟和 ext4、XFS 沒有另一份資料或檢查碼可以對照，�
 
 主程式是 Go（`cmd/nasd`），網頁是不需要建置工具的 JavaScript（`cmd/nasd/web`）。執行 `./build.sh` 會產生安裝檔，`go test ./...` 跑單元測試。`test/` 裡是針對虛擬機的整合測試，**會清空硬碟，不要對正式的 NAS 執行**。
 
-用到的主要元件：OpenZFS、mdadm、LVM、Samba、vsftpd、versitygw、rclone、restic、LIO、NUT、Docker。
+用到的主要元件：OpenZFS、mdadm、LVM、Samba、vsftpd、versitygw、rclone、restic、workerd、LIO、NUT、Docker。
 
 ## 授權
 
@@ -324,6 +345,8 @@ RAID 0、單碟和 ext4、XFS 沒有另一份資料或檢查碼可以對照，�
 | versitygw | S3 伺服器 | Apache-2.0 |
 | rclone | 連接雲端 | MIT |
 | lego | 申請憑證 | MIT |
+| workerd | 執行函式 | Apache-2.0 |
+| esbuild | 檢查程式、轉換 TypeScript | MIT |
 | go-ldap、asn1-ber、go-ntlmssp | LDAP 登入 | MIT |
 | google/uuid | LDAP 登入 | BSD-3-Clause |
 

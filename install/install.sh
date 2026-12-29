@@ -11,7 +11,7 @@ if [ "${ID:-}" != ubuntu ] || [[ ! " 24.04 26.04 " == *" ${VERSION_ID:-} "* ]]; 
   [ "${NAS_FORCE:-}" = 1 ] || die "只在 Ubuntu Server 24.04 和 26.04 測試過，這台是 ${PRETTY_NAME:-未知系統}。要強制安裝請加 NAS_FORCE=1"
 fi
 [ "$(uname -m)" = x86_64 ] || die "目前只提供 x86_64 版本"
-for b in nasd versitygw rclone nas-cloud lego; do [ -x "bin/$b" ] || die "安裝檔不完整，缺少 bin/$b"; done
+for b in nasd versitygw rclone nas-cloud lego workerd; do [ -x "bin/$b" ] || die "安裝檔不完整，缺少 bin/$b"; done
 
 running() { [ -d /run/systemd/system ]; } # 製作開機映像檔時沒有執行中的系統
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
@@ -41,7 +41,7 @@ fi
 
 echo "== 安裝程式"
 install -d /opt/nas/bin
-for b in nasd versitygw rclone nas-cloud lego; do
+for b in nasd versitygw rclone nas-cloud lego workerd; do
   install -m 755 "bin/$b" "/opt/nas/bin/.$b.new"
   mv -f "/opt/nas/bin/.$b.new" "/opt/nas/bin/$b"
 done

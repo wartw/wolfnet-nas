@@ -8,6 +8,7 @@ require (
 )
 
 require (
+	github.com/evanw/esbuild v0.28.2
 	github.com/go-ldap/ldap/v3 v3.4.15
 	golang.org/x/sys v0.51.0
 )

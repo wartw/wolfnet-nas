@@ -42,6 +42,7 @@ type gateConf struct {
 	Forwards []Forward   `json:"forwards"`
 	Default  pemPair     `json:"default"`
 	Certs    []pemPair   `json:"certs"`
+	Fns      []gateFn    `json:"fns"`
 }
 
 const (
@@ -68,6 +69,7 @@ type gateState struct {
 	rules []gateRule
 	tcp   map[int]gateFwd
 	udp   map[int]gateFwd
+	fns   map[int]gateFn
 	certs []*tls.Certificate
 	def   *tls.Certificate
 }
@@ -81,6 +83,8 @@ type gate struct {
 	plain  *http.Server
 	webL   *feedListener
 	plainL *feedListener
+	fn     *http.Server
+	fnL    *feedListener
 }
 
 func prefixes(l []string) []netip.Prefix {
@@ -117,7 +121,7 @@ func remoteAddr(s string) netip.Addr {
 }
 
 func loadGate(c gateConf) (*gateState, error) {
-	s := &gateState{conf: c, tcp: map[int]gateFwd{}, udp: map[int]gateFwd{}}
+	s := &gateState{conf: c, tcp: map[int]gateFwd{}, udp: map[int]gateFwd{}, fns: map[int]gateFn{}}
 	load := func(p pemPair) *tls.Certificate {
 		x, err := tls.X509KeyPair([]byte(p.Cert), []byte(p.Key))
 		if err != nil {
@@ -138,6 +142,10 @@ func loadGate(c gateConf) (*gateState, error) {
 	}
 	for _, r := range c.Rules {
 		s.rules = append(s.rules, gateRule{r, prefixes(r.Allow), r.handler(c)})
+	}
+	for _, f := range c.Fns {
+		f.h = f.handler()
+		s.fns[f.Port] = f
 	}
 	for _, f := range c.Forwards {
 		g := gateFwd{f, prefixes(f.Allow)}
@@ -321,14 +329,16 @@ func (f *feedListener) Close() error   { f.once.Do(func() { close(f.done) }); re
 func (f *feedListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 func gateMain() error {
-	g := &gate{open: map[string]io.Closer{}, errs: map[string]string{}, webL: newFeed(), plainL: newFeed()}
+	g := &gate{open: map[string]io.Closer{}, errs: map[string]string{}, webL: newFeed(), plainL: newFeed(), fnL: newFeed()}
 	if err := g.load(); err != nil {
 		return err
 	}
 	g.web = &http.Server{Handler: g, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12,
 		GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) { return g.st.Load().cert(h) }}}
 	g.plain = &http.Server{Handler: g, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute}
+	g.fn = &http.Server{Handler: http.HandlerFunc(g.serveFn), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, TLSConfig: g.web.TLSConfig.Clone()}
 	go g.web.ServeTLS(g.webL, "", "")
+	go g.fn.ServeTLS(g.fnL, "", "")
 	go g.plain.Serve(g.plainL)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
@@ -339,6 +349,7 @@ func gateMain() error {
 			if s != syscall.SIGHUP {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
+				go g.fn.Shutdown(ctx)
 				g.web.Shutdown(ctx)
 				return nil
 			}
@@ -401,6 +412,9 @@ func (g *gate) listen(s *gateState) {
 	for p := range s.udp {
 		want[fmt.Sprintf("udp:%d", p)] = func() (io.Closer, error) { return g.udp(p) }
 	}
+	for p := range s.fns {
+		want[fmt.Sprintf("tcp:%d", p)] = feed(p, g.fnL)
+	}
 	// The web ports are named apart from the forwards, so that a port which
 	// changes its purpose is opened again.
 	name := func(k string) string {
@@ -409,6 +423,9 @@ func (g *gate) listen(s *gateState) {
 		}
 		if len(s.rules) > 0 && k == fmt.Sprintf("tcp:%d", s.conf.HTTP) {
 			return "http:" + k[4:]
+		}
+		if p, _ := strconv.Atoi(k[4:]); s.fns[p].Port != 0 && k[:4] == "tcp:" {
+			return "fn:" + k[4:]
 		}
 		return k
 	}

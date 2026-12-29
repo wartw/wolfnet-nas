@@ -244,6 +244,11 @@ func deleteUser(name string) error {
 			return errors.New("請先刪除此帳號的 S3 金鑰")
 		}
 	}
+	for _, f := range s.Fns {
+		if f.Owner == name && f.needStore() {
+			return errors.New("函式「" + f.Name + "」用這個帳號開啟檔案，請先由別的管理員重新儲存它")
+		}
+	}
 	err := update(func(s *State) error {
 		s.Users = slices.DeleteFunc(s.Users, func(u User) bool { return u.Name == name })
 		s.Links = slices.DeleteFunc(s.Links, func(l Link) bool { return l.User == name })
