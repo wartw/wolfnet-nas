@@ -7,6 +7,9 @@
 - **搜尋記錄**：「記錄」的事件和系統記錄可以用關鍵字、帳號、IP、日期和等級搜尋，會找 NAS 保留的全部記錄，並顯示符合的筆數。（[#14](https://github.com/wartw/wolfnet-nas/pull/14)）
 - **記錄的分類**：事件分成登入與安全、儲存空間、備份、更新等 8 類，每一類顯示筆數。更新前的舊記錄也會分好。（[#14](https://github.com/wartw/wolfnet-nas/pull/14)）
 - **操作記錄**：新的一頁，只列出每個帳號做了什麼，可以選帳號。（[#14](https://github.com/wartw/wolfnet-nas/pull/14)）
+- **S3 連線**：先選服務商。選 AWS S3、Cloudflare R2 或 Vultr 時，端點這類固定的值會自動帶入，只要填區域或帳戶 ID 和兩個金鑰。其他服務選「其他（手動填寫）」。以前建立的連線照常能用。（[#15](https://github.com/wartw/wolfnet-nas/pull/15)）
+- **測試 S3 連線**：儲存前就能測試，連不上時用中文說明原因，例如金鑰不正確、區域不對。（[#15](https://github.com/wartw/wolfnet-nas/pull/15)）
+- **只開放特定儲存桶的金鑰**：用這種金鑰連 AWS S3 或 Cloudflare R2，也能做版本備份了，儲存桶要先在服務商那裡建立。以前建立的連線要打開編輯並儲存一次才會改用新的方式。（[#15](https://github.com/wartw/wolfnet-nas/pull/15)）
 
 ## 0.7.9
 

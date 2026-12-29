@@ -107,33 +107,15 @@ func saveRemote(r Remote) error {
 	}
 	s := view()
 	old := s.remote(r.ID)
-	p := map[string]string{}
-	for _, f := range t.Fields {
-		v := strings.TrimSpace(r.Params[f.Key])
-		if err := oneLine(f.Label, v); err != nil {
-			return err
-		}
-		if v == "" && f.Secret && old != nil {
-			v = old.Params[f.Key]
-		} else if v != "" && f.Key == "pass" {
-			o, err := runOpt(cmdOpt{Stdin: v}, "rclone", "obscure", "-")
-			if err != nil {
-				return err
-			}
-			v = strings.TrimSpace(o)
-		}
-		if v == "" && f.Need {
-			return errors.New("請填寫" + f.Label)
-		}
-		if v != "" {
-			p[f.Key] = v
-		}
+	p, err := remoteParams(r, old)
+	if err != nil {
+		return err
 	}
 	r.Params = p
 	if old == nil {
 		r.ID = "r" + randID(6)
 	}
-	err := update(func(s *State) error {
+	err = update(func(s *State) error {
 		if o := s.remote(r.ID); o != nil {
 			*o = r
 		} else {
@@ -145,6 +127,51 @@ func saveRemote(r Remote) error {
 		return err
 	}
 	return writeRclone()
+}
+
+// remoteParams checks what was filled in and gives the values for rclone. A
+// secret that is left empty stays as it was.
+func remoteParams(r Remote, old *Remote) (map[string]string, error) {
+	t := findRemoteType(r.Type)
+	if t == nil {
+		return nil, errors.New("不支援的類型")
+	}
+	in, was := r.Params, map[string]string{}
+	if old != nil && old.Type == r.Type {
+		was = old.Params
+	}
+	p := map[string]string{}
+	if r.Type == "s3" {
+		var err error
+		if in, err = s3Params(in, was); err != nil {
+			return nil, err
+		}
+		if in["no_check_bucket"] != "" { // not a field, only templates have it
+			p["no_check_bucket"] = in["no_check_bucket"]
+		}
+	}
+	for _, f := range t.Fields {
+		v := strings.TrimSpace(in[f.Key])
+		if err := oneLine(f.Label, v); err != nil {
+			return nil, err
+		}
+		if v == "" && f.Secret {
+			v = was[f.Key]
+		} else if v != "" && f.Key == "pass" {
+			o, err := runOpt(cmdOpt{Stdin: v}, "rclone", "obscure", "-")
+			if err != nil {
+				return nil, err
+			}
+			v = strings.TrimSpace(o)
+		}
+		if v == "" && f.Need {
+			return nil, errors.New("請填寫" + f.Label)
+		}
+		if v != "" {
+			p[f.Key] = v
+		}
+	}
+	return p, nil
 }
 
 func writeRclone() error {
@@ -222,18 +249,18 @@ func deleteRemote(id string) error {
 
 func rcloneLS(id, p string) ([]map[string]any, error) {
 	s := view()
-	if s.remote(id) == nil {
+	r := s.remote(id)
+	if r == nil {
 		return nil, errors.New("找不到連線")
 	}
 	if err := checkRemotePath(p); err != nil {
 		return nil, err
 	}
-	out, err := runOpt(cmdOpt{Timeout: 45 * time.Second}, "rclone", "--config", rcloneConf, "--contimeout", "10s", "--retries", "1", "--low-level-retries", "2", "lsjson", "--dirs-only", id+":"+p)
-	if err != nil {
-		return nil, err
+	l, err := listRemote(cmdOpt{}, rcloneConf, id+":"+p)
+	if err != nil && r.Type == "s3" {
+		return nil, s3Error(r.Params, strings.Trim(p, "/"), err)
 	}
-	r := []map[string]any{}
-	return r, json.Unmarshal([]byte(out), &r)
+	return l, err
 }
 
 func checkRemotePath(p string) error {

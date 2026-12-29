@@ -1457,14 +1457,18 @@ func routes() http.Handler {
 	// Backup and schedules
 	get("remotes", true, func(*call) (any, error) {
 		rs := append([]Remote{}, view().Remotes...)
+		s3 := map[string]map[string]string{}
 		for i := range rs {
+			if rs[i].Type == "s3" {
+				s3[rs[i].ID] = s3Show(rs[i].Params)
+			}
 			for _, f := range findRemoteType(rs[i].Type).Fields {
 				if f.Secret {
 					delete(rs[i].Params, f.Key)
 				}
 			}
 		}
-		return map[string]any{"remotes": rs, "types": remoteTypes, "providers": providers()}, nil
+		return map[string]any{"remotes": rs, "types": remoteTypes, "providers": providers(), "presets": s3Presets, "s3": s3}, nil
 	})
 	post("remotes", true, func(c *call) (any, error) {
 		var q Remote
@@ -1472,6 +1476,16 @@ func routes() http.Handler {
 			return nil, err
 		}
 		return done(saveRemote(q))
+	})
+	post("remotes/test", true, func(c *call) (any, error) {
+		var q struct {
+			Remote
+			Bucket string `json:"bucket"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return testS3(q.Remote, q.Bucket)
 	})
 	get("clouds", true, func(*call) (any, error) { return listClouds(), nil })
 	post("clouds", true, func(c *call) (any, error) {
