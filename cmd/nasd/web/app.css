@@ -147,6 +147,24 @@ dialog footer{padding:12px 20px 16px;display:flex;gap:8px;justify-content:flex-e
 @media (max-width:720px){.live{grid-template-columns:repeat(2,1fr);padding:10px 12px}}
 .meter.busy i{width:35%;animation:busy 1.4s ease-in-out infinite alternate}@keyframes busy{from{margin-left:0}to{margin-left:65%}}
 @media (prefers-reduced-motion:reduce){.meter.busy i{animation:none;width:100%;opacity:.5}}
+/* the monitor as a widget on the desktop; widget.js knows the sizes of the grid */
+.home.placed{grid-auto-rows:100px}
+.dock{grid-column:1/-1;justify-self:start;align-self:start;width:100%;position:relative;user-select:none}
+.dock.free{position:absolute;grid-area:auto}
+.dock>.live{width:100%;height:100%;max-width:none}.dock>.live:focus-visible{outline-color:#ffd166}
+.dock .live-top{padding-right:94px}
+.dock-tools{position:absolute;top:9px;right:10px;display:flex;gap:2px;justify-content:flex-end}
+.dock-tools button,.dock-size{border:0;background:none;color:var(--dim);width:28px;height:28px;padding:5px;border-radius:7px;display:grid;place-items:center}
+.dock-tools button:hover,.dock-size:hover{background:var(--soft);color:var(--ink)}.dock-tools svg,.dock-size svg{width:18px;height:18px}
+.dock-move{cursor:move}.dock-size{position:absolute;right:0;bottom:0;width:22px;height:22px;padding:2px;cursor:nwse-resize}
+.dock.two .live{grid-template-columns:repeat(2,1fr)}.dock.slim .live-p>.small{display:none}
+.dock.free .live-p>.small{white-space:nowrap;text-overflow:ellipsis}
+.dock.sized .live{grid-template-rows:auto minmax(0,1fr)}.dock.sized.two .live{grid-template-rows:auto repeat(2,minmax(0,1fr))}
+.dock.sized .live-p{grid-template-rows:auto minmax(28px,1fr) auto}.dock.sized canvas{height:0;min-height:100%}
+.dock.mini .live{grid-template-columns:1fr 1fr;gap:2px 18px;padding:8px 14px}.dock.mini .live-p{display:block}
+.dock.mini canvas,.dock.mini .live-p>.small,.dock.mini .dock-size{display:none}.dock.mini .dock-tools{top:6px}
+@media (min-width:721px){.dock{touch-action:none}.dock.mini:not(.free){grid-column:span 3}.dock.busy,.dock.busy *{cursor:grabbing}.dock.busy>.live{box-shadow:0 14px 36px #0007}}
+@media (max-width:720px){.dock-move,.dock-reset,.dock-size{display:none!important}.dock .live-top{padding-right:38px}}
 .live.in-win{box-shadow:none;border:1px solid var(--line);max-width:none}
 .files{outline:0;min-height:160px;align-content:start;user-select:none}.file.sel{background:var(--acc-soft)}
 .pop{position:fixed;z-index:99999;min-width:180px;max-width:280px;max-height:calc(100dvh - 12px);overflow:auto;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 12px 34px #0006;display:grid}

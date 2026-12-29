@@ -3,6 +3,7 @@ import { apps } from './views.js';
 import { files } from './files.js';
 import { guide } from './guide.js';
 import { liveCard } from './live.js';
+import { dock } from './widget.js';
 
 const root = document.getElementById('root');
 let me = null, host = 'NAS';
@@ -76,8 +77,10 @@ async function hear() {
 function desk() {
   tabs = h('div', { class: 'tabs' });
   const list = [...(me.files ? [files] : []), ...apps].filter(a => me.admin || !a.admin || me.manage.includes(a.area) || a.id === 'vms' && me.vms);
-  area = h('div', { class: 'area' }, h('div', { class: 'home' }, (me.admin || me.manage.includes('monitor')) && liveCard(() => open(apps.find(a => a.id === 'monitor'))), list.map(a =>
-    h('button', { class: 'launch', onclick: () => open(a) }, h('span', { class: 'tile', style: 'background:' + a.color }, icon(a.icon)), a.name))));
+  const home = h('div', { class: 'home' }, list.map(a =>
+    h('button', { class: 'launch', onclick: () => open(a) }, h('span', { class: 'tile', style: 'background:' + a.color }, icon(a.icon)), a.name)));
+  if (me.admin || me.manage.includes('monitor')) home.prepend(dock(liveCard(() => open(app('monitor'))), home, me.name));
+  area = h('div', { class: 'area' }, home);
   root.replaceChildren(h('div', { class: 'desk' },
     h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, h('span', { class: 'small' }, me.name)), area));
 }
