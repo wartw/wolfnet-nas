@@ -31,6 +31,8 @@ type User struct {
 	Access map[string]string `json:"access,omitempty"`
 	From   string            `json:"from,omitempty"` // "domain": from a directory
 	Gone   bool              `json:"gone,omitempty"` // no longer in the directory
+	// Icons is the order of the icons on this person's desktop.
+	Icons []string `json:"icons,omitempty"`
 }
 
 // off tells that an account must not be used for anything.
@@ -372,6 +374,7 @@ func (s *State) task(id string) *Task {
 
 var (
 	reUser  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
+	reIcon  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,30}$`)
 	reShare = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}_-]{0,59}$`)
 )
 

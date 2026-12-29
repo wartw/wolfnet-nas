@@ -432,3 +432,50 @@ func TestSMBReadsInLog(t *testing.T) {
 		t.Errorf("refused read: %+v", o)
 	}
 }
+
+func TestIconOrder(t *testing.T) {
+	stateDir = t.TempDir()
+	loadState()
+	if err := update(func(s *State) error {
+		s.Users = []User{{Name: "amy", Groups: []string{}}, {Name: "bob", Groups: []string{}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := routes()
+	ask := func(who, method, path, body string) (int, string) {
+		c := httptest.NewRecorder()
+		newSession(c, who)
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("X-NAS", "1")
+		r.AddCookie(c.Result().Cookies()[0])
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	if c, b := ask("amy", "POST", "/api/me/icons", `{"icons":["settings","s3","files"]}`); c != 200 {
+		t.Fatal(c, b)
+	}
+	loadState() // as after a restart
+	if _, b := ask("amy", "GET", "/api/hello", ""); !strings.Contains(b, `"icons":["settings","s3","files"]`) {
+		t.Error("the order is gone: " + b)
+	}
+	if _, b := ask("bob", "GET", "/api/hello", ""); !strings.Contains(b, `"icons":null`) {
+		t.Error("the order of someone else: " + b)
+	}
+	many := `"a0"`
+	for i := 1; i <= 100; i++ {
+		many += fmt.Sprintf(`,"a%d"`, i)
+	}
+	for _, x := range []string{`"a","a"`, `"<b>"`, `""`, many} {
+		if c, _ := ask("amy", "POST", "/api/me/icons", `{"icons":[`+x+`]}`); c != 400 {
+			t.Errorf("accepted %.40s", x)
+		}
+	}
+	if u := publicUser(view().Users[0]); u.Icons != nil {
+		t.Error("the list of users shows the order")
+	}
+	if c, _ := ask("amy", "POST", "/api/me/icons", `{"icons":[]}`); c != 200 || len(view().Users[0].Icons) > 0 {
+		t.Error("not back to the usual order")
+	}
+}

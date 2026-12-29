@@ -1,4 +1,4 @@
-# NAS 系統 0.7.7
+# NAS 系統 0.7.8
 
 以 Ubuntu Server 26.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,7 +12,7 @@
 
 ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.7.7-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.7.8-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會先等網路分配 IP，再顯示網址。沒有 DHCP 時，照畫面輸入固定 IP 和閘道，網址就會出現。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。在主機螢幕上設過的固定 IP 會先幫你填好。
@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也
 
 ### 裝在現有的 Ubuntu Server 24.04 或 26.04
 
-下載 `wolfnet-nas_0.7.7_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.8_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.7_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.8_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -112,6 +112,7 @@ sudo apt install ./wolfnet-nas_0.7.7_amd64.deb
 | 備份 KVM、HPE VM Essentials 的虛擬機 | Active Backup for Business | 已測試一般的 KVM，開機和關機的虛擬機還原後內容相同；HPE VM Essentials 未測試 |
 | 備份 VMware ESXi、Hyper-V、Proxmox VE、XCP-ng 的虛擬機 | Active Backup for Business | **未測試**，需要各平台的主機 |
 | 桌面上的系統監控小工具：拖動、調整大小、縮成只顯示數字，每個瀏覽器各自記住 | 桌面小工具 | 已在電腦的瀏覽器用試用頁測試；平板觸控未測試 |
+| 桌面圖示：拖動換順序（觸控先按住再拖，鍵盤按 Shift 加方向鍵），順序跟著 NAS 帳號，換電腦也一樣 | 桌面圖示 | 用模擬的網頁環境測過操作和記憶，還沒在實際的瀏覽器測過 |
 | 系統監控、記錄、Telegram、LINE、Discord、Slack、Email 與 Webhook 通知 | 資源監控、通知 | 監控和記錄已測試，通訊軟體用模擬的伺服器測過，Email 未測試 |
 
 應用中心：Immich（照片）、Jellyfin（影音）、Navidrome（音樂）、Nextcloud（文件協作）、qBittorrent（下載）、Syncthing（同步）、Vaultwarden（密碼）、Home Assistant、Frigate（監視器）、AdGuard Home、WireGuard。

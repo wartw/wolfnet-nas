@@ -117,6 +117,7 @@ export function dock(card, home, user) {
   // The click that ends a drag must not open the monitor. A key press has detail 0.
   box.addEventListener('click', e => { if (moved && e.detail) { e.stopPropagation(); e.preventDefault(); } moved = false; }, true);
   new ResizeObserver(layout).observe(home);
+  home.addEventListener('sorted', layout);
   return box;
 }
 

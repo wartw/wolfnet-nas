@@ -156,8 +156,10 @@ func saveUser(r UserReq, create bool) error {
 	}
 	err := update(func(s *State) error {
 		if o := s.user(u.Name); o != nil {
+			u.Icons = o.Icons // only the person changes these
 			*o = u
 		} else {
+			u.Icons = nil
 			s.Users = append(s.Users, u)
 		}
 		return nil

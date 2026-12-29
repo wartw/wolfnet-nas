@@ -4,6 +4,7 @@ import { files } from './files.js';
 import { guide } from './guide.js';
 import { liveCard } from './live.js';
 import { dock } from './widget.js';
+import { arrange, merge, sender, sortable } from './icons.js';
 
 const root = document.getElementById('root');
 let me = null, host = 'NAS';
@@ -11,7 +12,7 @@ let me = null, host = 'NAS';
 async function boot() {
   let r;
   try { r = await api('hello'); } catch (e) { root.replaceChildren(h('div', { class: 'gate' }, h('form', {}, h('h1', {}, '連不上 NAS'), h('p', {}, e.message), h('button', { class: 'btn main' }, '再試一次')))); return; }
-  host = r.host; document.title = host; me = r.user; if (me) { me.manage = r.manage; me.files = r.files; me.guide = r.guide; }
+  host = r.host; document.title = host; me = r.user; if (me) { me.manage = r.manage; me.files = r.files; me.guide = r.guide; me.icons = r.icons || []; }
   if (r.setup) setup(); else if (!me) login(); else { desk(); ear?.abort(); if (!hearing) { hearing = true; hear().finally(() => { hearing = false; }); } if (me.guide) guide(me); }
 }
 document.addEventListener('signed-out', () => { if (me) { me = null; wins.clear(); login('登入已過期，請重新登入'); } });
@@ -52,7 +53,7 @@ function login(text) {
 
 // ---- windows ----
 const wins = new Map();
-let z = 1, area, tabs, ear = null, hearing = false;
+let z = 1, area, tabs, sorted, ear = null, hearing = false;
 
 // Tells every open window at once when something on the NAS changed.
 async function hear() {
@@ -74,12 +75,15 @@ async function hear() {
   }
 }
 
+const icons = () => [...(me.files ? [files] : []), ...apps].filter(a => me.admin || !a.admin || me.manage.includes(a.area) || a.id === 'vms' && me.vms);
+const keepOrder = sender(ids => api('me/icons', { icons: ids }), e => toast('圖示的順序沒有存起來：' + e.message, true));
+
 function desk() {
   tabs = h('div', { class: 'tabs' });
-  const list = [...(me.files ? [files] : []), ...apps].filter(a => me.admin || !a.admin || me.manage.includes(a.area) || a.id === 'vms' && me.vms);
-  const home = h('div', { class: 'home' }, list.map(a =>
-    h('button', { class: 'launch', onclick: () => open(a) }, h('span', { class: 'tile', style: 'background:' + a.color }, icon(a.icon)), a.name)));
+  const home = h('div', { class: 'home' }, arrange(icons(), me.icons).map(a =>
+    h('button', { class: 'launch', 'data-id': a.id, title: '拖動可以換位置（觸控要先按住），或按 Shift 加方向鍵', onclick: () => open(a) }, h('span', { class: 'tile', style: 'background:' + a.color }, icon(a.icon)), a.name)));
   if (me.admin || me.manage.includes('monitor')) home.prepend(dock(liveCard(() => open(app('monitor'))), home, me.name));
+  sorted = sortable(home, ids => { me.icons = merge(me.icons, ids); keepOrder(me.icons); });
   area = h('div', { class: 'area' }, home);
   root.replaceChildren(h('div', { class: 'desk' },
     h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, h('span', { class: 'small' }, me.name)), area));
@@ -93,6 +97,7 @@ function mainMenu() {
   return [
     me.admin && ['關於這台 NAS', about], me.admin && ['設定引導', () => guide(me)], null,
     ['我的帳號', to('我的帳號')], me.admin && ['設定', () => open(app('settings'))], me.admin && ['檢查更新', to('更新')], me.admin && ['定時開關機', () => open(app('power'))], null,
+    me.icons.length > 0 && ['桌面圖示恢復預設順序', () => { me.icons = []; sorted(icons().map(a => a.id)); keepOrder([]); }], null,
     wins.size > 0 && ['縮小所有視窗', () => { for (const w of wins.values()) { w.el.hidden = true; w.el.style.display = 'none'; } mark(); }], wins.size > 0 && ['關閉所有視窗', () => [...wins.keys()].forEach(id => close(id, true))], null,
     me.admin && ['重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘，執行中的虛擬機和應用程式也會重新啟動。', '重新開機', async () => { await api('power', { action: 'reboot' }); away('NAS 正在重新開機', true); })],
     me.admin && ['關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', async () => { await api('power', { action: 'poweroff' }); away('NAS 正在關機'); }), 'bad'],

@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.7"
+var version = "0.7.8"
 
 //go:embed web
 var webFS embed.FS
@@ -178,7 +178,7 @@ func publicUser(u User) User {
 	if u.TOTP != "" {
 		u.TOTP = "on"
 	}
-	u.Hash = ""
+	u.Hash, u.Icons = "", nil
 	return u
 }
 
@@ -207,6 +207,7 @@ func routes() http.Handler {
 			s := view()
 			out["user"] = publicUser(*u)
 			out["manage"] = s.managed(u)
+			out["icons"] = u.Icons
 			out["files"] = s.mayUse(u, "files")
 			out["guide"] = u.Admin && !s.Guided && (len(s.Volumes) == 0 || len(s.Shares) == 0)
 			out["vms"] = slices.ContainsFunc(s.VMs, func(v VM) bool { return v.seenBy(u) })
@@ -275,6 +276,29 @@ func routes() http.Handler {
 			return nil, errors.New("驗證碼不正確，請確認手機時間")
 		}
 		return done(update(func(s *State) error { s.user(c.u.Name).TOTP = strings.ToUpper(q.Secret); return nil }))
+	})
+
+	// The order of the icons on the desktop. An empty list is the usual order.
+	post("me/icons", false, func(c *call) (any, error) {
+		var q struct{ Icons []string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		seen := map[string]bool{}
+		for _, id := range q.Icons {
+			if !reIcon.MatchString(id) || seen[id] || len(seen) == 100 {
+				return nil, errors.New("圖示的順序不正確")
+			}
+			seen[id] = true
+		}
+		return done(update(func(s *State) error {
+			u := s.user(c.u.Name)
+			if u == nil {
+				return errors.New("找不到帳號")
+			}
+			u.Icons = q.Icons
+			return nil
+		}))
 	})
 
 	// System
