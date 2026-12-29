@@ -2168,6 +2168,7 @@ func serve() error {
 	go guardLoop()
 	go contentLoop()
 	go versionLoop()
+	loadUpdates()
 	go updateLoop()
 	go rootLoop()
 	loadSessions(ranBefore())

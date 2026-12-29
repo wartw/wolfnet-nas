@@ -136,6 +136,22 @@ func TestRunInstaller(t *testing.T) {
 	}
 }
 
+// The result of an update is written down right after the restart.
+func TestResultJoinsHistory(t *testing.T) {
+	stateDir = t.TempDir()
+	loadState()
+	defer func(s UpdateStatus) { updates.st = s }(updates.st)
+	updates.st = UpdateStatus{}
+	record(UpdateItem{Name: "samba", From: "1", To: "2"})
+	putResult(UpdateItem{Name: "NAS 主程式", From: "0.7.4", To: "0.7.8", Err: "E: no such package"})
+	updates.st = UpdateStatus{} // the restart
+	loadUpdates()
+	followUpdate()
+	if h := updateStatus().History; len(h) != 2 || h[1].Err != "E: no such package" || view().Updates.Bad["nasd"] != "0.7.8" {
+		t.Error(h, view().Updates.Bad)
+	}
+}
+
 // Only in CI: needs the network. The lists of a released Ubuntu never lose a
 // package, so a failure here is about our list.
 func TestArchiveHasPackages(t *testing.T) {

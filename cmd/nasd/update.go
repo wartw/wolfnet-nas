@@ -139,12 +139,17 @@ func tooMany(s string) bool {
 	return strings.Contains(s, "toomanyrequests") || strings.Contains(s, "too many requests") || strings.Contains(s, "pull rate limit")
 }
 
-func updateLoop() {
+// loadUpdates comes before anything is recorded. Otherwise the result of the
+// update that just ended could get lost, or replace the whole history.
+func loadUpdates() {
 	if b, err := os.ReadFile(updateFile()); err == nil {
 		updates.Lock()
 		json.Unmarshal(b, &updates.st)
 		updates.Unlock()
 	}
+}
+
+func updateLoop() {
 	// An upgrade of Ubuntu may have ended while nasd was not there.
 	for range 3 {
 		time.Sleep(time.Minute)
