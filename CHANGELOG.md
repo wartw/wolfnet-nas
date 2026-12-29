@@ -1,0 +1,63 @@
+# 版本更新說明
+
+每一版改了什麼、來自哪個 PR。測過和還沒測的項目寫在各個 PR 裡。
+
+## 0.7.9
+
+0.7.8 在 Ubuntu 26.04 上會更新失敗，並自動改回舊版。請直接更新到 0.7.9。換成 7.0 核心的 Ubuntu 24.04 也一樣。
+
+- **線上更新**：修正 Ubuntu 26.04 無法更新 NAS 主程式。更新程式要裝的一個核心套件在新核心已經沒有了，現在沒有就略過。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
+- **更新失敗的原因**：顯示真正的錯誤，不再只寫「Reading state information...」。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
+- **登入狀態**：更新 NAS 主程式或重新開機後，不用重新登入。從舊版更新到 0.7.9 這一次，仍然要重新登入。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
+- **從更新來源安裝**：先寫明從哪一版更新到哪一版，確認後才開始。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
+- **版本更新說明**：每一版的發布頁寫明改了什麼、來自哪個 PR，以前的版本也補上。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
+
+## 0.7.8
+
+已知問題：在 Ubuntu 26.04 上會更新失敗，並自動改回舊版。請直接更新到 0.7.9。
+
+- **桌面圖示**：可以拖動排序，順序跟著帳號，換電腦或用手機看都一樣。（[#7](https://github.com/wartw/wolfnet-nas/pull/7)）
+- **從外面連線**：沒有對外 IP 也能用內建的 Tailscale 連回家，頁面會先檢查有沒有對外 IP。（[#8](https://github.com/wartw/wolfnet-nas/pull/8)）
+- **重大漏洞清單**：ubuntu.com 逾時的時候，保留已經查到的部分，之後接著查，並寫明是什麼時候的資料。（[#9](https://github.com/wartw/wolfnet-nas/pull/9)）
+- **升級 Ubuntu 的進度**：顯示目前階段、進度、經過時間和最新記錄。重新開機後顯示結果。（[#10](https://github.com/wartw/wolfnet-nas/pull/10)）
+- **電腦備份**：金鑰失效時只拒絕那一台，不再封鎖整個 IP，並寫明是哪台電腦和怎麼修。（[#11](https://github.com/wartw/wolfnet-nas/pull/11)）
+
+## 0.7.7
+
+沒有單獨發布，包含在 0.7.8。
+
+- **無伺服器環境（實驗性）**：在網頁寫 JavaScript 或 TypeScript，用網址、定時或新檔案觸發，有 KV、D1 和 R2。（[#6](https://github.com/wartw/wolfnet-nas/pull/6)）
+- **修正**：加密資料夾解鎖一陣子後鎖不起來；「改回上一版」漏掉外部儲存的元件。（[#6](https://github.com/wartw/wolfnet-nas/pull/6)）
+
+## 0.7.6
+
+沒有單獨發布，包含在 0.7.8。
+
+- **定時開關機**：可以指定日期，只執行一次。過期或執行過的會標示出來。（[#5](https://github.com/wartw/wolfnet-nas/pull/5)）
+- **修正**：系統時間突然往後跳時，不再補做中間的關機；新的開機時間設定失敗時，會清掉主機板裡舊的時間。（[#5](https://github.com/wartw/wolfnet-nas/pull/5)）
+
+## 0.7.5
+
+- **系統監控小工具**：可以移動、調整大小和縮小，每個瀏覽器各自記住位置。（[#4](https://github.com/wartw/wolfnet-nas/pull/4)）
+
+## 0.7.4
+
+- **外部 S3 當資料夾**：Amazon S3、Cloudflare R2、MinIO 等可以顯示成共享資料夾裡的一個資料夾，唯讀或可讀寫。（[#3](https://github.com/wartw/wolfnet-nas/pull/3)）
+- **版本備份**：先做快照再讀取，備份途中有人改檔也不影響內容。（[#3](https://github.com/wartw/wolfnet-nas/pull/3)）
+- **S3 金鑰**：每個儲存桶可以設唯讀或可讀寫，可以停用、設到期日，登入失敗會列入自動封鎖。（[#3](https://github.com/wartw/wolfnet-nas/pull/3)）
+- **UPS**：沒有設定時會關閉服務，不再顯示啟動失敗。（[#3](https://github.com/wartw/wolfnet-nas/pull/3)）
+
+## 0.7.3
+
+- **檔案**：右鍵選單、多選、斷線續傳、壓縮和解壓縮、即時更新。（[#2](https://github.com/wartw/wolfnet-nas/pull/2)）
+- **首頁**：即時系統監控、左上角選單、首次設定引導、定時開關機。（[#2](https://github.com/wartw/wolfnet-nas/pull/2)）
+- **虛擬機**：每顆磁碟可以選儲存空間，之後也能搬移。安裝時有進度視窗。（[#2](https://github.com/wartw/wolfnet-nas/pull/2)）
+- **更新**：每小時檢查，自動補裝缺少的套件，可以升級到 Ubuntu 26.04。ISO 改用 26.04。（[#2](https://github.com/wartw/wolfnet-nas/pull/2)）
+- **通知**：可以用 Telegram、LINE、Discord 和 Slack。（[#2](https://github.com/wartw/wolfnet-nas/pull/2)）
+- **Windows 備份**：下載 EXE 安裝，可以選磁碟。修復分割區太滿時不再失敗。（[#2](https://github.com/wartw/wolfnet-nas/pull/2)）
+
+## 0.7.2
+
+- **防火牆**：ISO 補上少了的 nftables，防火牆會真的擋連線。新增「只允許我的 IP」按鈕。（[#1](https://github.com/wartw/wolfnet-nas/pull/1)）
+- **安裝畫面**：顯示網頁安裝的網址。沒有 DHCP 時可以先設定固定 IP。（[#1](https://github.com/wartw/wolfnet-nas/pull/1)）
+- **DDNS**：同一個名稱可以放所有網卡的公開 IP。（[#1](https://github.com/wartw/wolfnet-nas/pull/1)）

@@ -87,6 +87,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          printf '目前只在虛擬機測試過，請先用沒有重要資料的硬碟試。安裝步驟、已測和未測的項目請看 [README](https://github.com/%s/blob/%s/README.md)。\n' "$GITHUB_REPOSITORY" "v$V" > "$RUNNER_TEMP/notes"
+          .github/notes.sh "$V" > "$RUNNER_TEMP/notes"
           shopt -s nullglob
           gh release create "v$V" --target "$GITHUB_SHA" --title "NAS $V" --notes-file "$RUNNER_TEMP/notes" dist/*.tar.gz dist/*.deb dist/*.iso dist/*.nas dist/*.sha256
+      # 以前發布的版本，說明都是同一句話。還沒寫明來自哪個 PR 的，從 CHANGELOG.md 補上，不動檔案和標籤
+      - name: Add the notes of older versions
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for v in $(sed -n 's/^## //p' CHANGELOG.md); do
+            [ "$v" != "$V" ] || continue
+            old=$(gh release view "v$v" --json body --jq .body 2>/dev/null) || continue # 沒有單獨發布
+            [[ $old != *"$GITHUB_REPOSITORY/pull/"* ]] || continue
+            .github/notes.sh "$v" > "$RUNNER_TEMP/notes"
+            gh release edit "v$v" --notes-file "$RUNNER_TEMP/notes"
+          done
