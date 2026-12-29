@@ -40,6 +40,7 @@ type PC struct {
 	Name     string    `json:"name"`
 	Volume   string    `json:"volume"`
 	Token    string    `json:"token,omitempty"`    // hash
+	Old      []string  `json:"old,omitempty"`      // hashes that Token had before
 	Password string    `json:"password,omitempty"` // of the repository
 	Hook     string    `json:"hook,omitempty"`     // hash of the key of the start address
 	Back     string    `json:"back,omitempty"`     // hash of the code that restores the whole computer
@@ -189,7 +190,7 @@ func savePC(h PC, addr string) (id, code string, err error) {
 		if err := view().volumeOK(h.Volume); err != nil {
 			return "", "", err
 		}
-		h.ID, h.Token, h.Password, h.Created = "h"+randID(6), tokenHash(tok), randID(25), time.Now()
+		h.ID, h.Token, h.Old, h.Password, h.Created = "h"+randID(6), tokenHash(tok), nil, randID(25), time.Now()
 		if err := checkPC(view(), &h); err != nil {
 			return "", "", err
 		}
@@ -215,7 +216,7 @@ func savePC(h PC, addr string) (id, code string, err error) {
 		if o == nil {
 			return errors.New("找不到這台電腦")
 		}
-		h.Volume, h.Token, h.Password, h.Hook, h.Back, h.BackEnd, h.Created = o.Volume, o.Token, o.Password, o.Hook, o.Back, o.BackEnd, o.Created
+		h.Volume, h.Token, h.Old, h.Password, h.Hook, h.Back, h.BackEnd, h.Created = o.Volume, o.Token, o.Old, o.Password, o.Hook, o.Back, o.BackEnd, o.Created
 		if (h.Site == nil) != (o.Site == nil) {
 			return errors.New("不能更改備份方式")
 		}
@@ -254,7 +255,7 @@ func newCode(id, addr string) (string, error) {
 		if h.Site != nil {
 			return errors.New("虛擬化平台不用代碼")
 		}
-		h.Token = tokenHash(tok)
+		h.Old, h.Token = lastOf(append(h.Old, h.Token), 10), tokenHash(tok)
 		return nil
 	}); err != nil {
 		return "", err
@@ -388,7 +389,7 @@ func deletePC(id string) (*Job, error) {
 			return err
 		}
 		if err := update(func(s *State) error {
-			s.PCs = slices.DeleteFunc(s.PCs, func(o PC) bool { return o.ID == id })
+			s.forgetPC(id)
 			return nil
 		}); err != nil {
 			h.release()
@@ -485,15 +486,13 @@ func pcRoutes() http.Handler {
 	})
 	// Other programs start a backup with this address. It can do nothing else.
 	m.HandleFunc("POST /start/{id}/{key}", func(w http.ResponseWriter, r *http.Request) {
-		key := "備份 " + clientIP(r)
-		if blocked(key) {
-			http.Error(w, "too many tries", http.StatusTooManyRequests)
-			return
-		}
-		s := view()
-		h := s.pc(r.PathValue("id"))
-		if h == nil || h.Hook == "" || subtle.ConstantTimeCompare([]byte(tokenHash(r.PathValue("key"))), []byte(h.Hook)) != 1 {
-			failed(key, "啟動備份")
+		id, key := r.PathValue("id"), r.PathValue("key")
+		h, _ := knownPC(id)
+		if h == nil || h.Hook == "" || subtle.ConstantTimeCompare([]byte(tokenHash(key)), []byte(h.Hook)) != 1 {
+			if _, wait := refuseKey(clientIP(r), id, key, link.Report{}, true, time.Now()); wait > 0 {
+				pcWait(w, wait)
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}
@@ -510,6 +509,7 @@ func pcRoutes() http.Handler {
 			http.Error(w, "bad request", 400)
 			return
 		}
+		accepted(h.ID, rep.Name, clientIP(r))
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(h.call(rep, clientIP(r)))
 	}))
@@ -528,26 +528,45 @@ func pcRoutes() http.Handler {
 	return m
 }
 
+// pcAuth lets in who has the right key, see pcrefuse.go for the others.
 func pcAuth(fn func(http.ResponseWriter, *http.Request, PC)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		key := "備份 " + clientIP(r)
-		if blocked(key) {
-			http.Error(w, "too many tries", http.StatusTooManyRequests)
-			return
-		}
 		id, tok, _ := r.BasicAuth()
-		s := view()
-		h := s.pc(id)
-		ok := h != nil && h.Site == nil && subtle.ConstantTimeCompare([]byte(tokenHash(tok)), []byte(h.Token)) == 1
-		if !ok && h != nil && h.Back != "" && time.Now().Before(h.BackEnd) && (r.Method == "GET" || r.Method == "HEAD") && (r.URL.Path == "/offer" || strings.HasPrefix(r.URL.Path, "/repo/")) {
-			ok = subtle.ConstantTimeCompare([]byte(tokenHash(tok)), []byte(h.Back)) == 1
-		}
-		if !ok {
-			failed(key, "連接備份")
-			http.Error(w, "the code is no longer valid", http.StatusUnauthorized)
+		h, _ := knownPC(id)
+		hash := []byte(tokenHash(tok))
+		if h != nil && h.Site == nil && subtle.ConstantTimeCompare(hash, []byte(h.Token)) == 1 {
+			fn(w, r, *h)
 			return
 		}
-		fn(w, r, *h)
+		back := h != nil && h.Back != "" && subtle.ConstantTimeCompare(hash, []byte(h.Back)) == 1
+		if back && time.Now().Before(h.BackEnd) && (r.Method == "GET" || r.Method == "HEAD") && (r.URL.Path == "/offer" || strings.HasPrefix(r.URL.Path, "/repo/")) {
+			fn(w, r, *h)
+			return
+		}
+		// The agent and the installation stick look for the first words.
+		msg := "the code is no longer valid"
+		if id != "" && tok != "" && !back && r.URL.Path != "/offer" { // with a code for a restore, a person sees the answer
+			var says link.Report
+			if r.URL.Path == "/call" {
+				// Nobody may keep a connection open with this.
+				http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
+				if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&says) != nil {
+					says = link.Report{}
+				}
+			}
+			why, wait := refuseKey(clientIP(r), id, tok, says, false, time.Now())
+			if wait > 0 {
+				pcWait(w, wait)
+				return
+			}
+			switch why {
+			case "old":
+				msg += ", " + link.Replaced
+			case "gone":
+				msg += ", " + link.Deleted
+			}
+		}
+		http.Error(w, msg, http.StatusUnauthorized)
 	}
 }
 

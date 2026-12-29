@@ -224,6 +224,7 @@ type State struct {
 	Tail      TailConf          `json:"tail"`
 	VMs       []VM              `json:"vms"`
 	PCs       []PC              `json:"pcs"`
+	GonePCs   []GonePC          `json:"gonePCs,omitempty"`
 	Care      CareConf          `json:"care"`
 	Sys       SysConf           `json:"sys"`
 	Health    HealthConf        `json:"health"`

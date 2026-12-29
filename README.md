@@ -111,7 +111,7 @@ sudo apt install ./wolfnet-nas_0.7.8_amd64.deb
 | 把顯示卡、USB、PCI 裝置交給虛擬機（直通） | （DSM 只有 USB） | **未測試，需要實體裝置** |
 | 顯示卡：安裝 NVIDIA 驅動，讓 Docker 應用使用 NVIDIA、AMD、Intel 顯示卡 | （部分機種） | **未測試，需要實體顯示卡** |
 | 備份其他 Linux 電腦，還原檔案或整台電腦 | Active Backup for Business | 已測試，用 Ubuntu 24.04 備份，還原到空硬碟後正常開機，包括 UEFI、BIOS、LVM、XFS 和 Btrfs；其他發行版未測試 |
-| 備份其他 Windows 電腦（磁碟映像或資料夾） | Active Backup for Business | 安裝程式只在 Wine 測過安裝和連線，磁碟映像還沒在 Windows 上完整測過 |
+| 備份其他 Windows 電腦（磁碟映像或資料夾） | Active Backup for Business | 安裝程式只在 Wine 測過安裝、連線和金鑰失效時的說明，磁碟映像還沒在 Windows 上完整測過 |
 | 備份 KVM、HPE VM Essentials 的虛擬機 | Active Backup for Business | 已測試一般的 KVM，開機和關機的虛擬機還原後內容相同；HPE VM Essentials 未測試 |
 | 備份 VMware ESXi、Hyper-V、Proxmox VE、XCP-ng 的虛擬機 | Active Backup for Business | **未測試**，需要各平台的主機 |
 | 桌面上的系統監控小工具：拖動、調整大小、縮成只顯示數字，每個瀏覽器各自記住 | 桌面小工具 | 已在電腦的瀏覽器用試用頁測試；平板觸控未測試 |
@@ -192,6 +192,8 @@ sudo apt install ./wolfnet-nas_0.7.8_amd64.deb
 **Linux 電腦：** 把畫面上的指令貼到那台電腦執行一次。
 
 之後備份程式會依排程備份，也會自己更新。電腦要連得到 NAS 的 5510 連接埠。
+
+**連不上的電腦：** 刪除過電腦，或按過「重新安裝備份程式」但還沒裝新的，那台電腦的金鑰就會失效。NAS 只拒絕那一台，不會封鎖它的 IP，同一個網路的其他電腦照常備份。「其他電腦」會列出連不上的是哪台（主機名稱、內網 IP、最後嘗試時間）和修法，超過 10 分鐘還沒修好會通知一次。主機名稱和內網 IP 是電腦自己回報的。在那台電腦上，Windows 的已安裝應用程式清單會標示「金鑰已失效」，Linux 可以執行 `sudo nas-agent status` 看原因。
 
 **虛擬化主機：** 按「新增」，選「虛擬化主機上的虛擬機」。NAS 用 SSH 登入主機，執行平台內建的指令，不需要付費的備份 API 授權。
 

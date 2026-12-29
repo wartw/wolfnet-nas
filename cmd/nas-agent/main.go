@@ -56,6 +56,9 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "nas-agent:", err)
+		if t := trouble(err); t != "" {
+			fmt.Fprintln(os.Stderr, t)
+		}
 		os.Exit(1)
 	}
 }
@@ -123,7 +126,10 @@ func install(code string) error {
 	}
 	// Say so now if the NAS can't be reached, not in a log nobody reads.
 	n := &nas{code: c}
-	if _, err := n.call(link.Report{Version: version, OS: goos, Arch: goarch, Name: hostname()}); err != nil {
+	if _, err := n.call(link.Report{Version: version, OS: goos, Arch: goarch, Name: hostname(), IP: n.myIP()}); err != nil {
+		if trouble(err) != "" {
+			return err
+		}
 		return fmt.Errorf("the NAS does not answer: %w", err)
 	}
 	if err := put(codeFile(), []byte(c.String()+"\n"), 0o600); err != nil {
@@ -153,7 +159,10 @@ func status() error {
 	}
 	n := &nas{code: c}
 	a, err := n.ping()
-	if err != nil {
+	if t := trouble(err); t != "" {
+		fmt.Println("NAS: refused:", err)
+		fmt.Println(t)
+	} else if err != nil {
 		fmt.Println("NAS: no answer:", err)
 	} else {
 		fmt.Println("NAS: connected,", a)
@@ -168,10 +177,16 @@ func status() error {
 
 // askNow leaves a note for the service, which runs with more rights.
 func askNow() error {
-	if _, err := readCode(); err != nil {
+	c, err := readCode()
+	if err != nil {
 		return err
 	}
 	if err := put(askFile(), nil, 0o600); err != nil {
+		return err
+	}
+	// A NAS that is off gets it later, but with a bad key nothing would happen.
+	if _, err := (&nas{code: c}).ping(); badKey(err) {
+		os.Remove(askFile())
 		return err
 	}
 	fmt.Println("The backup starts within a minute.")

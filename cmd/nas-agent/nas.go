@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,7 +50,69 @@ func (n *nas) addr() string {
 	return n.code.Addrs[n.at%len(n.code.Addrs)]
 }
 
+// myIP is the address this computer has on its way to the NAS. With one
+// address on the internet for a whole house, it tells the computers apart.
+func (n *nas) myIP() string {
+	c, err := net.Dial("udp", n.addr()) // sends nothing
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	h, _, _ := net.SplitHostPort(c.LocalAddr().String())
+	return h
+}
+
 func (n *nas) next() { n.mu.Lock(); n.at++; n.mu.Unlock() }
+
+// answer is what the NAS said instead of OK.
+type answer struct {
+	code int
+	text string
+	wait time.Duration // how long it wants to be left alone, 0: not said
+}
+
+func (a *answer) Error() string {
+	return fmt.Sprintf("%d %s: %s", a.code, http.StatusText(a.code), a.text)
+}
+
+// badKey: the NAS answers, but does not know the key of this computer.
+func badKey(err error) bool {
+	var a *answer
+	return errors.As(err, &a) && a.code == http.StatusUnauthorized
+}
+
+// trouble says in words for the person why the NAS refuses this computer and
+// what helps. "" for everything else, such as a NAS that is off.
+func trouble(err error) string {
+	var a *answer
+	if !errors.As(err, &a) {
+		return ""
+	}
+	const again = "請在 NAS 的「其他電腦」按這台電腦的「更多」，選「重新安裝備份程式」，再到這台電腦安裝新的。"
+	switch {
+	case a.code == http.StatusUnauthorized && strings.Contains(a.text, link.Deleted):
+		return "這台電腦已經從 NAS 刪除，所以不能備份。要繼續備份，請在 NAS 的「其他電腦」按「新增」，再到這台電腦安裝一次。不備份了，請移除這個程式。"
+	case a.code == http.StatusUnauthorized && strings.Contains(a.text, link.Replaced):
+		return "NAS 重新產生過這台電腦的安裝程式，這一份已經失效。" + again
+	case a.code == http.StatusUnauthorized:
+		return "這台電腦的備份金鑰已經失效。" + again + "如果清單上沒有這台電腦，請按「新增」。"
+	case a.code == http.StatusTooManyRequests:
+		wait := a.wait
+		if wait == 0 {
+			wait = 30 * time.Minute // a NAS before 0.7.8 does not say
+		}
+		return fmt.Sprintf("這個網路位址用錯誤的備份金鑰試了太多次，NAS 暫時不接受。請等 %d 分鐘再試。還是不行的話，請在 NAS 的「其他電腦」重新產生安裝程式。", int((wait+time.Minute-1)/time.Minute))
+	}
+	return ""
+}
+
+// pause is the time until the next try after n answers in a row that the key
+// is not good. Only a person can change that, and installing a new program
+// starts the service again, so there is no hurry.
+func pause(n int) time.Duration {
+	l := []time.Duration{1, 2, 5, 10, 20, 30}
+	return l[min(max(n, 1), len(l))-1] * time.Minute
+}
 
 // do tries every address once.
 func (n *nas) do(limit time.Duration, method, path string, body []byte, use func(*http.Response) error) error {
@@ -64,7 +127,11 @@ func (n *nas) do(limit time.Duration, method, path string, body []byte, use func
 			if w, err = n.transport().RoundTrip(r); err == nil {
 				if w.StatusCode != 200 {
 					b, _ := io.ReadAll(io.LimitReader(w.Body, 300))
-					err = fmt.Errorf("%s: %s", w.Status, strings.TrimSpace(string(b)))
+					x := &answer{code: w.StatusCode, text: strings.TrimSpace(string(b))}
+					if s, e := strconv.Atoi(w.Header.Get("Retry-After")); e == nil && s > 0 {
+						x.wait = time.Duration(s) * time.Second
+					}
+					err = x
 				} else {
 					err = use(w)
 				}
@@ -167,11 +234,17 @@ func loop() error {
 		cancel context.CancelFunc
 		tried  = map[string]time.Time{} // updates that did not work
 	)
-	quiet := false
+	const (
+		unknown = iota
+		good
+		away
+		refused
+	)
+	was, bad := unknown, 0
 	for {
 		mu.Lock()
 		rep := describe()
-		rep.Run = mem.Last
+		rep.Run, rep.IP = mem.Last, n.myIP()
 		if cur != nil {
 			x := *cur
 			rep.Run = &x
@@ -182,17 +255,30 @@ func loop() error {
 		}
 		o, err := n.call(rep)
 		if err != nil {
-			if !quiet {
-				fmt.Println("NAS:", err)
+			is, wait := away, time.Minute
+			if badKey(err) {
+				bad++
+				is, wait = refused, pause(bad)
+			} else {
+				bad = 0
 			}
-			quiet = true
-			time.Sleep(time.Minute)
+			if is != was {
+				fmt.Println("NAS:", err, trouble(err))
+				if is == refused {
+					showRefused(true)
+				}
+			}
+			was = is
+			time.Sleep(wait)
 			continue
 		}
-		if quiet {
+		if was == away || was == refused {
 			fmt.Println("NAS: connected again")
 		}
-		quiet = false
+		if was == unknown || was == refused {
+			showRefused(false)
+		}
+		was, bad = good, 0
 		if rep.Ask {
 			os.Remove(askFile())
 		}

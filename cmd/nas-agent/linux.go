@@ -48,6 +48,7 @@ WantedBy=multi-user.target
 `
 
 func low(*exec.Cmd)                 {}
+func showRefused(bool)              {} // the journal and "nas-agent status" say it
 func interrupt(p *os.Process) error { return p.Signal(syscall.SIGINT) }
 func restart() error                { return nil } // systemd starts it again
 func hostname() string              { h, _ := os.Hostname(); return h }

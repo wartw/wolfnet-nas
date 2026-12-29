@@ -9,10 +9,11 @@ const words = s => s.split('\n').map(x => x.trim()).filter(Boolean);
 const never = t => new Date(t).getFullYear() < 2000;
 
 export function computers(b) {
-  live(b, async () => { const [p, v] = await Promise.all(['pcs', 'volumes'].map(x => api(x))); return { p, v }; }, ({ p, v }, again) => [
+  live(b, async () => { const [p, v, r] = await Promise.all(['pcs', 'volumes', 'pcs/refused'].map(x => api(x))); return { p, v, r }; }, ({ p, v, r }, again) => [
     head('其他電腦', btn('新增', () => choose(v).then(again), 'main')),
     h('p', { class: 'small dim' }, '把 Linux、Windows 電腦和其他主機上的虛擬機備份到這台 NAS。被備份的電腦只能新增資料，不能改或刪除已經存好的版本。'),
-    p.length ? h('div', { class: 'cards' }, p.map(c => card(c, v, again))) : empty('還沒有要備份的電腦。')]);
+    r.filter(x => !x.pc).map(stranger),
+    p.length ? h('div', { class: 'cards' }, p.map(c => card(c, v, again, r.filter(x => x.pc === c.id)))) : empty('還沒有要備份的電腦。')]);
 }
 
 function choose(v) {
@@ -25,12 +26,20 @@ function choose(v) {
   });
 }
 
-function card(c, v, again) {
+// Programs whose key does not work, see pcrefuse.go. What a computer says about itself is marked as such.
+const from = x => (x.claim ? '主機名稱 ' + x.claim + '，' : '') + (x.lan && x.lan !== x.ip ? '內網 IP ' + x.lan + '，' : '') + '來自 ' + x.ip + '，最後嘗試 ' + when(x.last) + (x.claim || x.lan ? '（電腦自己回報的，沒有驗證過）' : '');
+const stranger = x => h('div', { class: 'note warn break' }, h('div', {}, x.why === 'gone' ? '「' + x.name + '」已經從 NAS 刪除，但電腦上的備份程式還在連線。' : '有一台 NAS 不認得的電腦，用失效的金鑰連接備份。多半是以前刪除的電腦。'),
+  h('div', { class: 'small' }, '不備份了：到那台電腦移除「NAS 備份」，Linux 執行 sudo nas-agent uninstall。要繼續備份：按「新增」，再安裝一次。'), h('div', { class: 'small dim' }, from(x)));
+const stale = x => h('div', { class: 'note warn small break' }, x.why === 'hook' ? '有程式用失效的網址要求備份。請按「更多」的「用網址啟動備份」，產生新的網址再換上。'
+  : (x.why === 'old' ? '有備份程式還在用這台電腦的舊金鑰，連不上 NAS。' : '有備份程式用這台電腦的代號連線，但金鑰不對。') + '請在那台電腦安裝新下載的程式；沒有的話，按「更多」的「重新安裝備份程式」。', h('div', { class: 'dim' }, from(x)));
+
+function card(c, v, again, bad) {
   const l = c.live, r = l.report?.run, on = !c.site && Date.now() - new Date(l.seen) < 180000, busy = l.want || r?.state === 'running', res = l.last && results[l.last.state];
   return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, c.name), c.site ? tag(kind(c.site.kind)) : never(l.seen) ? tag('等待安裝', 'warn') : tag(on ? '已連線' : '離線', on ? 'ok' : '')),
     h('div', { class: 'small break' }, c.site ? c.site.user + '@' + c.site.addr + '，' + (c.site.all ? '全部虛擬機' : (c.site.vms?.length || 0) + ' 台虛擬機') : [l.report?.system, c.plan.what !== 'all' ? '指定的資料夾' : chosen(c) ? '' : '整台電腦'].filter(Boolean).join('，')),
     chosen(c) && h('div', { class: 'small' }, chosen(c)),
     h('div', { class: 'small' }, c.enabled ? plan(c.schedule) : '排程已停用', l.size > 0 && '，占用 ' + bytes(l.size)),
+    bad.map(x => stale(x)),
     busy ? h('div', { class: 'small break' }, tag('備份中', 'warn'), ' ' + (r ? (r.message ? r.message + ' ' : '') + (r.part > 0 ? Math.round(r.part * 100) + '% ' : '') + (r.bytes ? bytes(r.bytes) : '') : '等待電腦回應'))
       : res ? h('div', { class: 'small break' }, tag(...res), ' ' + when(l.lastAt), l.last.message && h('div', {}, says(l.last.message).slice(0, 400))) : h('div', { class: 'small dim' }, '還沒備份過'),
     !never(l.goodAt) && l.last?.state !== 'done' && h('div', { class: 'small dim' }, '上次成功：' + when(l.goodAt)),
@@ -45,7 +54,7 @@ function more(c, again) {
     c.site ? btn('連接主機', e => { close(e); return connect(c.id).then(again); }) : btn('重新安裝備份程式', e => { close(e); return confirmBox('重新產生？', '舊的安裝程式會失效。已經安裝的電腦要用新的安裝程式再裝一次。', '產生', async () => { const r = await api('pcs/' + c.id + '/code', {}); install(r); }); }),
     !c.site && btn('還原整台電腦', e => { close(e); return whole(c); }),
     btn('用網址啟動備份', e => { close(e); return hook(c, again); }),
-    btn('刪除', e => { close(e); return typeToConfirm('刪除 ' + c.name + '？', '這台電腦的全部備份都會刪除，無法復原。', c.name, '刪除', () => job(del('pcs/' + c.id + '?confirm=' + encodeURIComponent(c.name)))).then(again); }, 'bad')), { cancel: '關閉' });
+    btn('刪除', e => { close(e); return typeToConfirm('刪除 ' + c.name + '？', '這台電腦的全部備份都會刪除，無法復原。' + (c.site ? '' : '電腦上的備份程式要另外移除，否則會一直嘗試連線。'), c.name, '刪除', () => job(del('pcs/' + c.id + '?confirm=' + encodeURIComponent(c.name)))).then(again); }, 'bad')), { cancel: '關閉' });
 }
 
 const whole = c => dialog('還原整台「' + c.name + '」', [h('p', {}, '用 NAS 的安裝隨身碟，把備份還原到原本或新的主機。'), h('ol', { class: 'small' }, ['從下載頁取得 ISO，寫進 USB 隨身碟。', '用隨身碟啟動要還原的主機，在瀏覽器打開螢幕上的網址。', '按「還原備份的電腦」，貼上代碼。'].map(x => h('li', {}, x))), h('p', { class: 'small dim' }, '代碼一天內有效，只能讀取這台電腦的備份。產生新的，舊的就會失效。')],

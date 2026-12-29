@@ -17,6 +17,12 @@ import (
 // Port is where the NAS takes backups.
 const Port = "5510"
 
+// What the NAS adds when it refuses a key that once worked.
+const (
+	Replaced = "a newer program was made for this computer"
+	Deleted  = "this computer was deleted on the NAS"
+)
+
 // Code is what a person copies from the NAS to the computer.
 type Code struct {
 	Addrs []string `json:"a"` // host:port, tried in turn
@@ -65,7 +71,8 @@ type Report struct {
 	Version string   `json:"version"`
 	OS      string   `json:"os"` // linux, windows
 	Arch    string   `json:"arch"`
-	Name    string   `json:"name"` // of the computer
+	Name    string   `json:"name"`         // of the computer
+	IP      string   `json:"ip,omitempty"` // of the computer in its own network
 	System  string   `json:"system"`
 	Boot    string   `json:"boot"` // uefi, bios
 	Drives  []Drive  `json:"drives,omitempty"`

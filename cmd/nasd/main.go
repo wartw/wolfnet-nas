@@ -705,7 +705,7 @@ func routes() http.Handler {
 		out := []info{}
 		for _, h := range view().PCs {
 			i := info{PC: h}
-			i.Token, i.Password, i.Back = "", "", ""
+			i.Token, i.Old, i.Password, i.Back = "", nil, "", ""
 			if i.Hook != "" {
 				i.Hook = "on"
 			}
@@ -719,6 +719,7 @@ func routes() http.Handler {
 		}
 		return out, nil
 	})
+	get("pcs/refused", true, func(*call) (any, error) { return refusedNow(time.Now()), nil })
 	m.HandleFunc("GET /api/pcs/setup.exe", guarded(true, func(w http.ResponseWriter, r *http.Request, _ *User) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		http.ServeFile(w, r, agentFile("nas-agent-windows-amd64.exe"))

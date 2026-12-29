@@ -85,10 +85,9 @@ func window(cmd string) bool {
 	}
 	if err := install(code); err != nil {
 		t := err.Error()
-		switch {
-		case strings.Contains(t, "no longer valid"), strings.Contains(t, "401"):
-			t = "這個安裝程式已經失效。請在 NAS 的「其他電腦」重新產生安裝程式。"
-		case strings.Contains(t, "does not answer"):
+		if x := trouble(err); x != "" {
+			t = x
+		} else if strings.Contains(t, "does not answer") {
 			t = "連不上 NAS。請確認這台電腦和 NAS 在同一個網路，而且連得到 NAS 的 " + link.Port + " 連接埠。\n\n" + t
 		}
 		box("沒有安裝完成。\n\n"+t, windows.MB_ICONERROR)
@@ -110,4 +109,19 @@ func listApp() {
 	}
 	k.SetDWordValue("NoModify", 1)
 	k.SetDWordValue("NoRepair", 1)
+}
+
+// showRefused says it in the list of installed apps, because a service has no
+// window. That is also where the person goes to remove the program.
+func showRefused(on bool) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, appKey, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	n := appName
+	if on {
+		n += "（金鑰已失效，沒有在備份）"
+	}
+	k.SetStringValue("DisplayName", n)
 }
