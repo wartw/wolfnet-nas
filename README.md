@@ -1,4 +1,4 @@
-# NAS 系統 0.7.0
+# NAS 系統 0.7.1
 
 以 Ubuntu Server 24.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,7 +12,7 @@
 
 ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.7.0-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.7.1-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會顯示網址。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。
@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用
 
 ### 裝在現有的 Ubuntu Server 24.04
 
-下載 `wolfnet-nas_0.7.0_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.1_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.0_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.1_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。

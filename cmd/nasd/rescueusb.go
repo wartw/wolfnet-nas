@@ -28,6 +28,9 @@ for b in mount umount findmnt lsblk blkid findfs chroot cp mkdir tar gzip rm syn
 done
 ln -s mke2fs "$DESTDIR/nas/bin/mkfs.ext4"
 cp /etc/mke2fs.conf "$DESTDIR/etc/" 2>/dev/null || true
+mkdir -p "$DESTDIR/usr/lib/udev/rules.d"
+copy_exec /usr/lib/udev/cdrom_id
+cp /usr/lib/udev/rules.d/60-cdrom_id.rules "$DESTDIR/usr/lib/udev/rules.d/"
 manual_add_modules zfs raid1 squashfs isofs loop ext4 xfs btrfs vfat exfat ntfs3 nls_iso8859-1 nls_cp437 nls_utf8 usb-storage uas sr_mod dm-mod hid-generic usbhid xhci-pci ehci-pci
 `
 

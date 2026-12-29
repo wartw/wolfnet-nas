@@ -495,6 +495,11 @@ func (r *rescue) openMedium() error {
 				dev = b.Path
 			}
 		})
+		if dev == "" && d.Type == "rom" {
+			if out, err := run("blkid", "-p", "-o", "value", "-s", "LABEL", d.Path); err == nil && strings.TrimSpace(out) == isoLabel {
+				dev = d.Path
+			}
+		}
 		if dev == "" {
 			continue
 		}
