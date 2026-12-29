@@ -315,7 +315,7 @@ func routes() http.Handler {
 	get("events", true, func(*call) (any, error) { return recentEvents(300), nil })
 	get("journal", true, func(c *call) (any, error) {
 		unit := c.FormValue("unit")
-		if !slices.Contains([]string{"nasd", "smbd", "nfs-server", "vsftpd", "ssh", "nas-s3", "docker", "kernel"}, unit) {
+		if !slices.Contains([]string{"nasd", "smbd", "nfs-server", "vsftpd", "ssh", "nas-s3", "nas-tailscale", "docker", "kernel"}, unit) {
 			return nil, errors.New("沒有這個記錄")
 		}
 		a := []string{"-n", "300", "--no-pager", "-o", "short-iso"}
@@ -1160,6 +1160,32 @@ func routes() http.Handler {
 			s.DDNS = slices.DeleteFunc(s.DDNS, func(d DDNS) bool { return d.ID == c.PathValue("id") })
 			return nil
 		}))
+	})
+	get("reach", true, func(c *call) (any, error) { return checkReach(c.FormValue("again") != ""), nil })
+	get("tailscale", true, func(*call) (any, error) { return tailShown(), nil })
+	post("tailscale", true, func(c *call) (any, error) {
+		var q struct {
+			On     bool
+			Server string
+			Routes []string
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if q.On {
+			audit(c, "開啟 Tailscale，可連到的家裡網段："+firstOf(strings.Join(q.Routes, "、"), "無"))
+		} else {
+			audit(c, "關閉 Tailscale")
+		}
+		return done(saveTail(TailConf{On: q.On, Server: q.Server, Routes: q.Routes}))
+	})
+	post("tailscale/login", true, func(c *call) (any, error) {
+		audit(c, "重新登入 Tailscale")
+		return done(tailLogin())
+	})
+	post("tailscale/logout", true, func(c *call) (any, error) {
+		audit(c, "登出 Tailscale")
+		return done(tailLogout())
 	})
 	get("certs", true, func(*call) (any, error) { return certList(), nil })
 	get("certs/dns", true, func(c *call) (any, error) {
@@ -2160,6 +2186,7 @@ func serve() error {
 	go powerLoop()
 	go pkgLoop()
 	go cloudLoop()
+	go tailLoop()
 	go s3Loop()
 	go fnLoop()
 	go func() {

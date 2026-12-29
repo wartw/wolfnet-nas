@@ -38,7 +38,7 @@ sudo apt install ./wolfnet-nas_0.7.8_amd64.deb
 
 第一次開啟時會請你建立管理員，所以請馬上開啟，不要讓別人搶先。瀏覽器會警告憑證不受信任，因為是自簽憑證。有網域名稱時，可以在「設定」申請免費的受信任憑證。
 
-不要把 5001 埠直接開放到網際網路，在外面請用 VPN 連回家（應用中心有 WireGuard）。
+不要把 5001 埠直接開放到網際網路，在外面請用 VPN 連回家，見「從外面連線」。
 
 ## 第一次設定
 
@@ -100,6 +100,8 @@ sudo apt install ./wolfnet-nas_0.7.8_amd64.deb
 | Docker：應用中心、自訂容器、Compose 編輯、映像檔、記錄 | Container Manager | 部署流程已測試；應用中心的 11 個範本未逐一安裝 |
 | 防火牆：依來源 IP、國家、服務、連接埠允許或封鎖，也管制 Docker 容器。可以一鍵封鎖全部，只允許你現在的 IP | 控制台「安全性」 | IP、國家、連接埠、Docker 已測試；依網路介面未測試 |
 | 自動封鎖猜密碼的 IP（網頁、SSH、SMB、FTP、S3）與手動封鎖 | 自動封鎖 | SSH、SMB、FTP、S3 和手動封鎖已測試 |
+| 從外面連線：Tailscale，不用對外 IP，路由器不用轉埠，可以連到家裡其他設備 | QuickConnect、VPN Server | 在模擬的電信商共用 IP 網路裡測過，包括重新開機和斷線後自動連回，控制伺服器用自架的 Headscale；未用真的 Tailscale 帳號測試 |
+| 檢查有沒有對外 IP，並建議適合的連線方式 | 外部存取 | 用模擬的路由器測過，未用市售路由器逐一測試 |
 | HTTPS 反向代理：用網域名稱連到 NAS 網頁、Docker 容器或其他主機，支援 WebSocket | 反向代理伺服器 | 已測試 |
 | TCP／UDP 轉發到 Docker 容器或其他主機，可以轉一段範圍 | （DSM 只在路由器設定） | 已測試 |
 | 虛擬機：建立、開關機、網頁上的遠端畫面、分配給指定用戶 | Virtual Machine Manager | 已測試，用小型 Linux。UEFI 加 TPM 2.0 可以開機。Windows 的安全開機、TPM 設定可以啟動，但沒有實際安裝過 Windows |
@@ -122,8 +124,29 @@ sudo apt install ./wolfnet-nas_0.7.8_amd64.deb
 - 雙控制器（高可用性）
 - 把快照複製到另一台 NAS
 - 傳統 RAID 的 SSD 快取（ZFS 有）
-- 不用設定就能從外面連線（QuickConnect、FN Connect）
 - 專屬手機 App；照片與影音可先用 Immich 和 Jellyfin 的 App
+
+## 從外面連線
+
+在「設定」的「從外面連線」。頁面會先檢查這台 NAS 有沒有對外 IP，再建議適合的方式。
+
+| 方式 | 要有對外 IP | 路由器要轉埠 | 經過別人的服務 |
+|---|---|---|---|
+| Tailscale | 不用 | 不用 | 由 Tailscale 協調連線，內容端對端加密，他們看不到 |
+| WireGuard（應用中心） | 要 | UDP 51820 | 不經過 |
+
+使用 Tailscale：
+
+1. 在「從外面連線」按「開啟」，選擇外面的裝置要不要也能連到家裡網路。
+2. 按「開啟登入網頁」，登入自己的 Tailscale 帳號。
+3. 手機和電腦安裝 Tailscale，登入同一個帳號，再用頁面上的位址開啟 NAS。
+4. 有選家裡網路時，要到 Tailscale 的管理網頁核准一次，頁面上有連結。
+
+- **登入會到期。** Tailscale 預設 180 天要重新登入一次。到期前 14 天會通知，也可以在管理網頁關閉到期。
+- **防火牆：** 從 Tailscale 連進來的裝置，只有你另外加的封鎖規則擋得到，所以「只允許我的 IP」不會讓你在外面連不回來。
+- **自己架設控制伺服器：** 可以填 Headscale 的網址，就不經過 Tailscale 公司。
+- 內建的 Tailscale 沒有它的 SSH、檔案接收和自動更新功能，不會傳送執行記錄，也不會在路由器上開埠。版本跟著 NAS 更新。
+- **檢查對外 IP** 時會用 UPnP 和 NAT-PMP 詢問路由器，只讀取，不會開埠。路由器沒有回答時會顯示不確定，並告訴你怎麼自己核對。
 
 ## 無伺服器（實驗性）
 
@@ -332,7 +355,7 @@ RAID 0、單碟和 ext4、XFS 沒有另一份資料或檢查碼可以對照，�
 
 主程式是 Go（`cmd/nasd`），網頁是不需要建置工具的 JavaScript（`cmd/nasd/web`）。執行 `./build.sh` 會產生安裝檔，`go test ./...` 跑單元測試。`test/` 裡是針對虛擬機的整合測試，**會清空硬碟，不要對正式的 NAS 執行**。
 
-用到的主要元件：OpenZFS、mdadm、LVM、Samba、vsftpd、versitygw、rclone、restic、workerd、LIO、NUT、Docker。
+用到的主要元件：OpenZFS、mdadm、LVM、Samba、vsftpd、versitygw、rclone、restic、Tailscale、workerd、LIO、NUT、Docker。
 
 ## 授權
 
@@ -346,6 +369,7 @@ RAID 0、單碟和 ext4、XFS 沒有另一份資料或檢查碼可以對照，�
 | versitygw | S3 伺服器 | Apache-2.0 |
 | rclone | 連接雲端 | MIT |
 | lego | 申請憑證 | MIT |
+| Tailscale | 從外面連線 | BSD-3-Clause |
 | workerd | 執行函式 | Apache-2.0 |
 | esbuild | 檢查程式、轉換 TypeScript | MIT |
 | go-ldap、asn1-ber、go-ntlmssp | LDAP 登入 | MIT |

@@ -1,5 +1,5 @@
 # name: WireGuard VPN
-# desc: 在外面安全連回家。路由器要轉送 UDP 51820
+# desc: 在外面安全連回家。要有對外 IP，路由器要轉送 UDP 51820
 # like: VPN Server、FN Connect
 # port: 51821
 services:

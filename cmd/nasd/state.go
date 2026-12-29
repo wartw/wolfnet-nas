@@ -221,6 +221,7 @@ type State struct {
 	Firewall  Firewall          `json:"firewall"`
 	AutoBlock AutoBlock         `json:"autoBlock"`
 	Blocks    []Block           `json:"blocks"`
+	Tail      TailConf          `json:"tail"`
 	VMs       []VM              `json:"vms"`
 	PCs       []PC              `json:"pcs"`
 	Care      CareConf          `json:"care"`

@@ -26,9 +26,9 @@ func isPublic(a netip.Addr) bool {
 	return a.IsGlobalUnicast() && !a.IsPrivate() && (a.Is4() || a.As16()[0]>>5 == 1) && !slices.ContainsFunc(notPublic, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
-// realPort is false for the ports that Docker and the virtual machines make.
+// realPort is false for the ports that Docker, the virtual machines and Tailscale make.
 func realPort(n string) bool {
-	return n != "lo" && n != "docker0" && !slices.ContainsFunc([]string{"veth", "br-", "vnet", "virbr", "vb-", "macvtap"}, func(p string) bool { return strings.HasPrefix(n, p) })
+	return n != "lo" && n != "docker0" && !slices.ContainsFunc([]string{"veth", "br-", "vnet", "virbr", "vb-", "macvtap", "tailscale"}, func(p string) bool { return strings.HasPrefix(n, p) })
 }
 
 // portIPs lists the addresses of the network ports.

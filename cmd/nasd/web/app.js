@@ -137,7 +137,7 @@ export function open(a, arg) {
     tabs.append(w.tab);
     wins.set(a.id, w);
     if (matchMedia('(max-width:720px)').matches) history.pushState({ app: a.id }, '');
-    a.render(body, { me, arg, guide: () => guide(me), open: id => open(apps.find(x => x.id === id)), every: (ms, fn) => w.timers.push(setInterval(() => { if (!el.hidden && !document.hidden) fn('quiet'); }, ms)), alive: () => w.alive });
+    a.render(body, { me, arg, guide: () => guide(me), open: (id, page) => { if (page) close(id); open(app(id), page); }, every: (ms, fn) => w.timers.push(setInterval(() => { if (!el.hidden && !document.hidden) fn('quiet'); }, ms)), alive: () => w.alive });
   }
   front(w);
 }

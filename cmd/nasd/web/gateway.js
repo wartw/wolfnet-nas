@@ -8,13 +8,15 @@ const dn = new Intl.DisplayNames(['zh-Hant'], { type: 'region' }), country = c =
 const lan = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7', 'fe80::/10'];
 const isLan = l => l.length === lan.length && lan.every(x => l.includes(x));
 
+const isTail = ip => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|^fd7a:115c:a1e0:/.test(ip);
+
 const onlyName = '只允許這些 IP';
 // The other rules stay in the list, switched off, so that this can be undone.
 export const lockTo = (conf, ips) => ({ ...conf, on: true, deny: true, ping: false, rules: [{ off: false, name: onlyName, allow: true, services: [], src: ips, countries: [], proto: 'tcp', ports: '', if: '' },
   ...(conf.rules || []).filter(r => r.name !== onlyName).map(r => ({ ...r, off: true }))] });
 
 export function firewall(b) {
-  live(b, () => api('firewall'), ({ conf, services, ifs, you, autoBlock, blocks }, again) => {
+  live(b, () => api('firewall'), ({ conf, services, ifs, you, tail, autoBlock, blocks }, again) => {
     conf.rules ||= [];
     const svc = id => services.find(s => s.id === id)?.name || id;
     const save = async c => { await api('firewall', c); toast('防火牆已更新'); };
@@ -25,6 +27,7 @@ export function firewall(b) {
     const me = you.split('%')[0];
     const only = () => dialog('封鎖全部，只允許我', [h('p', {}, '只有下面的 IP 連得到 NAS，其他連線全部封鎖，包含區域網路、Docker 應用和 ping。已經連上的裝置，中斷後才連不回來。'),
       field('允許的 IP 或網段', input('ip', me, { required: true }), '已填入你現在的 IP。要加其他電腦，用逗號分開'),
+      tail && h('p', { class: 'small' }, isTail(me) ? '你現在經由 Tailscale 連線，上面填的是你在 Tailscale 裡的 IP。Tailscale 本來就不會被擋，所以請改填家裡網段，例如 192.168.1.0/24，否則家裡的電腦會連不進來。' : '從 Tailscale 連進來的裝置不受影響，在外面仍然連得回來。'),
       h('p', { class: 'small dim' }, '如果你的 IP 會變動，換了之後就連不上，要到 NAS 的螢幕關閉防火牆。' + (conf.rules.length ? '原本的規則會停用，不會刪除。' : ''))],
     { ok: '封鎖全部', danger: true, onok: f => save(lockTo(conf, words(f.ip.value))) }).then(again);
     const start = () => dialog('開啟防火牆', [h('p', {}, '還沒有規則，先選一種開始。之後都可以改。'),
@@ -34,7 +37,7 @@ export function firewall(b) {
     return [head('防火牆', conf.on ? btn('新增規則', () => edit(-1), 'main') : null, btn('只允許我的 IP', only), btn(conf.on ? '關閉防火牆' : '開啟防火牆', () => conf.on ? confirmBox('關閉防火牆？', '規則會保留，但不再擋任何連線。', '關閉', () => save({ ...conf, on: false })).then(again) : conf.rules.length ? change(c => { c.on = true; }) : start(), conf.on ? '' : 'main')),
       h('p', { class: 'small' }, '由上往下比對，第一條符合的規則決定允許或封鎖。Docker 容器開放的連接埠也受這些規則管制。'),
       conf.rules.length ? table(['規則', '來源和服務', ''], conf.rules.map((r, i) => tr([h('b', { class: 'break' }, r.name), h('div', {}, r.off ? tag('已停用') : r.allow ? tag('允許', 'ok') : tag('封鎖', 'bad'))], [h('div', { class: 'break' }, where(r)), h('div', { class: 'small dim break' }, what(r) + (r.if ? '，介面 ' + r.if : ''))], { act: [i > 0 && btn('上移', () => move(i, -1), 'sm'), ' ', btn('編輯', () => edit(i), 'sm'), ' ', btn('刪除', () => confirmBox('刪除規則「' + r.name + '」？', '刪除後立刻生效。', '刪除', () => { const c = structuredClone(conf); c.rules.splice(i, 1); return save(c); }).then(again), 'sm bad')] }))) : conf.on && empty('還沒有規則。'),
-      conf.on && h('div', { class: 'card' }, h('div', { class: 'row between' }, h('div', {}, '不符合任何規則的連線：', h('b', {}, conf.deny ? '封鎖' : '允許')), btn(conf.deny ? '改成允許' : '改成封鎖', () => change(c => { c.deny = !c.deny; }), 'sm')), h('div', { class: 'row between' }, h('div', {}, '回應 ping：', h('b', {}, conf.ping ? '是' : '否')), btn('更改', () => change(c => { c.ping = !c.ping; }), 'sm'))),
+      conf.on && h('div', { class: 'card' }, h('div', { class: 'row between' }, h('div', {}, '不符合任何規則的連線：', h('b', {}, conf.deny ? '封鎖' : '允許')), btn(conf.deny ? '改成允許' : '改成封鎖', () => change(c => { c.deny = !c.deny; }), 'sm')), tail && conf.deny && h('div', { class: 'small dim' }, '從 Tailscale 連進來的裝置除外，要擋它們請新增規則，網路介面選 tailscale0。'), h('div', { class: 'row between' }, h('div', {}, '回應 ping：', h('b', {}, conf.ping ? '是' : '否')), btn('更改', () => change(c => { c.ping = !c.ping; }), 'sm'))),
       h('p', { class: 'small dim' }, '你現在的 IP 是 ' + you + '。會把你擋在外面的設定不會套用。真的連不上時，在 NAS 接上螢幕和鍵盤：已鎖定 root 就用畫面上的選單關閉防火牆，沒有鎖定就登入後執行 sudo /opt/nas/bin/nasd firewall-off。'),
       head('自動封鎖', btn(autoBlock.on ? '更改' : '開啟', () => blockDialog(autoBlock).then(again)), autoBlock.on && btn('關閉', async () => { await api('firewall/autoblock', { ...autoBlock, on: false }); toast('自動封鎖已關閉'); again(); })),
       h('p', { class: 'small' }, autoBlock.on ? autoBlock.minutes + ' 分鐘內登入失敗 ' + autoBlock.tries + ' 次的 IP，' + (autoBlock.hours ? '封鎖 ' + autoBlock.hours + ' 小時' : '永久封鎖') + '。包含網頁、SSH、SMB 和 FTP。' + (autoBlock.allow.length ? '不會封鎖：' + autoBlock.allow.join('、') + '。' : '') : '登入失敗太多次的 IP，會被擋掉所有連線。目前沒有開啟，網頁本身仍會在失敗 5 次後暫停該 IP 登入 30 分鐘。'),

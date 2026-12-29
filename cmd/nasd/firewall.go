@@ -401,6 +401,11 @@ func (f Firewall) nft(s State, geo []geoRange, blocks []Block, now time.Time) st
 			}
 		}
 		if f.Deny {
+			// Whoever comes this way has logged in to the network of the owner.
+			// Without this, "only my address" would lock them out on the road.
+			if s.Tail.On {
+				fmt.Fprintf(&b, "\t\tiifname %q counter accept\n", tailIf)
+			}
 			b.WriteString("\t\tcounter drop\n")
 		}
 	}
@@ -473,7 +478,7 @@ func (f Firewall) verdict(s State, geo []geoRange, ip netip.Addr, ifc string, po
 			return r.Allow
 		}
 	}
-	return !f.Deny
+	return !f.Deny || s.Tail.On && ifc == tailIf
 }
 
 func applyFirewall() error {
@@ -556,6 +561,9 @@ func saveFirewall(f Firewall, r *http.Request) error {
 	if port != 5001 {
 		ifc = "" // unknown behind the proxy
 	}
+	if s.Tail.On && isTail(ip) {
+		ifc = tailIf // also when it asked for an address at home
+	}
 	if !f.verdict(s, geo, ip.Unmap().WithZone(""), ifc, port) {
 		return fmt.Errorf("這些規則會擋住你現在用的電腦（%s），所以沒有套用。請先加一條允許它連到 NAS 網頁的規則", via)
 	}
@@ -605,13 +613,13 @@ func firewallInfo(ip string) map[string]any {
 	ifs := []string{}
 	l, _ := net.Interfaces()
 	for _, i := range l {
-		if realPort(i.Name) {
+		if realPort(i.Name) || i.Name == tailIf {
 			ifs = append(ifs, i.Name)
 		}
 	}
 	a := s.AutoBlock.norm()
 	b := slices.DeleteFunc(s.Blocks, func(b Block) bool { return !b.Until.IsZero() && time.Now().After(b.Until) })
-	return map[string]any{"conf": s.Firewall, "services": fwServices(s), "ifs": ifs, "you": ip, "autoBlock": a, "blocks": append([]Block{}, b...)}
+	return map[string]any{"conf": s.Firewall, "services": fwServices(s), "ifs": ifs, "you": ip, "tail": s.Tail.On, "autoBlock": a, "blocks": append([]Block{}, b...)}
 }
 
 func firewallLoop() {

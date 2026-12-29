@@ -238,6 +238,11 @@ func applySystem(c SysConf) error {
 			_, err = run("systemctl", "restart", "docker")
 			add("重新啟動 Docker", err)
 		}
+		if view().Tail.On {
+			tailMu.Lock()
+			add("Tailscale 的代理伺服器", applyTail())
+			tailMu.Unlock()
+		}
 	}
 	add("Docker 映像來源", dockerMirrors(c.Docker))
 	b, err := os.ReadFile("/etc/hosts")

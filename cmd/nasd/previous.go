@@ -23,7 +23,7 @@ var (
 )
 
 var (
-	nasBins  = []string{"nasd", "versitygw", "rclone", "nas-cloud", "lego", "workerd"}
+	nasBins  = []string{"nasd", "versitygw", "rclone", "nas-cloud", "lego", "workerd", "nas-tailscale"}
 	nasUnits = []string{"nasd.service", "nas-target.service", "nas-fallback.service"}
 )
 

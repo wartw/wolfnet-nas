@@ -1,5 +1,5 @@
 #!/bin/bash
-# 產生 dist/ 裡的安裝檔：nas-<版本>-amd64.tar.gz 和 wolfnet-nas_<版本>_amd64.deb。需要 Go 1.26.10 以上、dpkg-deb 和網路。
+# 產生 dist/ 裡的安裝檔：nas-<版本>-amd64.tar.gz 和 wolfnet-nas_<版本>_amd64.deb。需要 Go 1.27.4 以上、dpkg-deb 和網路。
 set -euo pipefail
 cd "$(dirname "$0")"
 VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/nasd/main.go)
@@ -7,6 +7,7 @@ VGW=v1.12.0
 RCLONE=v1.76.1
 LEGO=v5.10.3
 RESTIC=v0.20.0
+TAILSCALE=v1.106.8
 # 函式的執行引擎。固定版本，換新版前要先測過，並一起改 cmd/nasd/fn.go 的 fnDate。
 # 雜湊值和 npm 上這個版本的 dist.integrity 相同
 WORKERD=1.20261225.1
@@ -31,6 +32,15 @@ go build -trimpath -ldflags="-s -w" -o "$OUT/bin/nasd" ./cmd/nasd
   (cd "$o" && go build -trimpath -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=$RCLONE" -o "$OLDPWD/dist/cache/nas-cloud-$RCLONE" .); rm -rf "$o"
 }
 [ -x dist/cache/lego-$LEGO ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X main.version=$LEGO" github.com/go-acme/lego/v5@$LEGO; mv dist/cache/lego dist/cache/lego-$LEGO; }
+# Tailscale，程式和指令合成一個檔。拿掉會在 NAS 上多開權限或用不到的功能：SSH、網頁伺服器、接收檔案、
+# 自己更新、傳送記錄、在路由器上開埠、由管理網頁遠端設定等
+[ -x dist/cache/nas-tailscale-$TAILSCALE ] || {
+  t=ts_include_cli; for x in ssh serve webclient taildrop drive clientupdate logtail portmapper debugportmapper remoteconfig portlist posture appconnectors conn25 \
+    advertiseexitnode useexitnode relayserver outboundproxy acme aws cloud kube bird tap tpm syspolicy synology systray desktop_sessions webbrowser flashappliance \
+    identityfederation oauthkey wakeonlan captiveportal debug debugeventbus dbus networkmanager resolved dns tailnetlock completion completion_scripts; do t+=,ts_omit_$x; done
+  GOBIN=$PWD/dist/cache go install -trimpath -tags "$t" -ldflags="-s -w -X tailscale.com/version.longStamp=${TAILSCALE#v} -X tailscale.com/version.shortStamp=${TAILSCALE#v}" tailscale.com/cmd/tailscaled@$TAILSCALE
+  mv dist/cache/tailscaled dist/cache/nas-tailscale-$TAILSCALE
+}
 # 備份代理程式和它用的 restic，由 NAS 發給要備份的電腦
 mkdir -p "$OUT/agent"
 for p in linux/amd64 linux/arm64 windows/amd64; do
@@ -41,7 +51,7 @@ for p in linux/amd64 linux/arm64 windows/amd64; do
   [ -x $r ] || { j=$(go mod download -json github.com/restic/restic@$RESTIC) || { echo "$j" >&2; exit 1; }; d=$(sed -n 's/^\t"Dir": "\(.*\)",$/\1/p' <<< "$j"); (cd "$d" && GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$OLDPWD/$r" ./cmd/restic); }
   cp $r "$OUT/agent/restic-$os-$arch$e"
 done
-cp dist/cache/lego-$LEGO "$OUT/bin/lego"
+cp dist/cache/lego-$LEGO "$OUT/bin/lego"; cp dist/cache/nas-tailscale-$TAILSCALE "$OUT/bin/nas-tailscale"
 cp dist/cache/versitygw-$VGW-r2 "$OUT/bin/versitygw"; cp dist/cache/rclone-$RCLONE "$OUT/bin/rclone"; cp dist/cache/nas-cloud-$RCLONE "$OUT/bin/nas-cloud"
 [ -x dist/cache/workerd-$WORKERD ] || {
   o=$(mktemp -d)
