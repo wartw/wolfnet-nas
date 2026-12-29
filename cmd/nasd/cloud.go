@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -200,6 +201,9 @@ func startCloud(c CloudDir) error {
 	if err := setCloudMembers(s, c); err != nil {
 		return err
 	}
+	if err := letFuse(); err != nil {
+		log.Print("rules for fusermount3: ", err) // without AppArmor it works all the same
+	}
 	path, text := "/run/systemd/system/"+c.unit()+".service", c.unitFile(s, g.Gid)
 	if old, err := os.ReadFile(path); err != nil || string(old) != text {
 		if err == nil {
@@ -214,6 +218,39 @@ func startCloud(c CloudDir) error {
 	}
 	_, err = run("systemctl", "start", c.unit())
 	return err
+}
+
+// fuseProfile is what Ubuntu 26.04 lets fusermount3 do: mount in the home
+// folders, /mnt and /media, but not on a volume. The file in local/ is for
+// additions and stays when the package is updated.
+var fuseProfile = "/etc/apparmor.d/fusermount3"
+
+const fuseRules = `
+# NAS: cloud folders on the volumes
+mount fstype=fuse.* options=(nosuid,nodev) options in (ro,rw,noatime,dirsync,nodiratime,noexec,sync) -> /volume*/**/,
+umount /volume*/**/,
+`
+
+func letFuse() error {
+	if _, err := os.Stat(fuseProfile); err != nil {
+		return nil // Ubuntu 24.04 has no such limit
+	}
+	p := filepath.Dir(fuseProfile) + "/local/fusermount3"
+	old, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) || strings.Contains(string(old), fuseRules) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	if err := writeFile(p, string(old)+fuseRules, 0o644); err != nil {
+		return err
+	}
+	if _, err := run("apparmor_parser", "-r", fuseProfile); err != nil {
+		writeFile(p, string(old), 0o644) // it must not break the whole profile
+		return err
+	}
+	return nil
 }
 
 // setCloudMembers lets those write who may write in the shared folder.

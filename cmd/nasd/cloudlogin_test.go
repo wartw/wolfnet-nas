@@ -151,3 +151,35 @@ func TestCloudLogin(t *testing.T) {
 	<-loginNow.done
 	loginNow = nil
 }
+
+func TestLetFuse(t *testing.T) {
+	was, path := fuseProfile, os.Getenv("PATH")
+	defer func() { fuseProfile = was }()
+	d := t.TempDir()
+	fuseProfile = d + "/fusermount3"
+	if err := letFuse(); err != nil {
+		t.Fatal("without the limit there is nothing to do:", err)
+	}
+	if _, err := os.Stat(d + "/local"); err == nil {
+		t.Fatal("wrote rules nobody needs")
+	}
+	os.WriteFile(fuseProfile, nil, 0o644)
+	os.Mkdir(d+"/local", 0o755)
+	os.WriteFile(d+"/local/fusermount3", []byte("# mine\n"), 0o644)
+	t.Setenv("PATH", d+":"+path)
+	parser := func(s string) { os.WriteFile(d+"/apparmor_parser", []byte("#!/bin/sh\n"+s+"\n"), 0o755) }
+	has := func() string { b, _ := os.ReadFile(d + "/local/fusermount3"); return string(b) }
+	parser("exit 1")
+	if letFuse() == nil || has() != "# mine\n" {
+		t.Fatal("rules that do not load must go again:", has())
+	}
+	parser("echo >> " + d + "/loads")
+	for range 2 {
+		if err := letFuse(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, _ := os.ReadFile(d + "/loads"); has() != "# mine\n"+fuseRules || len(b) != 1 {
+		t.Fatal("once is enough:", has(), len(b))
+	}
+}

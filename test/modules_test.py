@@ -64,7 +64,7 @@ if step == "update":
     wait(lambda: sign()("overview")["version"] == args[0], old + " -> " + args[0], 1500, 20)
 
 if step == "kept":
-    n = sign(); want = ["docker", "s3", "san"] + (["fns"] if "fn" in args else [])
+    n = sign(); want = ["docker"] + (["fns"] if "fn" in args else []) + ["s3", "san"]
     check("counted as installed", mods(n) == want, mods(n))
     wait(lambda: s3("GET", "/bkt/a.txt") == (200, "hello"), "S3 answers"); check("the LUN is there", "disk1" in lun(), lun())
     wait(lambda: box() == "running", "the container runs"); check("Docker stays on", active("docker") == "active" and vm("systemctl is-enabled docker") == "enabled")

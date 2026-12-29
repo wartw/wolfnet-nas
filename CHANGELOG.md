@@ -8,6 +8,7 @@
 - **應用商店**：S3 伺服器、區塊儲存、虛擬機、Docker 容器、無伺服器和 Tailscale 改成需要時才安裝，沒安裝就不顯示也不執行。更新前已經在用的會自動保留，設定和資料不變。解除安裝時預設保留資料。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）
 - **雲端硬碟**：「儲存空間」可以連接 Google 雲端硬碟、OneDrive 和 Dropbox，在網頁登入就好，不用另外執行指令。登入失效時會通知。外部 S3 也移到這裡。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）
 - **小工具**：處理器、記憶體和 SWAP、網路、每個儲存空間、容量、備份狀態和最近事件，各有自己的開關，可以移動和改大小。原本的系統監控小工具會留在原來的位置。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）
+- **Ubuntu 26.04 上的外部 S3**：升級到 26.04 後，外部 S3 的資料夾會被系統的安全規則擋住而連不上，現在可以正常連接，雲端硬碟也一樣。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）
 
 ## 0.7.10
 
