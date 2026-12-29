@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"nasos/internal/relnotes"
 )
 
 /*
@@ -42,6 +44,10 @@ type updHead struct {
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"`
 	Sig     string `json:"sig"`
+	// What changed, as in CHANGELOG.md. It has a signature of its own, because
+	// versions before 0.7.9 know nothing of it.
+	Notes    string `json:"notes,omitempty"`
+	NotesSig string `json:"notesSig,omitempty"`
 }
 
 var reSemver = regexp.MustCompile(`^\d{1,4}\.\d{1,4}\.\d{1,4}$`)
@@ -62,6 +68,11 @@ func readHead(r *bufio.Reader, key ed25519.PublicKey) (h updHead, err error) {
 	if err != nil || !reSemver.MatchString(h.Version) || len(h.SHA256) != 64 || !ed25519.Verify(key, h.signed(), sig) {
 		return h, errors.New("更新檔的簽章不正確，沒有安裝")
 	}
+	// An update without notes, or with wrong ones, is still a good update.
+	if sig, err := base64.StdEncoding.DecodeString(h.NotesSig); err != nil || !ed25519.Verify(key, relnotes.Signed(h.Version, h.SHA256, h.Notes), sig) {
+		h.Notes = ""
+	}
+	h.NotesSig = ""
 	return h, nil
 }
 
@@ -164,7 +175,7 @@ func applyUpdate(dir, from, to string) error {
 	if err == nil {
 		err = answers(to)
 	}
-	r := UpdateItem{Name: "NAS 主程式", From: from, To: to, Time: time.Now()}
+	r := UpdateItem{Name: selfName, From: from, To: to, Time: time.Now()}
 	if err != nil {
 		r.Err = firstOf(why, err.Error())
 		run("systemctl", "stop", "nasd")
@@ -255,7 +266,11 @@ func followUpdate() {
 		return
 	}
 	var i UpdateItem
-	if json.Unmarshal(b, &i) == nil && i.To != "" {
+	if json.Unmarshal(b, &i) == nil && i.To != "" && i.Told {
+		i.Told = false
+		setUpdates(func(s *UpdateStatus) { s.History = append(s.History, i) })
+		avoid(i.To) // the fallback noted it too, but maybe after this nasd had read the settings
+	} else if i.To != "" {
 		record(i)
 		if i.Err != "" {
 			event("error", "NAS 主程式更新失敗，已改回 "+i.From+"："+i.Err)
@@ -273,9 +288,8 @@ func followUpdate() {
 	os.Remove(updResult())
 }
 
-// checkSelf looks at the address that the administrator chose. It returns a
-// version that waits because automatic updates are off.
-// openSelf asks the source of c for its newest version. Without one, h is empty.
+// openSelf asks the source of c for its newest version, and keeps what that one
+// is and what it changes. Without a version, h is empty.
 func openSelf(c UpdateConf) (h updHead, br *bufio.Reader, end func(), err error) {
 	end = func() {}
 	if c.Source == "" {
@@ -288,6 +302,7 @@ func openSelf(c UpdateConf) (h updHead, br *bufio.Reader, end func(), err error)
 	}
 	end = func() { resp.Body.Close() }
 	if resp.StatusCode == 404 && c.Source == updSource {
+		setNext(h)
 		return h, nil, end, nil // nothing published yet
 	}
 	if resp.StatusCode != 200 {
@@ -296,6 +311,8 @@ func openSelf(c UpdateConf) (h updHead, br *bufio.Reader, end func(), err error)
 	br = bufio.NewReaderSize(resp.Body, 64<<10)
 	if h, err = readHead(br, pubKey()); err != nil {
 		err = fmt.Errorf("NAS 主程式的更新來源：%w", err)
+	} else {
+		setNext(h)
 	}
 	return h, br, end, err
 }
@@ -306,6 +323,8 @@ func latestSelf(c UpdateConf) (string, error) {
 	return h.Version, err
 }
 
+// checkSelf installs a new version, or returns its name when it waits because
+// automatic updates are off.
 func checkSelf(c UpdateConf, log func(string), force bool) (string, error) {
 	h, br, end, err := openSelf(c)
 	defer end()
@@ -322,6 +341,7 @@ func checkSelf(c UpdateConf, log func(string), force bool) (string, error) {
 	if err := cleanUpdate(); err != nil {
 		return "", err
 	}
+	h.Notes = "" // they are kept already
 	l, _ := json.Marshal(h)
 	return "", putUpdate(io.MultiReader(strings.NewReader(updMagic+string(l)+"\n"), br))
 }

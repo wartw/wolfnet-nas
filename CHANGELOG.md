@@ -12,6 +12,10 @@
 - **檔案**：修正資料夾和檔案不能雙擊打開。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **從更新來源安裝**：先寫明從哪一版更新到哪一版，確認後才開始。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **版本更新說明**：每一版的發布頁寫明改了什麼、來自哪個 PR，以前的版本也補上。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
+- **更新說明視窗**：更新完成後第一次打開桌面，會列出這次改了什麼，跨好幾版就全部列出。更新失敗並改回舊版時，會告訴管理員原因。（[#13](https://github.com/wartw/wolfnet-nas/pull/13)）
+- **有新版時提醒**：自動更新關閉時，有新版會跳出視窗，先看改了什麼，再選「現在更新」或「稍後」。每個帳號每一版只跳一次。（[#13](https://github.com/wartw/wolfnet-nas/pull/13)）
+- **隨時看更新說明**：左上角的選單和「更新」頁，都能看每一版改了什麼，包括還沒安裝的新版。（[#13](https://github.com/wartw/wolfnet-nas/pull/13)）
+- **自動改回**：新版一直無法執行而自動改回後，不會又自動裝回同一版。（[#13](https://github.com/wartw/wolfnet-nas/pull/13)）
 
 ## 0.7.8
 

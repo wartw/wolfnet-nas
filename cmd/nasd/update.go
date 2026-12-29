@@ -62,6 +62,7 @@ type UpdateItem struct {
 	CVE  []string  `json:"cve,omitempty"`
 	Time time.Time `json:"time"`
 	Err  string    `json:"error,omitempty"`
+	Told bool      `json:"told,omitempty"` // the log has it already; see fallback
 }
 
 // OpenCVE groups critical flaws by package; the kernel alone can have dozens.
@@ -85,6 +86,7 @@ type UpdateStatus struct {
 	Tools    []UpdateItem `json:"tools"`
 	Running  bool         `json:"running"`
 	Release  ReleaseState `json:"release"`
+	Next     *NextSelf    `json:"next,omitempty"` // the newest NAS software, not installed
 }
 
 var updates = struct {
@@ -100,6 +102,9 @@ func updateStatus() UpdateStatus {
 	defer updates.Unlock()
 	s := updates.st
 	s.History = slices.Clone(s.History)
+	if s.Next != nil {
+		s.Next = &NextSelf{Version: s.Next.Version} // see news for the notes
+	}
 	s.Running = len(updates.busy) > 0
 	_, err := os.Stat("/run/reboot-required")
 	s.Reboot = err == nil

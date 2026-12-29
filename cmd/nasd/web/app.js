@@ -6,6 +6,7 @@ import { liveCard } from './live.js';
 import { dock } from './widget.js';
 import { arrange, merge, sender, sortable } from './icons.js';
 import { releaseChip } from './release.js';
+import { allNews, newsWatch } from './news.js';
 
 const root = document.getElementById('root');
 let me = null, host = 'NAS';
@@ -88,6 +89,7 @@ function desk() {
   area = h('div', { class: 'area' }, home);
   root.replaceChildren(h('div', { class: 'desk' },
     h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, me.admin && releaseChip(() => { close('settings'); open(app('settings'), '更新'); }), h('span', { class: 'small' }, me.name)), area));
+  newsWatch(home, () => { close('settings'); open(app('settings'), '更新'); });
 }
 
 const app = id => apps.find(a => a.id === id);
@@ -97,7 +99,7 @@ function mainMenu() {
   const to = page => () => { close('settings'); open(app('settings'), page); };
   return [
     me.admin && ['關於這台 NAS', about], me.admin && ['設定引導', () => guide(me)], null,
-    ['我的帳號', to('我的帳號')], me.admin && ['設定', () => open(app('settings'))], me.admin && ['檢查更新', to('更新')], me.admin && ['定時開關機', () => open(app('power'))], null,
+    ['我的帳號', to('我的帳號')], me.admin && ['設定', () => open(app('settings'))], me.admin && ['檢查更新', to('更新')], ['版本更新說明', allNews], me.admin && ['定時開關機', () => open(app('power'))], null,
     me.icons.length > 0 && ['桌面圖示恢復預設順序', () => { me.icons = []; sorted(icons().map(a => a.id)); keepOrder([]); }], null,
     wins.size > 0 && ['縮小所有視窗', () => { for (const w of wins.values()) { w.el.hidden = true; w.el.style.display = 'none'; } mark(); }], wins.size > 0 && ['關閉所有視窗', () => [...wins.keys()].forEach(id => close(id, true))], null,
     me.admin && ['重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘，執行中的虛擬機和應用程式也會重新啟動。', '重新開機', async () => { await api('power', { action: 'reboot' }); away('NAS 正在重新開機', true); })],

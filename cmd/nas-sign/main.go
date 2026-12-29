@@ -17,9 +17,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"nasos"
+	"nasos/internal/relnotes"
 )
 
 const magic = "NASUPDATE1\n"
+
+// NAS systems before 0.7.9 refuse a file whose second line is 64 KB or longer.
+const headMax = 60000
 
 func main() {
 	if err := work(os.Args[1:]); err != nil {
@@ -70,8 +76,7 @@ func work(a []string) error {
 		return err
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
-	sig := ed25519.Sign(ed25519.NewKeyFromSeed(seed), []byte(magic+m[1]+"\n"+sum+"\n"))
-	head, err := json.Marshal(map[string]string{"version": m[1], "sha256": sum, "sig": base64.StdEncoding.EncodeToString(sig)})
+	head, err := makeHead(ed25519.NewKeyFromSeed(seed), m[1], sum, nasos.Changelog)
 	if err != nil {
 		return err
 	}
@@ -89,4 +94,25 @@ func work(a []string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// makeHead makes the line with the signatures. The notes say what changed, so
+// that a NAS can show it before it installs anything. When they are too long,
+// those of the oldest versions stay out.
+func makeHead(key ed25519.PrivateKey, version, sum, changelog string) ([]byte, error) {
+	sign := func(b []byte) string { return base64.StdEncoding.EncodeToString(ed25519.Sign(key, b)) }
+	h := map[string]string{"version": version, "sha256": sum, "sig": sign([]byte(magic + version + "\n" + sum + "\n"))}
+	for max := 50000; max > 0; max -= 5000 {
+		n := relnotes.Cut(changelog, max)
+		if n == "" {
+			break
+		}
+		h["notes"], h["notesSig"] = n, sign(relnotes.Signed(version, sum, n))
+		if b, err := json.Marshal(h); err != nil || len(b) < headMax {
+			return b, err
+		}
+	}
+	delete(h, "notes")
+	delete(h, "notesSig")
+	return json.Marshal(h)
 }
