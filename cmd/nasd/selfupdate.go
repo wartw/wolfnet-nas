@@ -222,6 +222,9 @@ func failLine(out string) string {
 // answers waits until the page of the new version works.
 func answers(want string) error {
 	if v := toolVersion("/opt/nas/bin/nasd"); v != want {
+		if _, err := os.Stat(fallbackMark()); err == nil { // set since this update began
+			return fmt.Errorf("新版 %s 一直無法啟動", want)
+		}
 		return fmt.Errorf("裝好的版本是 %s，不是 %s", v, want)
 	}
 	for end := time.Now().Add(2 * time.Minute); time.Now().Before(end); time.Sleep(2 * time.Second) {

@@ -136,6 +136,17 @@ func TestRunInstaller(t *testing.T) {
 	}
 }
 
+func TestAnswersAfterFallback(t *testing.T) {
+	stateDir = t.TempDir()
+	if err := answers("99.0.0"); err == nil || strings.Contains(err.Error(), "無法啟動") {
+		t.Error(err)
+	}
+	os.WriteFile(fallbackMark(), nil, 0o600)
+	if err := answers("99.0.0"); err == nil || err.Error() != "新版 99.0.0 一直無法啟動" {
+		t.Error(err)
+	}
+}
+
 // The result of an update is written down right after the restart.
 func TestResultJoinsHistory(t *testing.T) {
 	stateDir = t.TempDir()
