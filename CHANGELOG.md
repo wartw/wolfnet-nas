@@ -9,6 +9,7 @@
 - **線上更新**：修正 Ubuntu 26.04 無法更新 NAS 主程式。更新程式要裝的一個核心套件在新核心已經沒有了，現在沒有就略過。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **更新失敗的原因**：顯示真正的錯誤，不再只寫「Reading state information...」。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **登入狀態**：更新 NAS 主程式或重新開機後，不用重新登入。從舊版更新到 0.7.9 這一次，仍然要重新登入。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
+- **檔案**：修正資料夾和檔案不能雙擊打開。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **從更新來源安裝**：先寫明從哪一版更新到哪一版，確認後才開始。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **版本更新說明**：每一版的發布頁寫明改了什麼、來自哪個 PR，以前的版本也補上。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 

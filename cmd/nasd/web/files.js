@@ -20,7 +20,7 @@ function render(body, ctx) {
 
   async function go(p) { data = await api('files/list?' + new URLSearchParams({ path: p })); const moved = cur !== data.path || !ear; cur = data.path; sel.clear(); anchor = null; found = null; draw(); if (moved) listen(); }
   // The same folder again, because something changed in it. What is selected stays.
-  let again = 0;
+  let again = 0, pressed = 0;
   async function refresh() {
     if (!ctx.alive() || found) return;
     if (document.hidden || boxing || body.offsetParent === null) { stale = true; return; }
@@ -29,6 +29,7 @@ function render(body, ctx) {
     if (p !== cur || found || d === undefined) return;
     if (!d) return go('/');
     if (JSON.stringify(d) === JSON.stringify(data)) return;
+    if (boxing || Date.now() - pressed < 1000) { stale = true; return; } // a row must not vanish under a click
     data = d;
     const have = new Set(d.entries.map(e => e.path));
     for (const x of [...sel]) if (!have.has(x)) sel.delete(x);
@@ -64,6 +65,16 @@ function render(body, ctx) {
   function draw() {
     const parts = cur.split('/').filter(Boolean);
     crumbs.replaceChildren(h('button', { onclick: act(() => go('/')) }, '所有資料夾'), ...parts.flatMap((p, i) => ['/', h('button', { onclick: act(() => go('/' + parts.slice(0, i + 1).join('/'))) }, p)]));
+    const rows = found ? found.entries : data.entries;
+    list.replaceChildren(...rows.map(row));
+    if (!rows.length) list.append(h('p', { class: 'note' }, found ? '找不到符合的檔案。' : cur === '/' ? (ctx.me.admin ? '還沒有共享資料夾。請先到「儲存空間」建立磁碟區，再到「共享資料夾」新增。' : '目前沒有你能開啟的資料夾，請聯絡管理員。') : data.rw ? '這裡是空的。按「上傳」或把檔案拖進來。' : '這裡是空的。'));
+    if (found?.partial) list.append(h('p', { class: 'note' }, '結果太多或搜尋太久，只顯示一部分。'));
+    mark();
+  }
+  // Shows what is selected. The rows stay, so that the second click of a double
+  // click meets the same one.
+  function mark() {
+    for (const e of list.children) if (e.dataset.path) { const on = sel.has(e.dataset.path), c = e.querySelector('input'); e.classList.toggle('sel', on); if (c) c.checked = on; }
     const rw = data.rw && !found, some = sel.size > 0;
     tools.replaceChildren(...[
       rw && !some && btn('上傳', () => pick.click(), 'main'),
@@ -72,23 +83,19 @@ function render(body, ctx) {
       some && h('span', {}, '已選 ' + sel.size + ' 個'),
       !some && !found && data.versions && btn('找回刪除的檔案', () => older({ name: cur.split('/').pop(), path: cur }, true)),
       some && btn('下載', () => download(chosen())),
-      some && btn('複製', () => { clip = { op: 'copy', paths: chosen() }; sel.clear(); draw(); toast('到目的資料夾按「貼上」'); }),
-      some && data.rw && btn('移動', () => { clip = { op: 'move', paths: chosen() }; sel.clear(); draw(); toast('到目的資料夾按「移到這裡」'); }),
+      some && btn('複製', () => { clip = { op: 'copy', paths: chosen() }; sel.clear(); mark(); toast('到目的資料夾按「貼上」'); }),
+      some && data.rw && btn('移動', () => { clip = { op: 'move', paths: chosen() }; sel.clear(); mark(); toast('到目的資料夾按「移到這裡」'); }),
       some && data.rw && !found && btn('壓縮', () => pack(chosen())),
       sel.size === 1 && data.rw && !found && arcExt(chosen()[0]) && btn('解壓縮', () => unpack(entry(chosen()[0]))),
       some && data.rw && btn('刪除', () => removeAll(chosen()), 'bad'),
       some && data.rw && btn('上鎖', () => lockAll(chosen())),
-      some && btn('取消選取', () => { sel.clear(); draw(); }),
+      some && btn('取消選取', () => { sel.clear(); mark(); }),
     ].filter(Boolean));
-    const rows = found ? found.entries : data.entries;
-    list.replaceChildren(...rows.map(row));
-    if (!rows.length) list.append(h('p', { class: 'note' }, found ? '找不到符合的檔案。' : cur === '/' ? (ctx.me.admin ? '還沒有共享資料夾。請先到「儲存空間」建立磁碟區，再到「共享資料夾」新增。' : '目前沒有你能開啟的資料夾，請聯絡管理員。') : data.rw ? '這裡是空的。按「上傳」或把檔案拖進來。' : '這裡是空的。'));
-    if (found?.partial) list.append(h('p', { class: 'note' }, '結果太多或搜尋太久，只顯示一部分。'));
   }
   function row(e) {
     const top = cur === '/' && !found, k = kind(e.name);
     return h('div', { class: 'file' + (sel.has(e.path) ? ' sel' : ''), 'data-path': e.path },
-      top ? h('span') : h('input', { type: 'checkbox', checked: sel.has(e.path), 'aria-label': '選取 ' + e.name, onchange: ev => { ev.target.checked ? sel.add(e.path) : sel.delete(e.path); anchor = e.path; draw(); } }),
+      top ? h('span') : h('input', { type: 'checkbox', checked: sel.has(e.path), 'aria-label': '選取 ' + e.name, onchange: ev => { ev.target.checked ? sel.add(e.path) : sel.delete(e.path); anchor = e.path; mark(); } }),
       h('span', { class: e.dir ? 'dir' : '' }, icon(e.dir ? 'folder' : k === 'image' ? 'image' : k === 'film' ? 'film' : 'file')),
       h('button', { class: 'name', tabindex: '-1' }, e.name, e.lock && h('span', { class: 'lockmark', title: '已上鎖' }, icon('lock')), found && h('div', { class: 'small dim' }, e.path)),
       h('span', { class: 'meta small dim num' }, e.dir ? '' : bytes(e.size)), h('span', { class: 'meta small dim num' }, e.time ? when(e.time) : ''),
@@ -97,35 +104,55 @@ function render(body, ctx) {
   const rowsNow = () => found ? found.entries : data.entries;
   const entry = p => rowsNow().find(e => e.path === p);
   const openIt = e => e.dir ? go(e.path) : arcExt(e.name) && data.rw ? unpack(e) : view(e);
-  function pickOne(p) { sel.clear(); sel.add(p); anchor = p; draw(); }
-  function range(p) { const l = rowsNow().map(e => e.path), a = Math.max(0, l.indexOf(anchor)), b = l.indexOf(p); sel.clear(); l.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => sel.add(x)); draw(); }
+  function pickOne(p) { sel.clear(); sel.add(p); anchor = p; mark(); }
+  function range(p) { const l = rowsNow().map(e => e.path), a = Math.max(0, l.indexOf(anchor)), b = l.indexOf(p); sel.clear(); l.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => sel.add(x)); mark(); }
 
   // ---- mouse, touch and keys ----
-  let finger = false, held = 0;
+  let finger = false, held = 0, last = null, opened = null;
+  // The second of two quick clicks, on the same row or on the same spot. The
+  // browser's own dblclick does not come when something changed in between.
+  const again2 = (l, p, ev) => l && Date.now() - l.t < 500 && (l.p === p || Math.hypot(ev.clientX - l.x, ev.clientY - l.y) < 6);
+  const spot = (p, ev) => ({ p, t: Date.now(), x: ev.clientX, y: ev.clientY });
+  const open = (p, ev) => { const e = entry(p); opened = spot(p, ev); if (e) act(() => openIt(e))(); };
+  // More buttons can need a second line. That must not push the rows away
+  // between two clicks, so the line comes a moment later.
+  const bar = tools.parentNode; let still = 0;
+  function pickStill(p) {
+    clearTimeout(still); bar.style.height = bar.style.overflow = '';
+    const was = bar.offsetHeight; pickOne(p);
+    if (bar.offsetHeight === was) return;
+    bar.style.height = was + 'px'; bar.style.overflow = 'hidden';
+    still = setTimeout(() => { bar.style.height = bar.style.overflow = ''; }, 500);
+  }
   const at = ev => ev.target.closest?.('.file')?.dataset.path;
   body.addEventListener('pointerdown', ev => {
-    finger = ev.pointerType !== 'mouse';
+    finger = ev.pointerType !== 'mouse'; pressed = Date.now();
     const scroll = ev.target === body && ev.offsetX >= body.clientWidth; // the scroll bar
     if (!finger && ev.button === 0 && !scroll && !ev.target.closest('.file,button,input,.crumbs,.row')) band(ev);
   });
+  for (const n of ['pointerup', 'pointercancel']) body.addEventListener(n, () => setTimeout(() => { pressed = 0; })); // after the click
   list.addEventListener('click', ev => {
-    const p = at(ev), top = cur === '/' && !found;
+    const p = at(ev), top = cur === '/' && !found, l = last; last = null;
     if (!p || ev.target.closest('input,.btn')) return;
     if (Date.now() - held < 700) return; // the end of a long press
-    if (top) return act(() => go(p))();
+    if (!finger && opened?.top && again2(opened, '', ev)) return; // a double click where one is enough
+    if (top) { opened = { ...spot(p, ev), top }; return act(() => go(p))(); }
     if (finger && !sel.size) return act(() => openIt(entry(p)))();
-    if (finger || ev.ctrlKey || ev.metaKey) { sel.has(p) ? sel.delete(p) : sel.add(p); anchor = p; draw(); }
-    else if (ev.shiftKey && anchor) range(p); else pickOne(p);
+    if (finger || ev.ctrlKey || ev.metaKey) { sel.has(p) ? sel.delete(p) : sel.add(p); anchor = p; mark(); }
+    else if (ev.shiftKey && anchor) range(p);
+    else if (again2(l, p, ev)) return open(l.p, ev);
+    else { last = spot(p, ev); pickStill(p); }
     list.focus({ preventScroll: true });
   });
-  list.addEventListener('dblclick', ev => { const p = at(ev); if (p && !finger && !ev.ctrlKey && !ev.shiftKey && !ev.target.closest('input,.btn') && !(cur === '/' && !found)) act(() => openIt(entry(p)))(); });
+  // For who clicks slower and told the system so.
+  list.addEventListener('dblclick', ev => { const p = at(ev); if (p && !finger && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.target.closest('input,.btn') && !(cur === '/' && !found) && !(opened && Date.now() - opened.t < 700)) open(p, ev); });
   body.addEventListener('contextmenu', ev => {
     if (ev.target.closest('input[type=search],.row.between')) return;
     ev.preventDefault();
     if (cur === '/' && !found) return;
     held = Date.now();
     const p = at(ev);
-    if (p) { if (!sel.has(p)) pickOne(p); } else if (sel.size) { sel.clear(); draw(); }
+    if (p) { if (!sel.has(p)) pickOne(p); } else if (sel.size) { sel.clear(); mark(); }
     popup(ev.clientX, ev.clientY, p && entry(p));
   });
   body.addEventListener('mousedown', ev => { if (ev.shiftKey && ev.target.closest('.file')) ev.preventDefault(); }); // no text selection
@@ -141,7 +168,7 @@ function render(body, ctx) {
       sel = new Set(keep);
       for (const e of list.children) if (e.dataset.path) { const q = e.getBoundingClientRect(); const on = q.top < b && q.bottom > t && q.left < R && q.right > l; if (on) sel.add(e.dataset.path); const s = sel.has(e.dataset.path); e.classList.toggle('sel', s); const c = e.querySelector('input'); if (c) c.checked = s; }
     };
-    const up = () => { removeEventListener('pointermove', mv); f.remove(); if (!boxing) { if (sel.size && !keep.size) { sel.clear(); draw(); } } else { boxing = false; draw(); } list.focus({ preventScroll: true }); };
+    const up = () => { removeEventListener('pointermove', mv); f.remove(); if (!boxing) { if (sel.size && !keep.size) { sel.clear(); mark(); } } else { boxing = false; mark(); } list.focus({ preventScroll: true }); };
     addEventListener('pointermove', mv); addEventListener('pointerup', up, { once: true });
     ev.preventDefault();
   }
@@ -149,21 +176,21 @@ function render(body, ctx) {
     if (cur === '/' && !found || ev.target.closest('input')) return;
     const c = ev.ctrlKey || ev.metaKey, k = ev.key.toLowerCase(), l = rowsNow().map(e => e.path), one = sel.size === 1 && entry([...sel][0]), rw = data.rw;
     const stop = () => ev.preventDefault();
-    if (c && k === 'a') { stop(); l.forEach(p => sel.add(p)); draw(); }
+    if (c && k === 'a') { stop(); l.forEach(p => sel.add(p)); mark(); }
     else if (c && k === 'c' && sel.size) { stop(); take('copy'); }
     else if (c && k === 'x' && sel.size && rw) { stop(); take('move'); }
     else if (c && k === 'v' && clip && rw && !found) { stop(); return paste(); }
     else if (k === 'delete' && sel.size && rw) { stop(); removeAll(chosen()); }
     else if (k === 'f2' && one?.rw && !one.lock) { stop(); renameIt(one); }
     else if (k === 'enter' && one) { stop(); return openIt(one); }
-    else if (k === 'escape' && sel.size) { sel.clear(); draw(); }
+    else if (k === 'escape' && sel.size) { sel.clear(); mark(); }
     else if (k === 'backspace' && !found) { stop(); return go(cur.slice(0, cur.lastIndexOf('/')) || '/'); }
     else if (k === 'arrowdown' || k === 'arrowup') { stop(); if (!l.length) return; const i = Math.min(l.length - 1, Math.max(0, l.indexOf(tip ?? anchor) + (k === 'arrowdown' ? 1 : -1))); if (ev.shiftKey && anchor) range(l[i]); else pickOne(l[i]); tip = l[i]; list.children[i]?.scrollIntoView({ block: 'nearest' }); return; }
     if (k !== 'shift') tip = null;
   }));
   let tip = null;
 
-  const take = o => { clip = { op: o, paths: chosen() }; draw(); toast(o === 'copy' ? '已複製，到目的資料夾貼上' : '已剪下，到目的資料夾貼上'); };
+  const take = o => { clip = { op: o, paths: chosen() }; mark(); toast(o === 'copy' ? '已複製，到目的資料夾貼上' : '已剪下，到目的資料夾貼上'); };
   const paste = async () => { const c = clip; if (c.op === 'move') clip = null; await op(c.op, c.paths, { dest: cur }); };
   const renameIt = e => dialog('重新命名', field('新名稱', input('n', e.name, { required: true })), { ok: '儲存', onok: f => op('rename', [e.path], { name: f.n.value.trim() }) });
   const newFolder = () => dialog('新資料夾', field('名稱', input('n', '', { required: true })), { ok: '建立', onok: async f => { await api('files/op', { op: 'mkdir', dest: cur, name: f.n.value.trim() }); await go(cur); } });
@@ -179,7 +206,7 @@ function render(body, ctx) {
       rw && free && ['刪除', () => removeAll(chosen()), 'bad'],
     ] : [
       rw && !found && ['上傳檔案', () => pick.click()], rw && !found && ['新資料夾', newFolder], rw && !found && clip && ['貼上 ' + clip.paths.length + ' 個', paste], null,
-      ['全選', () => { rowsNow().forEach(z => sel.add(z.path)); draw(); }], !found && data.versions && ['找回刪除的檔案', () => older({ name: cur.split('/').pop(), path: cur }, true)], ['重新整理', () => go(cur)],
+      ['全選', () => { rowsNow().forEach(z => sel.add(z.path)); mark(); }], !found && data.versions && ['找回刪除的檔案', () => older({ name: cur.split('/').pop(), path: cur }, true)], ['重新整理', () => go(cur)],
     ];
     menuAt(x, y, items, n > 1 && e && '已選 ' + n + ' 個');
   }
