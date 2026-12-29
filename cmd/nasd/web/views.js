@@ -510,6 +510,17 @@ function settings(body, ctx) {
     ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['從外面連線', b => remote(b, ctx)], ['系統', machine], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['顯示卡', devices], ['root 鎖定', b => rootLock(b, ctx)], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '設定引導'), h('p', { class: 'small dim' }, '一步一步設定名稱、儲存空間、共享資料夾、使用者和防火牆。'), h('div', {}, btn('打開引導', () => ctx.guide()))),h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
+// Serious holes without a fix. ubuntu.com often does not answer, so this always
+// says from when the list is and whether the newest lookup worked.
+function openHoles(s) {
+  const at = when(s.openAt), some = s.open?.length > 0;
+  const from = !s.openError ? at && (some ? '這是 ' + at + ' 的資料。' : '目前沒有尚未修補的重大漏洞（' + at + ' 的資料）。')
+    : '最近一次向 Ubuntu 查重大漏洞沒有完成（' + when(s.openTry) + '，' + s.openError + '），會自動再查。'
+      + (at ? (some ? '這裡列的是 ' + at + ' 的資料' + (s.openPart ? '，加上這次已經查到的部分。' : '。') : at + ' 查的時候，沒有尚未修補的重大漏洞。') : some ? '這裡只列出已經查到的部分。' : '目前還沒有資料。')
+      + '安全修補不靠這個查詢，照樣會自動安裝。';
+  if (!some) return from && h('p', { class: 'small dim break' }, from);
+  return h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、')))), h('p', { class: 'small break' }, from));
+}
 function updatesView(b, ctx) {
   ctx.every(15000, live(b, () => api('updates'), ({ conf: c, status: s, versions: v, now, previous: pv }, again) => {
     const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, check('sys', '系統套件的一般更新', !c.noSystem), check('tools', '內建元件（S3 伺服器 versitygw、雲端連線 rclone、憑證 lego）', !c.noTools), check('ap', 'Docker 應用程式', !c.noApps), check('sf', 'NAS 主程式', !c.noSelf), field('NAS 主程式的更新來源', input('src', c.source, { type: 'url', placeholder: '留空就用官方來源（GitHub）' }), '一般不用填。只會安裝簽章正確的檔案'), check('rb', '核心有安全更新時，在下面的時間自動重新開機', !c.noReboot), check('rl', 'Ubuntu 大版本（例如 24.04 升 26.04）。推出 7 天後，在下面的時間自動升級並重新開機', !c.noRelease), field('重新開機的日子', select('dy', [['0', '每天'], ...['一', '二', '三', '四', '五', '六', '日'].map((d, i) => [String(i + 1), '星期' + d])], String(c.day || 0))), field('重新開機時間', select('hr', [...Array(23).keys()].map(i => [String(i + 1), String(i + 1).padStart(2, '0') + ':00']), String(c.hour || 4)), 'NAS 現在的時間是 ' + now),
@@ -518,7 +529,7 @@ function updatesView(b, ctx) {
     return [head('更新', s.running ? tag('檢查中', 'warn') : s.reboot ? tag('等待重新開機', 'warn') : s.error ? tag('有項目沒檢查成功', 'warn') : tag(when(s.checked) ? '已是最新' : '尚未檢查', when(s.checked) ? 'ok' : ''), btn('立即檢查', () => job(api('updates/check', {})), 'main')),
       h('p', { class: 'small' }, '系統、NAS 主程式、內建元件和應用程式都是每小時檢查一次。' + (when(s.checked) ? '上次檢查：' + when(s.checked) + '。' : '') + 'Ubuntu 的安全修補一律自動安裝，不能關閉。元件或應用程式的新版無法執行時，會自動改回舊版。'),
       s.error && s.error.split('\n').map(e => h('p', { class: 'note bad break' }, e)), s.waiting?.length > 0 && h('p', { class: 'note warn break' }, '有新版但沒有自動安裝：' + s.waiting.join('、')),
-      s.open?.length > 0 && h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、'))))),
+      openHoles(s),
       s.release.from ? h('p', { class: 'note warn' }, '正在升級到 Ubuntu ' + s.release.name + '。完成後會重新開機，期間請不要關機。') : s.release.found && h('div', { class: 'card' }, h('h3', {}, 'Ubuntu ' + s.release.name), h('p', { class: 'small' }, s.release.error || '有新的 Ubuntu 大版本。升級約需 1 小時，完成後會重新開機，期間服務會中斷。'), h('div', {}, btn('檢查並升級', () => upgradeRelease(s.release).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。', h('a', { href: 'https://github.com/wartw/wolfnet-nas', target: '_blank', rel: 'noopener' }, '原始碼（AGPL-3.0）')),
       h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('上傳更新檔', () => pickUpdate(v.nasd), 'main'), btn('從 USB 隨身碟更新', () => usbUpdate(v.nasd)), btn('從更新來源安裝', async () => { const j = await api('updates/self', {}); if (j.latest) toast('已經是最新版 ' + j.latest); else await job(j); }), pv.version && !pv.blocked && btn('改回上一版 ' + pv.version, () => confirmBox('改回 ' + pv.version + '？', '用在新版有問題時。資料和設定會保留，但新版才有的功能會停用。網頁會中斷約 1 分鐘。之後不會自動再裝回 ' + v.nasd + '。', '改回', async () => { await api('updates/back', {}); toast('開始改回上一版'); waitVersion(v.nasd); }))), pv.blocked && h('p', { class: 'small dim' }, pv.blocked)),
