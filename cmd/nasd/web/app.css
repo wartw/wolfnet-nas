@@ -182,3 +182,19 @@ dialog footer{padding:12px 20px 16px;display:flex;gap:8px;justify-content:flex-e
 .guide-nav .on{color:var(--ink);font-weight:600;background:var(--soft)}.guide-nav .on span{background:var(--acc);color:var(--acc-ink)}.guide-nav .ok span{background:var(--ok-bg);color:var(--ok)}
 .top .nasmenu{display:flex;align-items:center;gap:8px;padding:4px 8px;min-width:0}.nasmenu img{width:24px;height:24px}.nasmenu b{margin:0}
 .lead:focus{outline:0}.vers{display:grid;gap:16px}.ver{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}.ver ul{margin:0;padding-left:20px;display:grid;gap:5px}.ver p{margin:0}.ver .pr{white-space:nowrap}details.ver[open]>summary{margin-bottom:6px;font-weight:600}
+/* the logs: one line each where there is room, and two on a phone */
+.log-bar{display:flex;flex-wrap:wrap;gap:8px}.log-bar>*{flex:0 1 auto}.log-bar>input[type=search]{flex:1 1 220px;width:auto;min-width:0}.log-bar select{width:auto;max-width:100%}.log-bar input[type=date]{width:auto}
+.log-days{display:flex;align-items:center;gap:6px}
+.log-cats{display:flex;flex-wrap:wrap;gap:6px}
+.log-cats button{border:1px solid var(--line);background:var(--paper);border-radius:99px;padding:4px 12px;min-height:32px;font-size:14px;white-space:nowrap}
+.log-cats button:hover{background:var(--soft)}.log-cats button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.log-cats .num{opacity:.75;margin-left:5px}.log-cats .none:not([aria-pressed=true]){color:var(--dim)}
+.log-box{container-type:inline-size}
+.log-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.log-list li{display:grid;grid-template-columns:132px 52px 118px minmax(0,1fr);gap:4px 10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}
+.log-list.sys li{grid-template-columns:152px 52px 118px minmax(0,1fr)}
+.log-list li>.msg{overflow-wrap:anywhere;white-space:pre-wrap}.log-list.sys .msg{font:13px/1.5 ui-monospace,Consolas,monospace}
+.log-list li>.who{overflow-wrap:anywhere}
+@container (max-width:620px){.log-list li,.log-list.sys li{grid-template-columns:auto auto minmax(0,1fr)}.log-list li>.msg{grid-column:1/-1}}
+@media (max-width:720px){.log-bar>input[type=search]{flex-basis:100%}.log-bar>select{flex:1 1 30%}.log-days{flex:1 1 100%}.log-days input{flex:1;min-width:0}
+  .log-cats{flex-wrap:nowrap;overflow-x:auto;margin:0 -14px;padding:2px 14px}.log-cats button{flex:none;min-height:38px}}

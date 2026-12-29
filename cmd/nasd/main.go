@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.9"
+var version = "0.7.10"
 
 //go:embed web
 var webFS embed.FS
@@ -183,7 +183,8 @@ func publicUser(u User) User {
 }
 
 func audit(c *call, msg string) {
-	event("info", fmt.Sprintf("%s（%s）%s", c.u.Name, clientIP(c.Request), msg))
+	ip := clientIP(c.Request)
+	logEvent(Event{Level: "info", Msg: fmt.Sprintf("%s（%s）%s", c.u.Name, ip, msg), User: c.u.Name, IP: ip})
 }
 
 // ---- routes ----
@@ -321,20 +322,7 @@ func routes() http.Handler {
 	m.HandleFunc("GET /api/changes", guarded(false, tellChanges))
 	get("jobs", true, func(*call) (any, error) { return listJobs(), nil })
 	get("events", true, func(*call) (any, error) { return recentEvents(300), nil })
-	get("journal", true, func(c *call) (any, error) {
-		unit := c.FormValue("unit")
-		if !slices.Contains([]string{"nasd", "smbd", "nfs-server", "vsftpd", "ssh", "nas-s3", "nas-tailscale", "docker", "kernel"}, unit) {
-			return nil, errors.New("沒有這個記錄")
-		}
-		a := []string{"-n", "300", "--no-pager", "-o", "short-iso"}
-		if unit == "kernel" {
-			a = append(a, "-k")
-		} else {
-			a = append(a, "-u", unit)
-		}
-		out, err := run("journalctl", a...)
-		return map[string]string{"text": out}, err
-	})
+	logRoutes(get)
 	post("power", true, func(c *call) (any, error) {
 		var q struct{ Action string }
 		if err := c.body(&q); err != nil {
@@ -375,7 +363,7 @@ func routes() http.Handler {
 			return nil, err
 		}
 		if q.Test != "" {
-			return done(notify(n, Event{time.Now(), "info", "這是一則測試通知"}, q.Test))
+			return done(notify(n, Event{T: time.Now(), Level: "info", Msg: "這是一則測試通知"}, q.Test))
 		}
 		return nil, nil
 	})
@@ -2027,7 +2015,7 @@ func login(w http.ResponseWriter, r *http.Request) {
 	}
 	cleared(ip)
 	newSession(w, u)
-	event("info", u.Name+" 從 "+ip+" 登入")
+	logEvent(Event{Level: "info", Msg: u.Name + " 從 " + ip + " 登入", Cat: catSecurity, User: u.Name, IP: ip})
 	wjson(w, map[string]bool{"ok": true})
 }
 
@@ -2166,7 +2154,7 @@ func serve() error {
 		}
 		if s := view(); s.S3.Enabled {
 			if err := startS3(); err != nil {
-				event("error", err.Error())
+				eventIn(catShare, "error", err.Error())
 			}
 		}
 		if err := applySAN(); err != nil {

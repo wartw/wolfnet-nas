@@ -71,7 +71,7 @@ func areasOf(method, path string) []string {
 			return []string{"users", "shares", "monitor"}
 		case "shares":
 			return []string{"shares"}
-		case "events", "disks":
+		case "events", "logs", "disks":
 			return []string{"monitor"}
 		}
 	}

@@ -1919,7 +1919,7 @@ func vmScreen(w http.ResponseWriter, r *http.Request, u *User) {
 		return
 	}
 	defer c.Close()
-	event("info", u.Name+"（"+clientIP(r)+"）開啟虛擬機「"+v.Name+"」的畫面")
+	audit(&call{r, w, u}, "開啟虛擬機「"+v.Name+"」的畫面")
 	websocket.Server{Handshake: func(c *websocket.Config, _ *http.Request) error {
 		if slices.Contains(c.Protocol, "binary") {
 			c.Protocol = []string{"binary"}

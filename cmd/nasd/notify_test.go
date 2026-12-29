@@ -33,7 +33,7 @@ func TestNotifyChannels(t *testing.T) {
 	telegramAPI, lineAPI = srv.URL, srv.URL
 	tok := "123456789:" + strings.Repeat("Ab", 17)
 	n := Notify{TgToken: tok, TgChat: "77", LineToken: strings.Repeat("x", 80), LineTo: "U" + strings.Repeat("0a", 16), Discord: srv.URL + "/d", Slack: srv.URL + "/s"}
-	err := notify(n, Event{time.Now(), "warn", "硬碟壞了"}, "")
+	err := notify(n, Event{T: time.Now(), Level: "warn", Msg: "硬碟壞了"}, "")
 	if err == nil || !strings.Contains(err.Error(), "LINE：回應 401") || strings.Contains(err.Error(), "Telegram") {
 		t.Fatal(err)
 	}

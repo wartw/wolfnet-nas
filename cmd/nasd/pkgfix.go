@@ -108,7 +108,7 @@ func fixPkgs(log func(string)) error {
 	}
 	if slices.Contains(lost, "nftables") {
 		if err := applyFirewall(); err != nil {
-			event("error", err.Error())
+			eventIn(catSecurity, "error", err.Error())
 		}
 	}
 	// Everything else is set up when the service starts.

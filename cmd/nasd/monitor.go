@@ -228,17 +228,34 @@ type Event struct {
 	T     time.Time `json:"t"`
 	Level string    `json:"level"` // info, warn, error
 	Msg   string    `json:"msg"`
+	Cat   string    `json:"cat,omitempty"`  // one of logCats
+	User  string    `json:"user,omitempty"` // who did it, and from where
+	IP    string    `json:"ip,omitempty"`
 }
 
 var evMu sync.Mutex
 
 func eventFile() string { return filepath.Join(stateDir, "events.jsonl") }
 
-func event(level, msg string) {
-	e := Event{time.Now(), level, msg}
+func event(level, msg string) { logEvent(Event{Level: level, Msg: msg}) }
+
+// eventIn is for a text that does not tell what it is about.
+func eventIn(cat, level, msg string) { logEvent(Event{Level: level, Msg: msg, Cat: cat}) }
+
+// The journal takes the level from this prefix.
+var journalLevel = func() map[string]string {
+	if os.Getenv("JOURNAL_STREAM") == "" {
+		return nil
+	}
+	return map[string]string{"error": "<3>", "warn": "<4>"}
+}()
+
+func logEvent(e Event) {
+	e.T = time.Now()
+	e.fill()
 	b, _ := json.Marshal(e)
 	evMu.Lock()
-	if fi, err := os.Stat(eventFile()); err == nil && fi.Size() > 4<<20 {
+	if fi, err := os.Stat(eventFile()); err == nil && fi.Size() > eventMax {
 		os.Rename(eventFile(), eventFile()+".1")
 	}
 	if f, err := os.OpenFile(eventFile(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -247,8 +264,8 @@ func event(level, msg string) {
 	}
 	evMu.Unlock()
 	changed()
-	fmt.Println(level+":", msg)
-	if level != "info" {
+	fmt.Println(journalLevel[e.Level]+e.Level+":", e.Msg)
+	if e.Level != "info" {
 		go func() {
 			if err := notify(view().Notify, e, ""); err != nil {
 				fmt.Println("notify:", err)
@@ -266,6 +283,7 @@ func recentEvents(n int) []Event {
 	for i := len(ls) - 1; i >= 0 && len(out) < n; i-- {
 		var e Event
 		if json.Unmarshal(ls[i], &e) == nil {
+			e.fill()
 			out = append(out, e)
 		}
 	}
@@ -298,7 +316,7 @@ func alert(key, val, level, msg string) {
 		return
 	}
 	if msg != "" {
-		event(level, msg)
+		eventIn(startCat(alertCats, key), level, msg)
 	}
 }
 

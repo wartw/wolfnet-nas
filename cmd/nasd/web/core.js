@@ -14,13 +14,13 @@ export function h(tag, attrs, ...kids) {
 
 export class ApiError extends Error { constructor(m, s) { super(m); this.status = s; } }
 
-export async function api(path, body, method) {
+export async function api(path, body, method, signal) {
   let r;
   try {
     r = await fetch('/api/' + path, {
       method: method || (body === undefined ? 'GET' : 'POST'),
       headers: { 'X-NAS': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body), signal,
     });
   } catch { throw new ApiError('連不上 NAS，請檢查網路', 0); }
   const j = await r.json().catch(() => ({}));

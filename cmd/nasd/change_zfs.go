@@ -422,7 +422,7 @@ func pauseServices() {
 		}
 	}
 	if err := stopVMs("", 2*time.Minute); err != nil {
-		event("error", err.Error())
+		eventIn(catApp, "error", err.Error())
 	}
 	run("systemctl", "stop", "docker.socket", "docker", "smbd", "vsftpd", "nfs-server", "nas-s3")
 	run("targetcli", "clearconfig", "confirm=True")
@@ -445,7 +445,7 @@ func resumeServices() {
 	go startFns("")
 	if s := view(); s.S3.Enabled {
 		if err := startS3(); err != nil {
-			event("error", err.Error())
+			eventIn(catShare, "error", err.Error())
 		}
 	}
 	if err := applySAN(); err != nil {

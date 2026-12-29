@@ -624,7 +624,7 @@ func firewallInfo(ip string) map[string]any {
 
 func firewallLoop() {
 	if err := applyFirewall(); err != nil {
-		event("error", err.Error())
+		eventIn(catSecurity, "error", err.Error())
 	}
 	last := ""
 	for {
@@ -652,7 +652,7 @@ func firewallLoop() {
 		}
 		if last != k && (last != "" || k != "") {
 			if err := applyFirewall(); err != nil {
-				event("error", err.Error())
+				eventIn(catSecurity, "error", err.Error())
 				continue
 			}
 		}

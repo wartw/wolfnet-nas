@@ -92,7 +92,7 @@ func (f Fn) look() {
 		if err := startFn(f); err != nil {
 			msg += "，但沒有成功：" + err.Error()
 		}
-		event("warn", msg)
+		eventIn(catApp, "warn", msg)
 		return
 	} else {
 		l.st.Lock()

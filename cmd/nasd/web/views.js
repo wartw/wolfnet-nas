@@ -8,6 +8,7 @@ import { computers } from './pcs.js';
 import { functions } from './fn.js';
 import { releaseBox } from './release.js';
 import { fromSource, newsCard } from './news.js';
+import { logs } from './logs.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
@@ -489,13 +490,6 @@ function monitor(body, ctx) {
   const pc = x => Math.round(x) + '%', bs = x => bytes(x) + '/s', dur = s => { const d = Math.floor(s / 86400), H = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + ' 天 ' : '') + (H ? H + ' 小時 ' : '') + m + ' 分'; };
   ctx.every(5000, live(body, () => api('overview'), o => [h('div', { class: 'cards' }, chart('處理器', o.history, [{ k: 'cpu', n: '使用率' }], pc, 100), chart('記憶體', o.history, [{ k: 'mem', n: bytes(o.memTotal - o.memAvail) + '／' + bytes(o.memTotal) }], pc, 100), chart('網路', o.history, [{ k: 'rx', n: '接收' }, { k: 'tx', n: '傳送' }], bs), chart('硬碟', o.history, [{ k: 'read', n: '讀取' }, { k: 'write', n: '寫入' }], bs)),
     h('h2', {}, '這台 NAS'), h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [['主機名稱', o.host], ['已開機', dur(o.uptime)], ['處理器', o.cpu + '，' + o.cores + ' 核心' + (o.temp ? '，' + o.temp + '°C' : '')], ['作業系統', o.os + '，核心 ' + o.kernel], ['版本', o.version], ...o.net.map(n => ['網路 ' + n.name, (n.up ? n.ips.join('，') : '沒有連線') + (n.speed > 0 ? '，' + n.speed + ' Mbps' : '')])].map(r => tr(h('span', { class: 'dim' }, r[0]), h('span', { class: 'break' }, r[1])))))) ]));
-}
-function logs(body, ctx) {
-  const lv = { info: ['資訊', ''], warn: ['注意', 'warn'], error: ['錯誤', 'bad'] };
-  const tabs = [['事件', b => live(b, () => api('events'), l => l.length ? table(['時間', '', '內容'], l.map(e => tr(h('span', { class: 'small num', style: 'white-space:nowrap' }, when(e.t)), tag(...lv[e.level]), h('span', { class: 'break' }, e.msg)))) : empty('沒有事件。'))],
-    ['工作進度', b => live(b, () => api('jobs'), l => l.length ? l.map(j => h('details', { class: 'card', open: j.state === 'running' }, h('summary', {}, j.title + ' ', tag({ running: '執行中', done: '完成', failed: '失敗' }[j.state], { running: 'warn', done: 'ok', failed: 'bad' }[j.state]), h('span', { class: 'small dim' }, ' ' + when(j.start))), j.error && h('p', { class: 'note bad break' }, j.error), h('pre', {}, j.log || '沒有輸出'))) : empty('開機後還沒有執行過工作。'))],
-    ['系統記錄', b => { const out = h('pre', {}), s = select('u', [['nasd', 'NAS 系統'], ['smbd', 'SMB'], ['nfs-server', 'NFS'], ['nas-s3', 'S3'], ['nas-tailscale', 'Tailscale'], ['docker', 'Docker'], ['ssh', 'SSH 與 SFTP'], ['vsftpd', 'FTP'], ['kernel', '核心']], 'nasd', { 'aria-label': '選擇服務', onchange: () => act(load)() }), load = async () => { out.textContent = (await api('journal?unit=' + s.value)).text; out.scrollTop = 1e9; }; b.append(s, out); act(load)(); }]];
-  if (ctx.me.admin) menu(body, tabs); else tabs[0][1](body);
 }
 
 // ---- settings ----
