@@ -155,7 +155,11 @@ func TestNewsWindows(t *testing.T) {
 		followUpdate()
 	}
 	for _, told := range []bool{false, true} {
+		update(func(s *State) error { s.Updates.Bad = nil; return nil })
 		fail(told)
+		if view().Updates.Bad["nasd"] != "0.7.11" {
+			t.Error("it would be installed again, told:", told)
+		}
 		restart("0.7.11", "0.7.8")
 		n := get("amy")
 		if n.Fail == nil || n.Fail.To != "0.7.11" || !strings.Contains(n.Fail.Err, "no package") {

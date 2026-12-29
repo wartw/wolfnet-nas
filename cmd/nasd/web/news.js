@@ -52,7 +52,7 @@ async function updated(n, stale) {
 
 async function failed(n, settings) {
   const f = n.fail;
-  const go = await dialog('更新到 NAS ' + f.to + ' 沒有成功', [h('p', lead, '已自動改回 ' + n.version + '，目前照常使用這一版。'), h('p', { class: 'note bad break' }, '原因：' + f.error),
+  const go = await dialog('更新到 NAS ' + f.to + ' 沒有成功', [h('p', lead, '已自動改回 ' + n.version + '，目前照常使用這一版。'), h('p', { class: 'note bad break' }, '原因：' + f.error.replace(/^錯誤：/, '')),
     h('p', { class: 'small' }, f.to + ' 不會再自動安裝，有更新的版本時照常更新。處理好原因後，可以到「更新」頁再試一次。')], { ok: '開啟「更新」頁', cancel: '關閉', onok: () => true });
   await seen({ fail: f.time });
   if (go) settings();

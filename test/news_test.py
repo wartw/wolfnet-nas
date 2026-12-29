@@ -1,8 +1,8 @@
 """The windows about updates, with real updates. VM only.
 Needs a source at https://10.0.2.2:8443 that the VM trusts, whose nas-amd64.nas is the link NEWS_LINK,
-and a folder NEWS_DIR with 0.7.9.nas, 0.7.10.nas and 0.7.11.nas (whose install.sh fails), signed with a
+and a folder NEWS_DIR with 0.7.9.nas, 0.7.10.nas, 0.7.11.nas (whose install.sh fails) and 0.7.13.nas, signed with a
 test key that the nasd in the VM trusts. NEWS_VM is a command that runs a shell line in the VM.
-Steps: first (0.7.4 is installed), offer, fail, crash."""
+Steps: first (0.7.4 is installed), after, offer, fail, crash."""
 import os, subprocess, sys
 from nasapi import *
 L, D, VM = os.environ["NEWS_LINK"], os.environ["NEWS_DIR"], os.environ["NEWS_VM"]
@@ -34,7 +34,9 @@ if "first" in sys.argv:
     if not any(u["name"] == "bob" for u in n("users")): n("users", {"name": "bob", "password": "bob-pass-123", "groups": [], "create": True})
     check("starts with 0.7.4", running(n) == "0.7.4", running(n))
     serve("0.7.9"); conf(n, noSelf=True, noSystem=True, noTools=True, noApps=True, noReboot=True, noRelease=True)
-    install(n); wait(lambda: (lambda x: running(x) == "0.7.9" and x)(sign()), "0.7.4 -> 0.7.9")
+    install(n)
+if "after" in sys.argv:
+    wait(lambda: vm("/opt/nas/bin/nasd version; systemctl is-active nas-selfupdate") == "0.7.9\ninactive", "0.7.4 -> 0.7.9", 3000)
     for who in ("amy", "bob"):
         n = sign(who); w = n("me/news")
         check(who + ": window with 0.7.5 to 0.7.9", w["version"] == "0.7.9" and w["done"] and w["done"]["from"] == "0.7.4" and vs(w["done"]["notes"]) == ["0.7.9", "0.7.8", "0.7.7", "0.7.6", "0.7.5"], w["done"])
@@ -61,8 +63,11 @@ if "fail" in sys.argv:
     check("bob is not told", sign("bob")("me/news")["fail"] is None)
     n("me/news", {"fail": w["time"]}); check("once", n("me/news")["fail"] is None)
 if "crash" in sys.argv:   # the new version stops working later: the fallback goes back
-    n = sign(); check("0.7.10 runs", running(n) == "0.7.10")
+    n = sign(); was = running(n); serve("0.7.13"); conf(n, noSelf=True); install(n)
+    wait(lambda: running(n) == "0.7.13", was + " -> 0.7.13"); wait(lambda: vm("systemctl is-active nas-selfupdate") == "inactive", "the update has ended")
     vm("printf '#!/bin/sh\\nexit 1\\n' > /opt/nas/bin/x && chmod 755 /opt/nas/bin/x && mv /opt/nas/bin/x /opt/nas/bin/nasd; systemctl restart nasd")
-    wait(lambda: running(sign()) == "0.7.9", "the fallback went back to 0.7.9"); n = sign(); w = n("me/news")["fail"]
-    check("window: 0.7.10 did not run", w and w["to"] == "0.7.10" and w["from"] == "0.7.9" and "一直無法執行" in w["error"], w)
+    wait(lambda: running(n) == was, "the fallback went back to " + was); w = wait(lambda: n("me/news")["fail"], "the reason", 60)   # nasd starts while the fallback is still at work
+    check("window: 0.7.13 did not run", w and w["to"] == "0.7.13" and w["from"] == was and "一直無法執行" in w["error"], w)
+    check("not installed again by itself", n("me/news")["next"]["bad"])
+    check("written once", len([x for x in n("updates")["status"]["history"] if x["to"] == "0.7.13" and x.get("error")]) == 1)
 print("failures:", check.bad)

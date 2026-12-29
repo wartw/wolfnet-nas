@@ -269,6 +269,7 @@ func followUpdate() {
 	if json.Unmarshal(b, &i) == nil && i.To != "" && i.Told {
 		i.Told = false
 		setUpdates(func(s *UpdateStatus) { s.History = append(s.History, i) })
+		avoid(i.To) // the fallback noted it too, but maybe after this nasd had read the settings
 	} else if i.To != "" {
 		record(i)
 		if i.Err != "" {
