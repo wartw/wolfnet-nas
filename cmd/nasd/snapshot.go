@@ -242,7 +242,11 @@ func restoreSnap(share, name string) (*Job, error) {
 			_, err = runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "rsync", "-rltHA", "--info=stats1", src+"/", dst+"/")
 			return err
 		}
-		_, err = runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "rsync", "-aHAX", "--delete", "--info=stats1", src+"/", h.path()+"/")
+		// Functions are running programs; each goes back on its own page.
+		if len(view().fnsIn(share)) > 0 {
+			log("函式的程式和資料不會一起還原，要還原請到「無伺服器」\n")
+		}
+		_, err = runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "rsync", "-aHAX", "--delete", "--exclude=/"+fnDir, "--info=stats1", src+"/", h.path()+"/")
 		return err
 	}), nil
 }

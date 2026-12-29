@@ -4,6 +4,7 @@ import { schedule, network, time, ddns, certs, domain, machine, care, recovery }
 import { firewall, gateway } from './gateway.js';
 import { machines, devices } from './vm.js';
 import { computers } from './pcs.js';
+import { functions } from './fn.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
@@ -579,6 +580,7 @@ export const apps = [
   { id: 'backup', name: '備份與排程', icon: 'backup', color: '#6a4a94', admin: true, render: backup },
   { id: 'apps', name: '應用中心', icon: 'apps', color: '#9a3b63', admin: true, width: 980, render: appCenter },
   { id: 'vms', name: '虛擬機', icon: 'vm', color: '#2f6b6f', admin: true, width: 980, render: machines },
+  { id: 'fns', name: '無伺服器', icon: 'fn', color: '#5a4fa3', admin: true, width: 980, render: functions },
   { id: 'monitor', name: '系統監控', icon: 'chart', color: '#1f6f8b', admin: true, area: 'monitor', render: monitor },
   { id: 'logs', name: '記錄', icon: 'log', color: '#5c6166', admin: true, area: 'monitor', render: logs },
   { id: 'power', name: '定時開關機', icon: 'power', color: '#8a3b3b', admin: true, width: 640, render: schedule },

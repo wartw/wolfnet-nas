@@ -121,7 +121,7 @@ func (w *worker) resolve(p string, write bool) (*wshare, string, error) {
 	return s, rel, nil
 }
 
-func hidden(n string) bool { return n == ".zfs" || strings.HasPrefix(n, uploadTmp) }
+func hidden(n string) bool { return n == ".zfs" || n == fnDir || strings.HasPrefix(n, uploadTmp) }
 
 func wfail(w http.ResponseWriter, err error) {
 	code, msg := 500, err.Error()

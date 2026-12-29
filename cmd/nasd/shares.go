@@ -92,14 +92,38 @@ func applyACL(h Share) error {
 	}
 	// Ownership is reset because an owner always keeps full access, also
 	// after an administrator has reduced that person's permission.
-	if _, err := run("chown", "-R", "-h", "root:root", h.path()); err != nil && lockLeft(h) == 0 {
+	if err := acrossShare(h, "chown", "-h", "root:root"); err != nil && lockLeft(h) == 0 {
 		return err
 	}
 	// Locked files keep the permissions they had when they were locked.
 	locked := lockLeft(h) > 0
-	_, err := runOpt(cmdOpt{Timeout: 6 * 3600e9}, "setfacl", "-R", "-P", "--set", aclSpec(h), h.path())
+	err := acrossShare(h, "setfacl", "--set", aclSpec(h))
 	if locked {
 		return nil
+	}
+	return err
+}
+
+// acrossShare runs chown or setfacl on everything in a shared folder, but not
+// on the data of functions, which nobody else may open.
+func acrossShare(h Share, name string, args ...string) error {
+	all := append([]string{"-R", "-P"}, args...)
+	o := cmdOpt{Timeout: 6 * time.Hour}
+	if len(view().fnsIn(h.Name)) == 0 {
+		_, err := runOpt(o, name, append(all, h.path())...)
+		return err
+	}
+	_, err := run(name, append(slices.Clone(args), h.path())...)
+	es, e := os.ReadDir(h.path())
+	err = errors.Join(err, e)
+	es = slices.DeleteFunc(es, func(e os.DirEntry) bool { return e.Name() == fnDir || e.Name() == ".zfs" })
+	for c := range slices.Chunk(es, 200) {
+		a := slices.Clone(all)
+		for _, x := range c {
+			a = append(a, h.path()+"/"+x.Name())
+		}
+		_, e := runOpt(o, name, a...)
+		err = errors.Join(err, e)
 	}
 	return err
 }
@@ -317,6 +341,9 @@ func deleteShare(name string) error {
 	if l := s.cloudsIn(name); len(l) > 0 {
 		return errors.New("裡面有外部資料夾「" + l[0].Name + "」，請先移除它")
 	}
+	if n := s.fnUsing(name); n != "" {
+		return errors.New("函式「" + n + "」正在使用這個資料夾，請先刪除它或改用別的資料夾")
+	}
 	if err := liveShare(*h); err != nil {
 		return err
 	}
@@ -329,6 +356,7 @@ func deleteShare(name string) error {
 	}
 	err := applyShares()
 	run("smbcontrol", "smbd", "close-share", name)
+	letGo(name)
 	if err == nil {
 		err = removeShareData(*s.volume(h.Volume), *h)
 	}
@@ -375,6 +403,7 @@ func lockShare(name string, lock bool, pass string) error {
 		}
 		err := applyShares()
 		go startClouds(name)
+		go startFns(name)
 		return err
 	}
 	// From here on the folder counts as locked, so that the file manager's
@@ -385,10 +414,12 @@ func lockShare(name string, lock bool, pass string) error {
 	unbind(name)
 	resetWorkers()
 	stopClouds(name)
+	stopFns(name)
 	run("exportfs", "-ua")
 	run("exportfs", "-f")
 	var err error
 	for i := 0; i < 6; i++ { // closing takes the other programs a moment
+		letGo(name)
 		if _, err = run("zfs", "unmount", "-f", h.dataset()); err == nil {
 			break
 		}
@@ -397,6 +428,8 @@ func lockShare(name string, lock bool, pass string) error {
 	if err != nil {
 		locking.Delete(name)
 		applyShares()
+		go startClouds(name)
+		go startFns(name)
 		return errors.New("還有程式正在使用這個資料夾，沒有上鎖。請先停止使用它的容器、SFTP 或 FTP 連線")
 	}
 	run("chattr", "+i", h.path())
@@ -571,7 +604,7 @@ func smbConf(s State, open []Share) string {
 		if len(write) > 0 {
 			fmt.Fprintf(&b, "\twrite list = %s\n", strings.Join(write, " "))
 		}
-		fmt.Fprintf(&b, "\tcreate mask = 0770\n\tdirectory mask = 0770\n\tinherit acls = yes\n\tveto files = /.zfs/.~upload-*/\n\tdelete veto files = no\n\tvfs objects = %s\n", strings.Join(vfs, " "))
+		fmt.Fprintf(&b, "\tcreate mask = 0770\n\tdirectory mask = 0770\n\tinherit acls = yes\n\tveto files = /.zfs/.~upload-*/.functions/\n\tdelete veto files = no\n\tvfs objects = %s\n", strings.Join(vfs, " "))
 		if h.Recycle {
 			b.WriteString("\trecycle:repository = #recycle\n\trecycle:keeptree = yes\n\trecycle:versions = yes\n\trecycle:touch = yes\n\trecycle:directory_mode = 0770\n")
 		}

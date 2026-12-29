@@ -210,6 +210,7 @@ func renameUser(from, to string) error {
 	}
 	dropSessions(from, "")
 	resetWorkers()
+	go startFns("")
 	return applyServices()
 }
 
@@ -254,6 +255,11 @@ func (s *State) renameUser(from, to string) {
 	for i := range s.Links {
 		if s.Links[i].User == from {
 			s.Links[i].User = to
+		}
+	}
+	for i := range s.Fns {
+		if s.Fns[i].Owner == from {
+			s.Fns[i].Owner = to
 		}
 	}
 	for i := range s.VMs {

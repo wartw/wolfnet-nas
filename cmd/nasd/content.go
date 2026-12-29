@@ -489,6 +489,39 @@ func contentLoop() {
 	}
 }
 
+// heldDir is a shared folder that the watch keeps open. A folder that is being
+// locked has to be let go, or it cannot be unmounted.
+type heldDir struct {
+	sync.Mutex
+	f *os.File
+}
+
+var heldDirs sync.Map
+
+func (d *heldDir) close() {
+	d.Lock()
+	if d.f != nil {
+		d.f.Close()
+		d.f = nil
+	}
+	d.Unlock()
+}
+
+func (d *heldDir) pathOf(file unix.FileHandle) (string, error) {
+	d.Lock()
+	defer d.Unlock()
+	if d.f == nil {
+		return "", os.ErrClosed
+	}
+	return pathInShare(file, int(d.f.Fd()))
+}
+
+func letGo(share string) {
+	if d, ok := heldDirs.Load(share); ok {
+		d.(*heldDir).close()
+	}
+}
+
 func watchContent(queue chan<- touched) error {
 	fd, err := unix.FanotifyInit(unix.FAN_CLASS_NOTIF|unix.FAN_CLOEXEC|unix.FAN_NONBLOCK|unix.FAN_UNLIMITED_QUEUE, unix.O_RDONLY|unix.O_LARGEFILE|unix.O_CLOEXEC|unix.O_NOATIME)
 	if err != nil {
@@ -500,12 +533,12 @@ func watchContent(queue chan<- touched) error {
 	type root struct {
 		share, path string
 		dev         uint64
-		f           *os.File
+		d           *heldDir
 	}
 	var roots []root
 	forget := func() {
 		for _, r := range roots {
-			r.f.Close()
+			r.d.close()
 		}
 		roots = nil
 	}
@@ -528,7 +561,9 @@ func watchContent(queue chan<- touched) error {
 				if err != nil {
 					return err
 				}
-				roots = append(roots, root{h.Name, h.path() + "/", deviceOf(h.path()), f})
+				d := &heldDir{f: f}
+				heldDirs.Store(h.Name, d)
+				roots = append(roots, root{h.Name, h.path() + "/", deviceOf(h.path()), d})
 			}
 			for p, t := range last {
 				if time.Since(t) > time.Minute {
@@ -572,11 +607,11 @@ func watchContent(queue chan<- touched) error {
 						continue
 					}
 					// A container sees the share under another name.
-					if p, err = pathInShare(file, int(r.f.Fd())); err != nil || !strings.HasPrefix(p, r.path) {
+					if p, err = r.d.pathOf(file); err != nil || !strings.HasPrefix(p, r.path) {
 						continue
 					}
 				}
-				if d, _, _ := strings.Cut(p[len(r.path):], "/"); d == ".zfs" || d == metaDir {
+				if d, _, _ := strings.Cut(p[len(r.path):], "/"); d == ".zfs" || d == metaDir || d == fnDir {
 					break
 				}
 				versionTouch(r.share)
@@ -595,7 +630,7 @@ func watchContent(queue chan<- touched) error {
 
 func skipContent(rel string) bool {
 	d, _, _ := strings.Cut(rel, "/")
-	return d == ".zfs" || d == metaDir || d == "#recycle" || d == ".snapshots" || strings.HasPrefix(path.Base(rel), ".~upload-") || strings.HasSuffix(rel, " (deleted)")
+	return d == ".zfs" || d == metaDir || d == fnDir || d == "#recycle" || d == ".snapshots" || strings.HasPrefix(path.Base(rel), ".~upload-") || strings.HasSuffix(rel, " (deleted)")
 }
 
 // ---- the daily pass ----

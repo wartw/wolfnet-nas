@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -361,7 +360,7 @@ var gateLast string
 // Call it with gateMu held.
 func applyGateway() error {
 	s := view()
-	c := gateConf{Version: version, Secret: gateSecret, HTTP: s.Gateway.HTTP, HTTPS: s.Gateway.HTTPS}
+	c := gateConf{Version: version, Secret: gateSecret, HTTP: s.Gateway.HTTP, HTTPS: s.Gateway.HTTPS, Fns: fnGates(s)}
 	ip := func(to string) (string, bool) {
 		n, ok := strings.CutPrefix(to, container)
 		if !ok {
@@ -383,7 +382,7 @@ func applyGateway() error {
 			c.Forwards = append(c.Forwards, f)
 		}
 	}
-	if len(c.Rules)+len(c.Forwards) == 0 {
+	if len(c.Rules)+len(c.Forwards)+len(c.Fns) == 0 {
 		gateLast = ""
 		os.Remove(gateFile)
 		if _, err := os.Stat("/etc/systemd/system/nas-proxy.service"); err == nil {
@@ -406,16 +405,10 @@ func applyGateway() error {
 	if string(b) == gateLast {
 		return nil
 	}
-	u, err := user.Lookup(gateUser)
+	_, gid, err := fnAccount(gateUser)
 	if err != nil {
-		if _, err := run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--user-group", gateUser); err != nil {
-			return err
-		}
-		if u, err = user.Lookup(gateUser); err != nil {
-			return err
-		}
+		return err
 	}
-	gid, _ := strconv.Atoi(u.Gid)
 	t := gateFile + ".new"
 	os.Remove(t)
 	f, err := os.OpenFile(t, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -501,6 +494,11 @@ func gateTargets() []gateTarget {
 			sc = "https"
 		}
 		l = append(l, gateTarget{"S3", "127.0.0.1", s.S3.Port, sc, "tcp"})
+	}
+	for _, f := range s.Fns {
+		if f.On {
+			l = append(l, gateTarget{"函式：" + f.Name, "127.0.0.1", f.Port, "https", "tcp"})
+		}
 	}
 	ps, _ := dockerPS()
 	for _, c := range ps {

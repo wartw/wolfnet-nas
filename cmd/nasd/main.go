@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.5"
+var version = "0.7.6"
 
 //go:embed web
 var webFS embed.FS
@@ -43,6 +43,8 @@ func main() {
 		err = workerMain()
 	} else if len(os.Args) > 1 && os.Args[1] == "proxy" {
 		err = gateMain()
+	} else if len(os.Args) > 1 && os.Args[1] == "fn-store" {
+		err = storeMain()
 	} else if len(os.Args) > 1 && os.Args[1] == "firewall-off" {
 		err = firewallRescue()
 	} else if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
@@ -1388,6 +1390,8 @@ func routes() http.Handler {
 		return done(addBucket(q.Name, q.Owner))
 	})
 
+	fnRoutes(get, post, del)
+
 	// Backup and schedules
 	get("remotes", true, func(*call) (any, error) {
 		rs := append([]Remote{}, view().Remotes...)
@@ -2128,6 +2132,7 @@ func serve() error {
 	go pkgLoop()
 	go cloudLoop()
 	go s3Loop()
+	go fnLoop()
 	go func() {
 		if err := applySystem(view().Sys); err != nil {
 			event("error", "套用系統設定失敗："+err.Error())
