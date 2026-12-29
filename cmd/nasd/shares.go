@@ -86,6 +86,10 @@ func aclSpec(h Share) string {
 }
 
 func applyACL(h Share) error {
+	if len(view().cloudsIn(h.Name)) > 0 { // not into the outside storage
+		stopClouds(h.Name)
+		defer startClouds(h.Name)
+	}
 	// Ownership is reset because an owner always keeps full access, also
 	// after an administrator has reduced that person's permission.
 	if _, err := run("chown", "-R", "-h", "root:root", h.path()); err != nil && lockLeft(h) == 0 {
@@ -310,6 +314,9 @@ func deleteShare(name string) error {
 			return fmt.Errorf("排程「%s」正在使用這個資料夾", t.Name)
 		}
 	}
+	if l := s.cloudsIn(name); len(l) > 0 {
+		return errors.New("裡面有外部資料夾「" + l[0].Name + "」，請先移除它")
+	}
 	if err := liveShare(*h); err != nil {
 		return err
 	}
@@ -366,7 +373,9 @@ func lockShare(name string, lock bool, pass string) error {
 		if _, err := run("zfs", "mount", h.dataset()); err != nil {
 			return err
 		}
-		return applyShares()
+		err := applyShares()
+		go startClouds(name)
+		return err
 	}
 	// From here on the folder counts as locked, so that the file manager's
 	// processes let go of it and no new one opens it.
@@ -375,6 +384,7 @@ func lockShare(name string, lock bool, pass string) error {
 	run("smbcontrol", "smbd", "close-share", name)
 	unbind(name)
 	resetWorkers()
+	stopClouds(name)
 	run("exportfs", "-ua")
 	run("exportfs", "-f")
 	var err error

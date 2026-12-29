@@ -73,6 +73,11 @@ func (p *proc) stop() {
 // resetWorkers stops workers whose permissions are out of date.
 func resetWorkers() {
 	s := view()
+	for _, c := range s.Clouds { // the account tools drop groups they do not know
+		if err := setCloudMembers(s, c); err != nil {
+			event("warn", "外部資料夾「"+c.Name+"」的寫入權限沒有更新："+err.Error())
+		}
+	}
 	workers.Lock()
 	defer workers.Unlock()
 	for n, p := range workers.m {

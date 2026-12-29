@@ -14,6 +14,18 @@ go build -trimpath -ldflags="-s -w" -o "$OUT/bin/nasd" ./cmd/nasd
 # Go 會用 sum.golang.org 核對下載的原始碼
 [ -x dist/cache/versitygw-$VGW-r2 ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X main.Version=$VGW" github.com/versity/versitygw/cmd/versitygw@$VGW; mv dist/cache/versitygw dist/cache/versitygw-$VGW-r2; }
 [ -x dist/cache/rclone-$RCLONE ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=$RCLONE" github.com/rclone/rclone@$RCLONE; mv dist/cache/rclone dist/cache/rclone-$RCLONE; }
+# 掛載外部儲存用的 rclone。只放需要的部分，並改兩行：檔案沒有延伸屬性時回答「沒有」，不要回答「不支援」，
+# 否則 Samba 會拒絕改名和刪除
+[ -x dist/cache/nas-cloud-$RCLONE ] || {
+  j=$(go mod download -json github.com/rclone/rclone@$RCLONE) || { echo "$j" >&2; exit 1; }
+  d=$(sed -n 's/^\t"Dir": "\(.*\)",$/\1/p' <<< "$j") o=$(mktemp -d); cp -r "$d/." "$o"; chmod -R u+w "$o"
+  sed -i '/) Listxattr(/,/^}/s/return 0, syscall.ENOSYS.*/return 0, 0/' "$o/cmd/mount2/node.go"
+  sed -i 's/^\t\tDisableXAttrs:\( *\)true,/\t\tDisableXAttrs:\1false,/' "$o/cmd/mount2/mount.go"
+  [ "$(diff -r "$d/cmd/mount2" "$o/cmd/mount2" | grep -c '^>')" = 2 ] || { echo 'rclone 的 mount2 已改變，請檢查 build.sh' >&2; exit 1; }
+  { echo 'package all'; for b in local $(sed -n '/^var remoteTypes/,/^}/s/^\t{"\([a-z0-9]*\)".*/\1/p' cmd/nasd/backup.go); do echo "import _ \"github.com/rclone/rclone/backend/$b\""; done; } > "$o/backend/all/all.go"
+  { echo 'package all'; for c in cmd cmd/mount2 cmd/version; do echo "import _ \"github.com/rclone/rclone/$c\""; done; } > "$o/cmd/all/all.go"
+  (cd "$o" && go build -trimpath -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=$RCLONE" -o "$OLDPWD/dist/cache/nas-cloud-$RCLONE" .); rm -rf "$o"
+}
 [ -x dist/cache/lego-$LEGO ] || { GOBIN=$PWD/dist/cache go install -trimpath -ldflags="-s -w -X main.version=$LEGO" github.com/go-acme/lego/v5@$LEGO; mv dist/cache/lego dist/cache/lego-$LEGO; }
 # 備份代理程式和它用的 restic，由 NAS 發給要備份的電腦
 mkdir -p "$OUT/agent"
@@ -26,7 +38,7 @@ for p in linux/amd64 linux/arm64 windows/amd64; do
   cp $r "$OUT/agent/restic-$os-$arch$e"
 done
 cp dist/cache/lego-$LEGO "$OUT/bin/lego"
-cp dist/cache/versitygw-$VGW-r2 "$OUT/bin/versitygw"; cp dist/cache/rclone-$RCLONE "$OUT/bin/rclone"
+cp dist/cache/versitygw-$VGW-r2 "$OUT/bin/versitygw"; cp dist/cache/rclone-$RCLONE "$OUT/bin/rclone"; cp dist/cache/nas-cloud-$RCLONE "$OUT/bin/nas-cloud"
 cp install/install.sh install/nasd.service install/nas-target.service install/packages "$OUT/"; chmod +x "$OUT/install.sh"
 cp README.md LICENSE "$OUT/"
 # 各元件要求附上的授權全文

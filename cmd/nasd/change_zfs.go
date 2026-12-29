@@ -427,6 +427,7 @@ func pauseServices() {
 	run("systemctl", "stop", "docker.socket", "docker", "smbd", "vsftpd", "nfs-server", "nas-s3")
 	run("targetcli", "clearconfig", "confirm=True")
 	resetWorkers()
+	stopClouds("")
 	if es, err := os.ReadDir(bindRoot); err == nil {
 		for _, e := range es {
 			unbind(e.Name())
@@ -439,6 +440,7 @@ func resumeServices() {
 	if err := applyServices(); err != nil {
 		event("error", "套用檔案服務設定失敗："+err.Error())
 	}
+	go startClouds("")
 	if s := view(); s.S3.Enabled {
 		if err := startS3(); err != nil {
 			event("error", err.Error())

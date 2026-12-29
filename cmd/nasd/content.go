@@ -645,8 +645,14 @@ func contentPass(hash bool) {
 			if shareLocked(h) {
 				continue
 			}
-			var bad []string
+			var bad, away []string
+			for _, c := range view().cloudsIn(h.Name) {
+				away = append(away, h.path()+"/"+c.Name) // reading it would fetch the whole bucket
+			}
 			filepath.WalkDir(h.path(), func(p string, d fs.DirEntry, err error) error {
+				if slices.Contains(away, p) {
+					return fs.SkipDir
+				}
 				if err != nil || p == h.path() {
 					return nil
 				}

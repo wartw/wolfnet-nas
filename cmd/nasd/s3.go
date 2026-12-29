@@ -22,6 +22,7 @@ After=network.target nasd.service
 
 [Service]
 EnvironmentFile=/var/lib/nasd/s3.env
+ExecStartPre=/bin/bash -c 'for i in {1..120}; do (exec 3<>/dev/tcp/%s) 2>/dev/null && exit 0; sleep 0.5; done; exit 0'
 ExecStart=/opt/nas/bin/versitygw --port :%d --iam-dir /var/lib/nasd/s3iam --iam-cache-ttl 10 --health /_health --quiet %s posix --chuid --chgid --inherit-default-acl --dir-perms 0770 --file-perms 0660 --exclude-dirs "%s" --versioning-dir %s %s
 Restart=on-failure
 RestartSec=5
@@ -44,7 +45,7 @@ func saveS3(c S3Conf) error {
 	defer opMu.Unlock()
 	s := view()
 	old := s.S3
-	c.Keys, c.RootAccess, c.RootSecret = old.Keys, old.RootAccess, old.RootSecret
+	c.Keys, c.RootAccess, c.RootSecret, c.LogKey = old.Keys, old.RootAccess, old.RootSecret, old.LogKey
 	if !c.Enabled {
 		if err := update(func(s *State) error { s.S3.Enabled = false; return nil }); err != nil {
 			return err
@@ -115,6 +116,13 @@ func startS3() error {
 		return errors.New("S3 使用的共享資料夾無法使用")
 	}
 	env := fmt.Sprintf("ROOT_ACCESS_KEY=%s\nROOT_SECRET_KEY=%s\nVGW_REGION=%s\n", c.RootAccess, c.RootSecret, c.Region)
+	if c.LogKey == "" { // so that failed logins can be blocked
+		c.LogKey = randID(20)
+		if err := update(func(s *State) error { s.S3.LogKey = c.LogKey; return nil }); err != nil {
+			return err
+		}
+	}
+	env += "VGW_LOG_WEBHOOK_URL=http://" + s3LogAddr + "/" + c.LogKey + "\n"
 	if c.Domain != "" {
 		env += "VGW_VIRTUAL_DOMAIN=" + c.Domain + "\n"
 	}
@@ -128,7 +136,7 @@ func startS3() error {
 	if c.TLS {
 		tls = "--cert /var/lib/nasd/tls/cert.pem --key /var/lib/nasd/tls/key.pem"
 	}
-	unit := fmt.Sprintf(s3Unit, c.Port, tls, recycleDir, ver, h.path(), "/"+h.Volume)
+	unit := fmt.Sprintf(s3Unit, strings.Replace(s3LogAddr, ":", "/", 1), c.Port, tls, recycleDir, ver, h.path(), "/"+h.Volume)
 	if err := writeFile("/etc/systemd/system/nas-s3.service", unit, 0o644); err != nil {
 		return err
 	}
@@ -193,8 +201,13 @@ func delS3Key(access string) error {
 	if !slices.ContainsFunc(s.S3.Keys, func(k S3Key) bool { return k.Access == access }) {
 		return errors.New("找不到金鑰")
 	}
-	if _, err := s3Admin("delete-user", "--access", access); err != nil {
+	if err := setS3Grants(access, nil); err != nil {
 		return err
+	}
+	if !s.S3.key(access).Off {
+		if _, err := s3Admin("delete-user", "--access", access); err != nil {
+			return err
+		}
 	}
 	return update(func(s *State) error {
 		s.S3.Keys = slices.DeleteFunc(s.S3.Keys, func(k S3Key) bool { return k.Access == access })

@@ -283,7 +283,29 @@ function services(body) {
 }
 
 // ---- S3 ----
-function s3(body, ctx) {
+function s3(body, ctx) { menu(body, [['外部儲存', b => clouds(b, ctx)], ['S3 伺服器', b => s3Server(b, ctx)]]); }
+// Folders whose files are at another S3 service.
+function clouds(body, ctx) {
+  ctx.every(10000, live(body, async () => { const [c, r, s] = await Promise.all([api('clouds'), api('remotes'), api('shares')]); return { c, r, s }; }, ({ c, r, s }, again) => {
+    const link = async () => { await editRemote({ type: 's3', name: '', params: {} }, r); again(); };
+    const edit = x => {
+      const isNew = !x; x ||= { cache: 10 };
+      const from = select('from', r.remotes.map(y => [y.id, y.name]), x.remote), path = input('path', '', { list: 'cloud-buckets', placeholder: '儲存桶或儲存桶/資料夾', autocapitalize: 'off' }), list = h('datalist', { id: 'cloud-buckets' });
+      const load = async () => { list.replaceChildren(); const id = from.value; try { const l = await api('remotes/' + id + '/ls?path='); if (id === from.value) list.replaceChildren(...l.map(b => h('option', { value: b.Name }))); } catch { /* a key may not be allowed to list them */ } };
+      from.onchange = load; if (isNew) load();
+      return dialog(isNew ? '連接外部儲存' : '編輯「' + x.name + '」', [isNew && field('連線', from), isNew && field('儲存桶', path, 'S3 一定要選儲存桶，其他類型可以留空'), list, isNew && field('放在哪個共享資料夾', select('share', s.filter(y => !y.locked).map(y => [y.name, y.name])), '能用這個共享資料夾的人，就能用裡面的外部檔案'), isNew && field('顯示的資料夾名稱', input('nm', '', { required: true }), '請用新的名稱，或一個空的資料夾'),
+        field('本機快取上限（GB）', input('cache', x.cache, { type: 'number', min: 1, max: 10000, required: true }), '用過的檔案先留在 NAS，再次開啟比較快'), check('ro', '唯讀，不能從 NAS 修改或刪除', x.ro)],
+      { ok: isNew ? '連接' : '儲存', onok: f => api('clouds', isNew ? { remote: from.value, path: path.value, share: f.share.value, name: f.nm.value, cache: +f.cache.value, ro: f.ro.checked } : { id: x.id, cache: +f.cache.value, ro: f.ro.checked }) }).then(again);
+    };
+    return [head('外部儲存', r.remotes.length > 0 && s.length > 0 && btn('連接成資料夾', () => edit(), 'main'), btn('新增 S3 連線', link, r.remotes.length ? '' : 'main')),
+      !r.remotes.length ? empty('連到 Amazon S3、Cloudflare R2、MinIO 等服務後，儲存桶會變成 NAS 上的一個資料夾，也可以用來存放備份。')
+        : !s.length ? empty('請先新增一個共享資料夾，外部的檔案會顯示在裡面。')
+        : c.length ? h('div', { class: 'cards' }, c.map(x => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, x.name), tag(x.up ? '已連線' : '沒有連上', x.up ? 'ok' : 'bad')), h('div', { class: 'small break' }, (r.remotes.find(y => y.id === x.remote)?.name || '') + ' ' + x.path), h('div', { class: 'small dim break' }, '在「' + x.share + '」裡' + (x.ro ? '，唯讀' : '')), x.waiting > 0 && h('div', { class: 'small' }, x.waiting + ' 個檔案等待上傳'), !x.up && x.error && h('div', { class: 'small break' }, x.error.slice(-300)),
+          h('div', { class: 'row' }, btn('編輯', () => edit(x), 'sm'), btn('移除', () => confirmBox('移除「' + x.name + '」？', '只會移除 NAS 上的資料夾，外部的檔案不受影響。', '移除', () => del('clouds/' + x.id)).then(again), 'sm bad'))))) : empty('還沒有連接成資料夾的儲存桶。'),
+      r.remotes.length > 0 && h('p', { class: 'small dim' }, '要把 NAS 的快照備份到外部 S3，請到「備份與排程」新增「版本備份」，並選這裡的連線。')];
+  }));
+}
+function s3Server(body, ctx) {
   const again = live(body, async () => { const [s, sh, u] = await Promise.all([api('s3'), api('shares'), api('users')]); return { s, sh, u }; }, ({ s, sh, u }, again) => {
     const c = s.conf, url = (c.tls ? 'https' : 'http') + '://' + location.hostname + ':' + c.port;
     const set = () => { const pickShare = select('share', [['', '請選擇'], ...sh.filter(x => !x.locked).map(x => [x.name, x.name + (s.used.includes(x.name) ? '（裡面已有檔案，不能選）' : '')])], sh.some(x => x.name === c.share) ? c.share : '', { required: true });
@@ -294,11 +316,19 @@ function s3(body, ctx) {
     return [head('S3 伺服器', tag(!c.enabled ? '未啟用' : s.running ? '執行中' : '沒有回應', !c.enabled ? '' : s.running ? 'ok' : 'bad'), btn('設定', set, c.enabled ? '' : 'main')), s.error && h('p', { class: 'note bad' }, s.error),
       !c.enabled ? empty('啟用後，支援 Amazon S3 的程式和備份軟體就能把資料存到這台 NAS。') : [h('div', { class: 'card' }, secretRow('端點網址', url), h('div', { class: 'small dim' }, '區域 ' + c.region + '。大多數程式要選「路徑樣式」（path-style）。')),
         head('存取金鑰', btn('新增金鑰', () => dialog('新增金鑰', [field('使用者', select('u', u.map(x => [x.name, x.name])), '上傳的檔案會屬於這個人'), field('角色', select('r', [['userplus', '一般，可建立儲存桶'], ['user', '一般，不可建立儲存桶'], ['admin', '管理員']], 'userplus'))], { ok: '建立', onok: async f => { const k = await api('s3/keys', { user: f.u.value, role: f.r.value }); setTimeout(() => dialog('金鑰已建立', [h('p', { class: 'note warn' }, 'Secret Key 只顯示這一次，請先存好。'), secretRow('Access Key', k.access), secretRow('Secret Key', k.secret), secretRow('端點網址', url)])); } }).then(again))),
-        c.keys.length ? table(['Access Key', '使用者', ''], c.keys.map(k => tr(h('code', {}, k.access), k.user, { act: btn('刪除', () => confirmBox('刪除金鑰？', '使用這組金鑰的程式會立刻無法連線。', '刪除', () => del('s3/keys/' + k.access)).then(again), 'sm bad') }))) : empty('還沒有金鑰。'),
+        c.keys.length ? table(['Access Key', '使用者', '權限', ''], c.keys.map(k => tr([h('code', {}, k.access), k.note && h('div', { class: 'small dim break' }, k.note)], k.user, [k.off ? tag('已停用', 'bad') : null, h('div', { class: 'small' }, k.role === 'admin' ? '全部儲存桶' : [s.buckets.filter(b => b.owner === k.access).map(b => b.name + '（擁有者）'), Object.entries(k.buckets || {}).map(([b, r]) => b + (r === 'rw' ? '（可寫）' : '（唯讀）'))].flat().join('、') || '沒有'), k.until > 0 && h('div', { class: 'small dim' }, '到期 ' + when(k.until))], { act: [btn('權限', () => s3Key(k, s.buckets).then(again), 'sm'), ' ', btn('刪除', () => confirmBox('刪除金鑰？', '使用這組金鑰的程式會立刻無法連線。', '刪除', () => del('s3/keys/' + k.access)).then(again), 'sm bad')] }))) : empty('還沒有金鑰。'),
         head('儲存桶', c.keys.length > 0 && btn('新增儲存桶', () => dialog('新增儲存桶', [field('名稱', input('n', '', { required: true, autocapitalize: 'off' }), '小寫英文、數字、- 和 .'), field('擁有者', select('o', c.keys.map(k => [k.access, k.user + '（' + k.access + '）'])))], { ok: '建立', onok: f => api('s3/buckets', { name: f.n.value.trim(), owner: f.o.value }) }).then(again))),
-        s.buckets.length ? table(['名稱', '擁有者'], s.buckets.map(b => tr(b.name, b.owner))) : empty('還沒有儲存桶。')]];
+        s.buckets.length ? table(['名稱', '擁有者', ''], s.buckets.map(b => tr(b.name, c.keys.find(k => k.access === b.owner)?.user ? c.keys.find(k => k.access === b.owner).user + '（' + b.owner + '）' : b.owner, { act: btn('換擁有者', () => dialog('「' + b.name + '」的擁有者', field('金鑰', select('o', c.keys.filter(k => !k.off).map(k => [k.access, k.user + '（' + k.access + '）']), b.owner)), { ok: '儲存', onok: f => api('s3/buckets/' + b.name + '/owner', { owner: f.o.value }) }).then(again), 'sm') }))) : empty('還沒有儲存桶。')]];
   });
 }
+
+const s3Key = (k, buckets) => {
+  const day = k.until ? new Date(k.until * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) : '', other = buckets.filter(b => b.owner !== k.access);
+  return dialog('「' + k.access + '」的權限', [k.role === 'admin' && h('p', { class: 'note' }, '這是管理員金鑰，一定能使用全部儲存桶。'), field('說明', input('note', k.note || '', { placeholder: '例如：辦公室備份' })),
+    k.role !== 'admin' && h('div', { class: 'stack' }, h('span', { class: 'lab' }, '可以使用的儲存桶'), other.length ? other.map(b => field(b.name, select('b:' + b.name, [['', '不能使用'], ['ro', '唯讀'], ['rw', '可讀寫']], k.buckets?.[b.name] || ''))) : h('p', { class: 'small dim' }, '沒有其他金鑰的儲存桶。自己建立的儲存桶一定能使用。')),
+    field('到期日（可不填）', input('until', day, { type: 'date' }), '這一天結束後自動停用'), check('off', '停用這組金鑰', k.off)],
+  { ok: '儲存', onok: f => api('s3/keys/' + k.access, { note: f.note.value, off: f.off.checked, until: f.until.value ? Math.floor(new Date(f.until.value + 'T23:59:59').getTime() / 1000) : 0, buckets: Object.fromEntries(other.map(b => [b.name, f.elements.namedItem('b:' + b.name)?.value]).filter(x => x[1])) }) });
+};
 
 // ---- block storage ----
 function san(body) {
@@ -363,7 +393,7 @@ function notifyPage(b) {
 export const plan = s => { const t = String(s.hour).padStart(2, '0') + ':' + String(s.min).padStart(2, '0'); return { manual: '手動', hourly: '每小時 ' + s.min + ' 分', daily: '每天 ' + t, weekly: '每週' + dows[s.dow] + ' ' + t, monthly: '每月 ' + s.dom + ' 日 ' + t }[s.every]; };
 function backup(body) {
   menu(body, [['其他電腦', computers], ['工作', b => live(b, async () => { const [t, r, s, v] = await Promise.all(['tasks', 'remotes', 'shares', 'volumes'].map(p => api(p))); return { t, r, s, v }; }, (d, again) => [
-    head('備份與排程', btn('新增', () => dialog('要新增哪一種工作？', h('div', { class: 'stack' }, [['snapshot', '同一台 NAS 上保留舊版本，誤刪時幾秒就能還原'], ['backup', '加密並去除重複後存到雲端或另一台機器，保留多個版本'], ['sync', '資料夾和雲端保持一致，在雲端看到的就是原檔'], ['scrub', '讀過所有資料，找出並修復損壞'], ['smart', '讓每顆硬碟做一次短檢測'], ['script', '執行自訂指令。鎖定 root 後，會用建立者的身分執行']].map(([k, t]) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); editTask({ type: k, name: taskTypes[k], enabled: true, schedule: { every: 'daily', hour: 3, min: 0, dow: 0, dom: 1 }, shares: [], keep: 14, dir: 'up', mode: 'copy' }, d).then(again); } }, h('b', {}, taskTypes[k]), h('div', { class: 'small dim' }, t))))), 'main')),
+    head('備份與排程', btn('新增', () => dialog('要新增哪一種工作？', h('div', { class: 'stack' }, [['snapshot', '同一台 NAS 上保留舊版本，誤刪時幾秒就能還原'], ['backup', '先做快照，再加密並去除重複後存到外部 S3、雲端或另一台機器，保留多個版本'], ['sync', '資料夾和雲端保持一致，在雲端看到的就是原檔'], ['scrub', '讀過所有資料，找出並修復損壞'], ['smart', '讓每顆硬碟做一次短檢測'], ['script', '執行自訂指令。鎖定 root 後，會用建立者的身分執行']].map(([k, t]) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); editTask({ type: k, name: taskTypes[k], enabled: true, schedule: { every: 'daily', hour: 3, min: 0, dow: 0, dom: 1 }, shares: [], keep: 14, dir: 'up', mode: 'copy' }, d).then(again); } }, h('b', {}, taskTypes[k]), h('div', { class: 'small dim' }, t))))), 'main')),
     d.t.length ? h('div', { class: 'cards' }, d.t.map(t => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, t.name), !t.enabled && tag('已停用')), h('div', { class: 'small' }, taskTypes[t.type] + '，' + plan(t.schedule)), h('div', { class: 'small dim break' }, [t.shares?.join('、'), t.remote && (d.r.remotes.find(r => r.id === t.remote)?.name + ' ' + t.path), t.volume].filter(Boolean).join('；')),
       when(t.lastRun) ? h('div', { class: 'small break' }, tag(t.lastOK ? '成功' : '失敗', t.lastOK ? 'ok' : 'bad'), ' ' + when(t.lastRun), !t.lastOK && h('div', {}, t.lastMsg.slice(0, 300))) : h('div', { class: 'small dim' }, '還沒執行過'),
       h('div', { class: 'row' }, btn('立即執行', () => job(api('tasks/' + t.id + '/run', {})), 'sm'), btn('編輯', () => editTask(t, d).then(again), 'sm'), t.type === 'backup' && btn('還原', () => restore(t, d.s), 'sm'), btn('刪除', () => confirmBox('刪除「' + t.name + '」？', '已備份的資料不會刪除。' + (t.type === 'backup' ? '請先記下備份密碼，沒有密碼就無法打開那些備份。' : ''), '刪除', () => del('tasks/' + t.id)).then(again), 'sm bad'))))) : empty('還沒有工作。建議先為重要的資料夾新增每天的快照，再加一份雲端備份。')])],
@@ -544,7 +574,7 @@ export const apps = [
   { id: 'shares', name: '共享資料夾', icon: 'share', color: '#94521a', admin: true, area: 'shares', render: shares },
   { id: 'users', name: '使用者', icon: 'users', color: '#3a5a99', admin: true, area: 'users', render: users },
   { id: 'services', name: '檔案服務', icon: 'net', color: '#4b6b2f', admin: true, width: 720, render: services },
-  { id: 's3', name: 'S3 伺服器', icon: 'bucket', color: '#a8432b', admin: true, render: s3 },
+  { id: 's3', name: 'S3 儲存', icon: 'bucket', color: '#a8432b', admin: true, render: s3 },
   { id: 'san', name: '區塊儲存', icon: 'san', color: '#7a5c12', admin: true, render: san },
   { id: 'backup', name: '備份與排程', icon: 'backup', color: '#6a4a94', admin: true, render: backup },
   { id: 'apps', name: '應用中心', icon: 'apps', color: '#9a3b63', admin: true, width: 980, render: appCenter },

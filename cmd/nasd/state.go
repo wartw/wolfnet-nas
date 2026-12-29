@@ -134,6 +134,11 @@ type S3Key struct {
 	Secret string `json:"secret,omitempty"`
 	User   string `json:"user"`
 	Role   string `json:"role"`
+	// Buckets of others that this key may use: "ro" or "rw".
+	Buckets map[string]string `json:"buckets,omitempty"`
+	Until   int64             `json:"until,omitempty"` // Unix time when it ends
+	Off     bool              `json:"off,omitempty"`   // the S3 server does not know it now
+	Note    string            `json:"note,omitempty"`
 }
 
 type S3Conf struct {
@@ -145,6 +150,7 @@ type S3Conf struct {
 	Domain     string  `json:"domain"`
 	RootAccess string  `json:"rootAccess,omitempty"`
 	RootSecret string  `json:"rootSecret,omitempty"`
+	LogKey     string  `json:"logKey,omitempty"`
 	Keys       []S3Key `json:"keys"`
 }
 
@@ -191,6 +197,7 @@ type State struct {
 	Volumes   []Volume          `json:"volumes"`
 	Shares    []Share           `json:"shares"`
 	Remotes   []Remote          `json:"remotes"`
+	Clouds    []CloudDir        `json:"clouds,omitempty"`
 	Tasks     []Task            `json:"tasks"`
 	RootLock  time.Time         `json:"rootLock"` // nobody but nasd gets root since then
 	Links     []Link            `json:"links"`

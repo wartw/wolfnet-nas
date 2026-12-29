@@ -206,6 +206,11 @@ func deleteRemote(id string) error {
 			return fmt.Errorf("排程「%s」正在使用這個連線", t.Name)
 		}
 	}
+	for _, c := range s.Clouds {
+		if c.Remote == id {
+			return fmt.Errorf("外部資料夾「%s」正在使用這個連線", c.Name)
+		}
+	}
 	if err := update(func(s *State) error {
 		s.Remotes = slices.DeleteFunc(s.Remotes, func(r Remote) bool { return r.ID == id })
 		return nil
@@ -447,6 +452,9 @@ func doTask(t Task, log func(string)) error {
 	case "sync":
 		from, to := paths[0], t.Remote+":"+strings.Trim(t.Path, "/")
 		a := []string{"--config", rcloneConf, t.Mode, "--stats", "30s", "--stats-one-line", "-v", "--exclude", "/" + recycleDir + "/**", "--exclude", ".~upload-*", "--exclude", "/.zfs/**"}
+		for _, c := range s.cloudsIn(t.Shares[0]) {
+			a = append(a, "--exclude", "/"+rcloneGlob.Replace(c.Name)+"/**") // it is outside already
+		}
 		if t.Dir == "down" {
 			from, to = to, from
 		} else if t.Mode == "sync" {
@@ -465,10 +473,13 @@ func doTask(t Task, log func(string)) error {
 			}
 		}
 		a := []string{"backup", "--host", "nas", "--tag", t.ID, "--exclude", recycleDir, "--exclude", ".~upload-*"}
-		if _, err := restic(t, log, append(a, paths...)...); err != nil {
+		froze, end := freezeShares(t.Shares, log)
+		_, err := runOpt(resticOpt(t, log), froze[0], append(froze[1:], append(a, paths...)...)...)
+		end()
+		if err != nil {
 			return err
 		}
-		_, err := restic(t, log, "forget", "--host", "nas", "--tag", t.ID, "--group-by", "host,tags", "--keep-last", fmt.Sprint(t.Keep), "--prune")
+		_, err = restic(t, log, "forget", "--host", "nas", "--tag", t.ID, "--group-by", "host,tags", "--keep-last", fmt.Sprint(t.Keep), "--prune")
 		return err
 	case "scrub":
 		return checkVolume(t.Volume, log)
@@ -522,10 +533,58 @@ func scriptBox(s State) []string {
 	return a
 }
 
-func restic(t Task, log func(string), args ...string) (string, error) {
-	return runOpt(cmdOpt{Timeout: taskLimit, Log: log, Env: []string{
+func resticOpt(t Task, log func(string)) cmdOpt {
+	return cmdOpt{Timeout: taskLimit, Log: log, Env: []string{
 		"RESTIC_REPOSITORY=rclone:" + t.Remote + ":" + strings.Trim(t.Path, "/"),
-		"RESTIC_PASSWORD=" + t.Password, "RCLONE_CONFIG=" + rcloneConf, "RESTIC_CACHE_DIR=/var/cache/nasd-restic"}}, "restic", args...)
+		"RESTIC_PASSWORD=" + t.Password, "RCLONE_CONFIG=" + rcloneConf, "RESTIC_CACHE_DIR=/var/cache/nasd-restic"}}
+}
+
+func restic(t Task, log func(string), args ...string) (string, error) {
+	return runOpt(resticOpt(t, log), "restic", args...)
+}
+
+// frozenRun mounts snapshots over the folders, for the program after "--"
+// only. So a backup keeps the paths it always had. -i: the zfs helper would
+// refuse a folder that is not empty.
+const frozenRun = `while [ "$1" != -- ]; do case "$1" in /*) mount --bind "$1" "$2";; *) mount -i -t zfs -o ro "$1" "$2";; esac || exit 1; shift 2; done; shift; exec "$@"`
+
+// freezeShares takes a snapshot of every folder and returns how to start
+// restic so that it reads those: files that change meanwhile stay as they
+// were. A folder whose disk has no snapshots is read as it is.
+func freezeShares(shares []string, log func(string)) (cmd []string, end func()) {
+	var mounts []string
+	var ends []func()
+	for _, n := range shares {
+		v, h, err := snapTarget(n)
+		if err != nil {
+			log("「" + n + "」不能做快照，直接備份目前的檔案\n")
+			continue
+		}
+		name, err := snapshot(v, h, "", 0)
+		if err != nil {
+			log("「" + n + "」這次沒有做成快照，直接備份目前的檔案：" + err.Error() + "\n")
+			continue
+		}
+		ends = append(ends, func() {
+			if err := deleteSnap(n, name); err != nil {
+				event("warn", "備份用的快照沒有刪除：「"+n+"」"+name+"，"+err.Error())
+			}
+		})
+		src := h.dataset() + "@" + name
+		if v.FS == "btrfs" {
+			src = snapDir(v, h) + "/" + name
+		}
+		mounts = append(mounts, src, h.path())
+	}
+	end = func() {
+		for _, f := range ends {
+			f()
+		}
+	}
+	if len(mounts) == 0 {
+		return []string{"restic"}, end
+	}
+	return slices.Concat([]string{"unshare", "-m", "--propagation", "private", "sh", "-c", frozenRun, "sh"}, mounts, []string{"--", "restic"}), end
 }
 
 type Version struct {

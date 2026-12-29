@@ -142,7 +142,7 @@ func pkgLoop() {
 }
 
 // cmdPkgs are programs that a click may need before pkgLoop got to them.
-var cmdPkgs = map[string]string{"nft": "nftables", "restic": "restic", "rsync": "rsync", "parted": "parted", "sgdisk": "gdisk", "hdparm": "hdparm",
+var cmdPkgs = map[string]string{"fusermount3": "fuse3", "nft": "nftables", "restic": "restic", "rsync": "rsync", "parted": "parted", "sgdisk": "gdisk", "hdparm": "hdparm",
 	"mkfs.xfs": "xfsprogs", "mkfs.btrfs": "btrfs-progs", "btrfs": "btrfs-progs"}
 
 // fetchCmd installs the package of a program that is not there.

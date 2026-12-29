@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.3"
+var version = "0.7.4"
 
 //go:embed web
 var webFS embed.FS
@@ -1325,9 +1325,10 @@ func routes() http.Handler {
 	// S3
 	get("s3", true, func(*call) (any, error) {
 		c := view().S3
-		c.RootAccess, c.RootSecret = "", ""
-		if c.Keys == nil {
-			c.Keys = []S3Key{}
+		c.RootAccess, c.RootSecret, c.LogKey = "", "", ""
+		c.Keys = append([]S3Key{}, c.Keys...)
+		for i := range c.Keys {
+			c.Keys[i].Secret = ""
 		}
 		used := []string{} // folders that already hold something
 		for _, h := range view().Shares {
@@ -1361,6 +1362,23 @@ func routes() http.Handler {
 		audit(c, "為 "+q.User+" 建立 S3 金鑰")
 		return addS3Key(q.User, q.Role)
 	})
+	post("s3/keys/{key}", true, func(c *call) (any, error) {
+		var q S3Key
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		q.Access = c.PathValue("key")
+		audit(c, "變更 S3 金鑰 "+q.Access+" 的權限")
+		return done(editS3Key(q))
+	})
+	post("s3/buckets/{name}/owner", true, func(c *call) (any, error) {
+		var q struct{ Owner string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "變更儲存桶 "+c.PathValue("name")+" 的擁有者")
+		return done(ownBucket(c.PathValue("name"), q.Owner))
+	})
 	del("s3/keys/{key}", func(c *call) (any, error) { return done(delS3Key(c.PathValue("key"))) })
 	post("s3/buckets", true, func(c *call) (any, error) {
 		var q struct{ Name, Owner string }
@@ -1389,6 +1407,15 @@ func routes() http.Handler {
 		}
 		return done(saveRemote(q))
 	})
+	get("clouds", true, func(*call) (any, error) { return listClouds(), nil })
+	post("clouds", true, func(c *call) (any, error) {
+		var q CloudDir
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(saveCloud(q))
+	})
+	del("clouds/{id}", func(c *call) (any, error) { return done(deleteCloud(c.PathValue("id"))) })
 	get("remotes/{id}/ls", true, func(c *call) (any, error) { return rcloneLS(c.PathValue("id"), c.FormValue("path")) })
 	del("remotes/{id}", func(c *call) (any, error) { return done(deleteRemote(c.PathValue("id"))) })
 	get("tasks", true, func(*call) (any, error) {
@@ -2099,6 +2126,8 @@ func serve() error {
 	go careLoop()
 	go powerLoop()
 	go pkgLoop()
+	go cloudLoop()
+	go s3Loop()
 	go func() {
 		if err := applySystem(view().Sys); err != nil {
 			event("error", "套用系統設定失敗："+err.Error())

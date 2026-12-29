@@ -317,6 +317,12 @@ var upsNow struct {
 }
 
 func upsLoop() {
+	// The packages switch these on when they are installed or upgraded, and
+	// without a UPS they only fail.
+	if c := view().UPS; c.Mode == "off" || c.Mode == "" {
+		run("systemctl", "disable", "--now", "nut-monitor", "nut-server")
+		run("systemctl", "reset-failed", "nut-monitor", "nut-server")
+	}
 	last, failed := "", 0
 	var since time.Time
 	asked := false

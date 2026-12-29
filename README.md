@@ -1,4 +1,4 @@
-# NAS 系統 0.7.3
+# NAS 系統 0.7.4
 
 以 Ubuntu Server 26.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,7 +12,7 @@
 
 ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.7.3-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.7.4-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會先等網路分配 IP，再顯示網址。沒有 DHCP 時，照畫面輸入固定 IP 和閘道，網址就會出現。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。在主機螢幕上設過的固定 IP 會先幫你填好。
@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也
 
 ### 裝在現有的 Ubuntu Server 24.04 或 26.04
 
-下載 `wolfnet-nas_0.7.3_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.4_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.3_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.4_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -87,8 +87,10 @@ sudo apt install ./wolfnet-nas_0.7.3_amd64.deb
 | S3 與雲端元件自動更新，失敗改回舊版 | 套件中心 | 只用模擬的發布伺服器測過 |
 | 快照與還原、Windows「以前的版本」 | Snapshot Replication | ZFS 已測試；不含複製到另一台 |
 | S3 伺服器（儲存桶、版本、金鑰） | （DSM 沒有內建） | 已用 AWS 官方 SDK 測試 |
+| S3 金鑰的權限：每個儲存桶可設唯讀或可讀寫，可停用、可設到期日 | （DSM 沒有內建） | 已測試 |
+| 把外部 S3 的儲存桶（或其他雲端）掛成共享資料夾裡的一個資料夾 | File Station 遠端連線 | 用自己的 S3 測過讀寫、改名、刪除、斷線和重新開機，未逐家測試 |
 | 連接 S3 與其他雲端，自動上傳或下載（不含雙向同步） | Cloud Sync | 用自己的 S3 測過，未逐家測試 |
-| 加密、去除重複的版本備份 | Hyper Backup | 已測試備份與還原 |
+| 加密、去除重複的版本備份，從快照讀取，備份期間檔案變動也不影響 | Hyper Backup | 已測試備份與還原 |
 | iSCSI LUN 與多路徑 | SAN Manager | 已測試，切斷一條線路時資料完整 |
 | 光纖通道 LUN（QLogic 2500 系列以後） | SAN Manager（部分機種） | **未測試，需要實體 HBA 卡** |
 | UPS：USB 直接連接，可分享給其他設備 | 控制台 | 停電通知和自動關機用模擬 UPS 測過 |
@@ -96,7 +98,7 @@ sudo apt install ./wolfnet-nas_0.7.3_amd64.deb
 | UPS：跟隨另一台 NAS 或 NUT 伺服器 | 控制台 | 未測試 |
 | Docker：應用中心、自訂容器、Compose 編輯、映像檔、記錄 | Container Manager | 部署流程已測試；應用中心的 11 個範本未逐一安裝 |
 | 防火牆：依來源 IP、國家、服務、連接埠允許或封鎖，也管制 Docker 容器。可以一鍵封鎖全部，只允許你現在的 IP | 控制台「安全性」 | IP、國家、連接埠、Docker 已測試；依網路介面未測試 |
-| 自動封鎖猜密碼的 IP（網頁、SSH、SMB、FTP）與手動封鎖 | 自動封鎖 | SSH、SMB、FTP 和手動封鎖已測試 |
+| 自動封鎖猜密碼的 IP（網頁、SSH、SMB、FTP、S3）與手動封鎖 | 自動封鎖 | SSH、SMB、FTP、S3 和手動封鎖已測試 |
 | HTTPS 反向代理：用網域名稱連到 NAS 網頁、Docker 容器或其他主機，支援 WebSocket | 反向代理伺服器 | 已測試 |
 | TCP／UDP 轉發到 Docker 容器或其他主機，可以轉一段範圍 | （DSM 只在路由器設定） | 已測試 |
 | 虛擬機：建立、開關機、網頁上的遠端畫面、分配給指定用戶 | Virtual Machine Manager | 已測試，用小型 Linux。UEFI 加 TPM 2.0 可以開機。Windows 的安全開機、TPM 設定可以啟動，但沒有實際安裝過 Windows |
@@ -203,6 +205,7 @@ sudo apt install ./wolfnet-nas_0.7.3_amd64.deb
 - 計時不看系統時間，所以改時間沒有用。NAS 關機的時間不算，到期日會往後延。
 - 還有未到期的鎖時，不能刪除那個資料夾和儲存空間，也不能清空它的硬碟。重裝系統後可以把儲存空間加回來，鎖照樣有效。
 - 只有管理員和你授權的人能讀取和複製，每次操作都有記錄，被拒絕的也會記。
+- 掛成資料夾的外部儲存，檔案不在 NAS 上：NAS 的快照、先前版本和內容檢查都不包含它，Docker 容器和 NFS 也看不到。對方斷線時會打不開，連上後自動恢復。Mac 存在檔案裡的額外資訊（例如標籤顏色）不會保留。
 - 上鎖的資料夾只能用 SMB、WebDAV 和網頁存取。NFS、FTP、SFTP、S3 和 Docker 容器不能用，這樣才能確實記錄。
 
 防不到的情況：
