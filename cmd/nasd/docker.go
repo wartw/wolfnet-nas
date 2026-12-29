@@ -219,7 +219,7 @@ func installApp(r AppReq, by string) (*Job, error) {
 		}
 	}
 	a := App{ID: r.ID, Volume: r.Volume, Port: r.Port}
-	return startJob("安裝 "+r.ID, func(log func(string)) error {
+	return startOnce("安裝 "+r.ID, func(log func(string)) error {
 		if err := os.MkdirAll(appDir(a), 0o750); err != nil {
 			return err
 		}

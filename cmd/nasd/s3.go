@@ -62,6 +62,9 @@ func saveS3(c S3Conf) error {
 	if h == nil || shareLocked(*h) {
 		return errors.New("請選擇一個可用的共享資料夾")
 	}
+	if old.Share != c.Share && !emptyShare(h.path()) {
+		return errors.New("S3 要用空的共享資料夾。「" + h.Name + "」裡面已經有檔案，請選別的或新增一個")
+	}
 	for _, r := range h.path() {
 		if r > 126 {
 			return errors.New("S3 使用的共享資料夾名稱請用英文")
@@ -86,6 +89,22 @@ func saveS3(c S3Conf) error {
 		return err
 	}
 	return startS3()
+}
+
+// emptyShare: nothing in it but what the NAS itself keeps there.
+func emptyShare(p string) bool {
+	es, err := os.ReadDir(p)
+	if err != nil {
+		return false
+	}
+	for _, e := range es {
+		switch e.Name() {
+		case recycleDir, ".zfs", ".snapshots", metaDir:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func startS3() error {

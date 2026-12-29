@@ -1,5 +1,5 @@
 // Virtual machines, their images, and the devices they can take over.
-import { h, api, del, btn, bytes, when, input, select, field, check, dialog, confirmBox, typeToConfirm, toast, job } from './core.js';
+import { h, api, del, btn, bytes, when, input, select, field, check, dialog, confirmBox, typeToConfirm, toast, job, jobBox } from './core.js';
 import { live, head, table, tr, tag, empty, menu } from './views.js';
 
 const states = { running: ['執行中', 'ok'], paused: ['已暫停', 'warn'], off: ['已關機', ''], stopping: ['關機中', 'warn'] };
@@ -17,7 +17,7 @@ export function machines(body, ctx) {
 function list(body, ctx) {
   ctx.every(5000, live(body, () => api('vms'), (d, again) => {
     const admin = ctx.me.admin;
-    if (!d.ready) return admin ? [h('p', {}, '在 NAS 上執行 Windows、Linux 等完整的電腦。需要先安裝約 500 MB 的元件。'), !d.kvm && h('p', { class: 'note warn' }, '這台 NAS 的處理器沒有開啟虛擬化，虛擬機無法啟動。請到主機板的 BIOS 開啟 Intel VT-x 或 AMD-V。'), h('div', {}, btn('安裝虛擬機功能', () => job(api('vms/install', {})), 'main'))] : empty('虛擬機功能還沒有安裝。');
+    if (!d.ready) return admin ? [h('p', {}, '在 NAS 上執行 Windows、Linux 等完整的電腦。需要先安裝約 500 MB 的元件。'), !d.kvm && h('p', { class: 'note warn' }, '這台 NAS 的處理器沒有開啟虛擬化，虛擬機無法啟動。請到主機板的 BIOS 開啟 Intel VT-x 或 AMD-V。'), h('div', {}, btn('安裝虛擬機功能', () => jobBox(api('vms/install', {}), '安裝在 NAS 上進行，關掉視窗或瀏覽器都不會中斷。'), 'main'))] : empty('虛擬機功能還沒有安裝。');
     const used = d.list.filter(v => v.state !== 'off').reduce((a, v) => a + v.memMB, 0);
     return [admin && head('虛擬機', btn('新增', () => edit(null, d).then(again), 'main'), btn('匯入', () => bring(d))),
       !d.kvm && h('p', { class: 'note warn' }, '這台 NAS 的處理器沒有開啟虛擬化，虛擬機無法啟動。請到主機板的 BIOS 開啟 Intel VT-x 或 AMD-V。'),
@@ -73,7 +73,7 @@ async function edit(v, d) {
   v ||= { name: '', desc: '', os: 'linux', volume: vols[0].name, cpus: Math.min(2, d.cpus), memMB: 2048, uefi: true, disks: [{ file: '', bus: 'virtio', gb: 32, ssd: true }], nics: [{ net: 'nat', model: 'virtio' }], isos: [], video: 'virtio', weight: 100, keep: 7 };
   const nets = [['nat', 'NAT（可以上網，外面連不進來）'], ...d.shared.map(p => ['bridge:' + p, p + ' 橋接（從路由器取得 IP）']), ...d.ports.map(p => ['direct:' + p, p + ' 直接連線（不能和 NAS 互連）'])];
   for (const n of v.nics) if (!nets.some(x => x[0] === n.net)) nets.push([n.net, n.net + '（目前無法使用）']);
-  const disks = rows('加入磁碟', v.disks, x => [input('gb', x?.gb || 32, { type: 'number', min: x?.gb || 1, max: 65536, required: true, 'aria-label': '容量（GB）', style: 'width:100px' }), 'GB', select('bus', buses, x?.bus || (os.value === 'windows' ? 'sata' : 'virtio'), { 'aria-label': '介面', style: wide }), input('io', x?.iops || '', { type: 'number', min: 0, max: 1000000, placeholder: 'IOPS 不限', 'aria-label': 'IOPS 上限', style: 'width:120px' })], 8);
+  const disks = rows('加入磁碟', v.disks, x => [input('gb', x?.gb || 32, { type: 'number', min: x?.gb || 1, max: 65536, required: true, 'aria-label': '容量（GB）', style: 'width:100px' }), 'GB', select('bus', buses, x?.bus || (os.value === 'windows' ? 'sata' : 'virtio'), { 'aria-label': '介面', style: wide }), input('io', x?.iops || '', { type: 'number', min: 0, max: 1000000, placeholder: 'IOPS 不限', 'aria-label': 'IOPS 上限', style: 'width:120px' }), select('dv', [...(isNew ? [['', '跟虛擬機放一起']] : []), ...vols.map(k => [k.name, '存在 ' + k.name + '（剩 ' + bytes(k.size - k.used) + '）'])], x?.file ? x.volume || v.volume : isNew ? '' : v.volume, { 'aria-label': '磁碟存放的儲存空間', style: 'width:210px' })], 8);
   const nics = rows('加入網路卡', v.nics, x => [select('net', nets, x?.net || 'nat', { 'aria-label': '網路', style: wide }), select('model', nicModels, x?.model || (os.value === 'windows' ? 'e1000e' : 'virtio'), { 'aria-label': '型號', style: wide }), input('mac', x?.mac || '', { placeholder: 'MAC（自動）', 'aria-label': 'MAC 位址', style: 'width:170px' })], 8);
   const cds = h('div', { class: 'grid2' }), drawCD = () => { const l = [['', '沒有光碟'], ...iso.filter(i => i.volume === vol.value).map(i => [i.name, i.name])]; cds.replaceChildren(...[0, 1].map(n => field('光碟 ' + (n + 1), select('cd' + n, l, v.isos?.[n] || '')))); };
   const vol = select('vol', vols.map(x => [x.name, x.name]), v.volume, { onchange: drawCD, disabled: !isNew });
@@ -93,11 +93,15 @@ async function edit(v, d) {
   const all = n => [...form.querySelectorAll('[name=' + n + ']:checked')].map(i => i.value);
   return dialog(isNew ? '新增虛擬機' : '編輯 ' + v.name, form, { wide: true, ok: isNew ? '建立' : '儲存', onok: async () => {
     const q = { ...v, name: f('nm').value, desc: f('ds').value, os: os.value, volume: vol.value, cpus: +f('cpu').value, memMB: Math.round(+f('mem').value * 1024), compat: f('cmp').checked, uefi: f('uefi').checked, secure: f('sec').checked, tpm: f('tpm').checked,
-      disks: disks.get((g, x) => ({ file: x?.file || '', ssd: x?.ssd ?? true, bus: g('bus').value, gb: +g('gb').value, iops: +g('io').value || 0 })), nics: nics.get(g => ({ net: g('net').value, model: g('model').value, mac: g('mac').value.trim() })),
+      disks: disks.get((g, x) => ({ file: x?.file || '', volume: x?.file ? x.volume || '' : g('dv').value, to: g('dv').value, ssd: x?.ssd ?? true, bus: g('bus').value, gb: +g('gb').value, iops: +g('io').value || 0 })), nics: nics.get(g => ({ net: g('net').value, model: g('model').value, mac: g('mac').value.trim() })),
       isos: [f('cd0').value, f('cd1').value].filter(Boolean), cdBoot: f('cdb').checked, usb: all('usb'), pci: all('pci'), users: all('who'), video: f('vid').value, weight: +f('wt').value, auto: f('au').checked, every: +f('ev').value, keep: +f('kp').value };
     const gone = (v.disks || []).filter(x => x.file && !q.disks.some(y => y.file === x.file));
     if (gone.length && !await confirmBox('刪除 ' + gone.length + ' 顆磁碟？', '移除的磁碟會連同資料一起刪除，無法復原。', '刪除並儲存', () => true)) throw new Error('已取消，沒有儲存');
+    const moves = q.disks.filter(x => x.file && x.to && x.to !== (x.volume || v.volume)).map(x => [x.file, x.to]);
+    if (moves.length && v.state && v.state !== 'off') throw new Error('要搬移磁碟，請先把虛擬機關機');
+    q.disks.forEach(x => { delete x.to; });
     await api('vms', q); toast(isNew ? '已建立，可以啟動了' : '已儲存');
+    (async () => { for (const [file, volume] of moves) await jobBox(api('vms/' + v.id + '/move', { file, volume }), '搬完核對沒問題才會刪除原來的檔案。期間不能啟動這台虛擬機。'); })().catch(e => toast(e.message, true));
   } });
 }
 
@@ -137,6 +141,6 @@ export function devices(b) {
     return [h('h2', {}, '顯示卡'), h('p', { class: 'small' }, '給影片轉檔和 AI 辨識使用。驅動程式裝好後，到「應用中心」替應用程式開啟顯示卡。要交給虛擬機，請到「虛擬機」的「裝置直通」。'),
       l.length ? h('div', { class: 'cards' }, l.map(p => h('div', { class: 'card' }, h('h3', { class: 'break' }, p.name), h('div', { class: 'small dim' }, (makers[p.vendor] || p.vendor) + (p.driver ? '，驅動程式 ' + p.driver : '，沒有驅動程式')),
         (p.busy >= 0 || p.temp > 0 || p.memAll > 0) && h('div', { class: 'small num' }, [p.busy >= 0 && '使用率 ' + p.busy + '%', p.memAll > 0 && '記憶體 ' + bytes(p.memUsed) + '／' + bytes(p.memAll), p.temp > 0 && p.temp + '°C'].filter(Boolean).join('，')), p.note ? h('div', { class: 'small' }, p.note) : p.render && h('div', {}, tag('Docker 可以使用', 'ok'))))) : empty('沒有偵測到顯示卡。'),
-      has.length > 0 && h('div', { class: 'row' }, has.map(v => btn('安裝 ' + makers[v] + ' 驅動程式', () => confirmBox('安裝 ' + makers[v] + ' 驅動程式？', v === 'nvidia' ? '會下載約 1 GB，並重新啟動 Docker，容器會中斷一下。裝好後可能要重新開機。' : '驅動程式已在 Ubuntu 核心裡，這裡會補上韌體和影片加速元件。', '安裝', () => job(api('gpu/' + v + '/install', {}))))))];
+      has.length > 0 && h('div', { class: 'row' }, has.map(v => btn('安裝 ' + makers[v] + ' 驅動程式', () => confirmBox('安裝 ' + makers[v] + ' 驅動程式？', v === 'nvidia' ? '會下載約 1 GB，並重新啟動 Docker，容器會中斷一下。裝好後可能要重新開機。' : '驅動程式已在 Ubuntu 核心裡，這裡會補上韌體和影片加速元件。', '安裝', () => { jobBox(api('gpu/' + v + '/install', {})).catch(e => toast(e.message, true)); return true; }))))];
   });
 }

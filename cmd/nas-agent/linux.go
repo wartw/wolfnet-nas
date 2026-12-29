@@ -427,3 +427,6 @@ func groups(bs []block) (r []link.LayoutVG, err error) {
 }
 
 func service() error { return loop() }
+
+// window is for Windows, where a person opens the program with a double click.
+func window(string) bool { return false }

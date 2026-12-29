@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.2"
+var version = "0.7.3"
 
 //go:embed web
 var webFS embed.FS
@@ -206,6 +206,7 @@ func routes() http.Handler {
 			out["user"] = publicUser(*u)
 			out["manage"] = s.managed(u)
 			out["files"] = s.mayUse(u, "files")
+			out["guide"] = u.Admin && !s.Guided && (len(s.Volumes) == 0 || len(s.Shares) == 0)
 			out["vms"] = slices.ContainsFunc(s.VMs, func(v VM) bool { return v.seenBy(u) })
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -282,6 +283,8 @@ func routes() http.Handler {
 		}
 		return o, nil
 	})
+	m.HandleFunc("GET /api/live", guarded(false, liveMonitor))
+	m.HandleFunc("GET /api/changes", guarded(false, tellChanges))
 	get("jobs", true, func(*call) (any, error) { return listJobs(), nil })
 	get("events", true, func(*call) (any, error) { return recentEvents(300), nil })
 	get("journal", true, func(c *call) (any, error) {
@@ -321,34 +324,33 @@ func routes() http.Handler {
 		_, err := run("hostnamectl", "set-hostname", q.Name)
 		return nil, err
 	})
-	get("notify", true, func(*call) (any, error) { n := view().Notify; n.SMTPPass = ""; return n, nil })
+	get("notify", true, func(*call) (any, error) { return view().Notify.shown(), nil })
 	post("notify", true, func(c *call) (any, error) {
 		var q struct {
 			Notify
-			Test bool `json:"test"`
+			Test string `json:"test"` // one channel, or "all"
 		}
 		if err := c.body(&q); err != nil {
 			return nil, err
 		}
-		n := q.Notify
-		if err := oneLine("通知設定", n.Webhook+n.SMTPHost+n.SMTPUser+n.From+n.To); err != nil {
+		n, err := q.Notify.check(view().Notify)
+		if err != nil {
 			return nil, err
-		}
-		if n.Webhook != "" {
-			if u, err := url.Parse(n.Webhook); err != nil || u.Scheme != "https" && u.Scheme != "http" {
-				return nil, errors.New("Webhook 網址不正確")
-			}
-		}
-		if n.SMTPPass == "" {
-			n.SMTPPass = view().Notify.SMTPPass
 		}
 		if err := update(func(s *State) error { s.Notify = n; return nil }); err != nil {
 			return nil, err
 		}
-		if q.Test {
-			return done(notify(n, Event{time.Now(), "info", "這是一則測試通知"}))
+		if q.Test != "" {
+			return done(notify(n, Event{time.Now(), "info", "這是一則測試通知"}, q.Test))
 		}
 		return nil, nil
+	})
+	post("notify/chats", true, func(c *call) (any, error) {
+		var q struct{ Token string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return telegramChats(firstOf(q.Token, view().Notify.TgToken))
 	})
 
 	// Storage
@@ -538,7 +540,7 @@ func routes() http.Handler {
 		return done(update(func(s *State) error { q.Bad = s.Updates.Bad; s.Updates = q; return nil }))
 	})
 	get("updates/release", true, func(*call) (any, error) {
-		return map[string]any{"now": osRelease("PRETTY_NAME"), "blocks": releaseBlocks(), "auto": releaseWait.Hours() / 24}, nil
+		return map[string]any{"now": osRelease("PRETTY_NAME"), "blocks": releaseBlocks(), "tested": tested(updateStatus().Release.Found), "auto": releaseWait.Hours() / 24}, nil
 	})
 	post("updates/release", true, func(c *call) (any, error) {
 		var q struct{ Confirm string }
@@ -556,10 +558,15 @@ func routes() http.Handler {
 			return nil, errors.New("正在檢查更新")
 		}
 		return startJob("檢查更新", func(log func(string)) error {
-			return errors.Join(checkUpdates(true, log), selfRound(log, false))
+			return errors.Join(checkUpdates(true, log), selfRound(log, false), checkRelease())
 		}), nil
 	})
 	post("updates/self", true, func(c *call) (any, error) {
+		if v, err := latestSelf(view().Updates); err != nil {
+			return nil, err
+		} else if !newer(v, version) {
+			return map[string]any{"latest": version}, nil
+		}
 		audit(c, "從更新來源安裝 NAS 主程式")
 		return startJob("更新 NAS 主程式", func(log func(string)) error { return selfRound(log, true) }), nil
 	})
@@ -685,6 +692,10 @@ func routes() http.Handler {
 		}
 		return out, nil
 	})
+	m.HandleFunc("GET /api/pcs/setup.exe", guarded(true, func(w http.ResponseWriter, r *http.Request, _ *User) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeFile(w, r, agentFile("nas-agent-windows-amd64.exe"))
+	}))
 	post("pcs", true, func(c *call) (any, error) {
 		var h PC
 		if err := c.body(&h); err != nil {
@@ -1005,6 +1016,37 @@ func routes() http.Handler {
 		audit(c, "解除封鎖 "+q.IP)
 		return done(unblock(q.IP))
 	})
+	post("guide", true, func(c *call) (any, error) {
+		return done(update(func(s *State) error { s.Guided = true; return nil }))
+	})
+	get("system/power", true, func(*call) (any, error) {
+		l := view().Sys.Power
+		next := []map[string]any{}
+		for _, a := range []string{"off", "on", "reboot"} {
+			if t := nextPower(l, a, time.Now()); !t.IsZero() {
+				next = append(next, map[string]any{"act": a, "at": t})
+			}
+		}
+		slices.SortFunc(next, func(a, b map[string]any) int { return a["at"].(time.Time).Compare(b["at"].(time.Time)) })
+		return map[string]any{"rules": append([]PowerRule{}, l...), "next": next}, nil
+	})
+	post("system/power", true, func(c *call) (any, error) {
+		var q struct{ Rules []PowerRule }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		n := view().Sys
+		n.Power = q.Rules
+		if err := n.check(); err != nil {
+			return nil, err
+		}
+		audit(c, "變更定時開關機")
+		if err := update(func(s *State) error { s.Sys.Power = q.Rules; return nil }); err != nil {
+			return nil, err
+		}
+		setAlarm(q.Rules)
+		return done(nil)
+	})
 	get("system", true, func(*call) (any, error) {
 		s := view().Sys
 		total, _ := memInfo()
@@ -1287,7 +1329,13 @@ func routes() http.Handler {
 		if c.Keys == nil {
 			c.Keys = []S3Key{}
 		}
-		out := map[string]any{"conf": c, "running": unitActive("nas-s3"), "buckets": []Bucket{}}
+		used := []string{} // folders that already hold something
+		for _, h := range view().Shares {
+			if h.Name != c.Share && !shareLocked(h) && !emptyShare(h.path()) {
+				used = append(used, h.Name)
+			}
+		}
+		out := map[string]any{"conf": c, "running": unitActive("nas-s3"), "buckets": []Bucket{}, "used": used}
 		if c.Enabled {
 			if b, err := listBuckets(); err == nil {
 				out["buckets"] = b
@@ -1431,6 +1479,14 @@ func routes() http.Handler {
 		}
 		audit(c, "虛擬機「"+v.Name+"」："+q.Action)
 		return done(vmPower(v.ID, q.Action))
+	})
+	post("vms/{id}/move", true, func(c *call) (any, error) {
+		var q struct{ File, Volume string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "搬移虛擬機磁碟到 "+q.Volume)
+		return moveDisk(c.PathValue("id"), q.File, q.Volume)
 	})
 	post("vms/{id}/clone", true, func(c *call) (any, error) {
 		var q struct{ Name string }
@@ -1695,6 +1751,9 @@ func routes() http.Handler {
 			takeVersion(share) // a full volume must not stop anyone from deleting
 		}
 		loggedAsUser(w, r, u.Name, "網頁", "/"+r.PathValue("op"), nil)
+		if r.Method == "POST" && r.PathValue("op") == "arc" {
+			go keepWorker(u.Name)
+		}
 	}))
 	m.HandleFunc("/dav/", func(w http.ResponseWriter, r *http.Request) {
 		if !view().Services.WebDAV {
@@ -2039,6 +2098,7 @@ func serve() error {
 	go domainLoop()
 	go careLoop()
 	go powerLoop()
+	go pkgLoop()
 	go func() {
 		if err := applySystem(view().Sys); err != nil {
 			event("error", "套用系統設定失敗："+err.Error())
@@ -2046,7 +2106,7 @@ func serve() error {
 	}()
 
 	crt := &tlsFiles{dir: filepath.Join(stateDir, "tls")}
-	srv := &http.Server{Addr: ":5001", Handler: routes(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute,
+	srv := &http.Server{Addr: ":5001", Handler: routes(), ErrorLog: quietLog(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: crt.get}}
 	redirect := &http.Server{Addr: ":5000", ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h, _, err := net.SplitHostPort(r.Host)

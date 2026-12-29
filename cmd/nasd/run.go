@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +43,9 @@ func runOpt(o cmdOpt, name string, args ...string) (string, error) {
 	c.Stdout = &teeWriter{w: []*bytes.Buffer{&out, &all}, log: o.Log}
 	c.Stderr = &teeWriter{w: []*bytes.Buffer{&all}, log: o.Log}
 	err := c.Run()
+	if errors.Is(err, exec.ErrNotFound) && fetchCmd(name, o.Log) {
+		return runOpt(o, name, args...)
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return out.String(), fmt.Errorf("%s 執行逾時", name)
 	}
@@ -142,6 +148,7 @@ type Job struct {
 	State string    `json:"state"` // running, done, failed
 	Error string    `json:"error,omitempty"`
 	Log   string    `json:"log"`
+	Pct   int       `json:"pct"` // 0: not known
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
 }
@@ -149,6 +156,62 @@ type Job struct {
 var jobs struct {
 	sync.Mutex
 	list []*Job
+}
+
+// runningJob finds a job that is not done yet.
+func runningJob(title string) *Job {
+	jobs.Lock()
+	defer jobs.Unlock()
+	for _, j := range jobs.list {
+		if j.Title == title && j.State == "running" {
+			c := *j
+			return &c
+		}
+	}
+	return nil
+}
+
+var onceMu sync.Mutex
+
+// startOnce is startJob, but a second click gets the job that already runs.
+func startOnce(title string, fn func(log func(string)) error) *Job {
+	onceMu.Lock()
+	defer onceMu.Unlock()
+	if j := runningJob(title); j != nil {
+		return j
+	}
+	return startJob(title, fn)
+}
+
+// aptProgress guesses from the lines of apt how far an installation is.
+type aptProgress struct {
+	rest        string
+	total, done int
+}
+
+var reAptNew = regexp.MustCompile(`^(\d+) upgraded, (\d+) newly installed`)
+
+func (a *aptProgress) add(s string) int {
+	l := strings.Split(a.rest+s, "\n")
+	a.rest = l[len(l)-1]
+	for _, x := range l[:len(l)-1] {
+		if n, ok := strings.CutPrefix(x, "進度 "); ok {
+			n, _ := strconv.Atoi(strings.TrimSuffix(n, "%"))
+			a.total, a.done = 98, n
+			continue
+		}
+		if m := reAptNew.FindStringSubmatch(x); m != nil {
+			u, _ := strconv.Atoi(m[1])
+			n, _ := strconv.Atoi(m[2])
+			a.total, a.done = 3*(u+n), 0
+		} else if strings.HasPrefix(x, "Get:") || strings.HasPrefix(x, "Unpacking ") || strings.HasPrefix(x, "Setting up ") {
+			a.done++
+		}
+	}
+	if a.total == 0 {
+		return 0
+	}
+	return min(99, 1+98*a.done/a.total)
 }
 
 func startJob(title string, fn func(log func(string)) error) *Job {
@@ -165,9 +228,11 @@ func startJob(title string, fn func(log func(string)) error) *Job {
 	}
 	jobs.Unlock()
 	go func() {
+		var apt aptProgress
 		log := func(s string) {
 			jobs.Lock()
 			j.Log += s
+			j.Pct = apt.add(s)
 			if len(j.Log) > 32<<10 {
 				j.Log = j.Log[len(j.Log)-32<<10:]
 			}

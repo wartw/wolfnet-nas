@@ -87,6 +87,12 @@ func workerMain() error {
 	m.HandleFunc("GET /stat", w.stat)
 	m.HandleFunc("GET /versions", w.versions)
 	m.HandleFunc("PUT /put", w.put)
+	m.HandleFunc("GET /part", w.partInfo)
+	m.HandleFunc("PUT /part", w.partPut)
+	m.HandleFunc("DELETE /part", w.partDrop)
+	m.HandleFunc("GET /arc", w.arcs)
+	m.HandleFunc("GET /watch", w.watch)
+	m.HandleFunc("POST /arc", w.arc)
 	m.HandleFunc("POST /op", w.op)
 	m.Handle("/dav/", &webdav.Handler{Prefix: "/dav", FileSystem: davFS{w}, LockSystem: webdav.NewMemLS()})
 	return http.Serve(l, m)
@@ -185,6 +191,7 @@ func (w *worker) list(rw http.ResponseWriter, r *http.Request) {
 	}
 	for _, e := range es {
 		if hidden(e.Name()) {
+			oldPart(s, rel, e)
 			continue
 		}
 		i, err := s.root.Stat(path.Join(rel, e.Name()))

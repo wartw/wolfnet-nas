@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -146,6 +147,8 @@ func installService() error {
 		if err != nil {
 			return err
 		}
+		_, end := sealed(b)
+		b = b[:end] // everybody can read this folder
 		if err := os.MkdirAll(filepath.Dir(agentExe), 0o755); err != nil {
 			return err
 		}
@@ -155,6 +158,11 @@ func installService() error {
 	}
 	if s == nil {
 		s, err = m.CreateService(svcName, agentExe, mgr.Config{DisplayName: "NAS Backup", Description: "Backs this computer up to the NAS", StartType: mgr.StartAutomatic, DelayedAutoStart: true}, "run")
+		if err != nil { // the extras are not worth a failed installation
+			if s, err = m.OpenService(svcName); err != nil {
+				s, err = m.CreateService(svcName, agentExe, mgr.Config{DisplayName: "NAS Backup", StartType: mgr.StartAutomatic}, "run")
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -162,6 +170,7 @@ func installService() error {
 	defer s.Close()
 	s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 20 * time.Second}, {Type: mgr.ServiceRestart, Delay: 20 * time.Second}, {Type: mgr.ServiceRestart, Delay: time.Minute}}, 86400)
 	s.SetRecoveryActionsOnNonCrashFailures(true)
+	listApp()
 	return s.Start()
 }
 
@@ -180,8 +189,16 @@ func uninstall() error {
 			return err
 		}
 	}
+	registry.DeleteKey(registry.LOCAL_MACHINE, appKey)
 	os.RemoveAll(filepath.Dir(confDir))
-	os.Remove(agentExe)
+	if os.Remove(agentExe) != nil { // it runs right now
+		old := agentExe + ".old"
+		if os.Rename(agentExe, old) == nil {
+			if p, err := windows.UTF16PtrFromString(old); err == nil {
+				windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
+			}
+		}
+	}
 	fmt.Println("Removed. The backups on the NAS are still there.")
 	return nil
 }
@@ -205,7 +222,9 @@ func describe() link.Report {
 		}
 		r.System = strings.TrimSpace(n + " " + b)
 	}
-	for _, d := range disks() {
+	ds := disks()
+	r.Drives = drives(ds)
+	for _, d := range ds {
 		r.Disks = append(r.Disks, link.Disk{Name: fmt.Sprintf("disk%d", d.n), Model: d.model, Size: d.size})
 	}
 	return r
@@ -275,9 +294,31 @@ func disks() (r []disk) {
 }
 
 type volume struct {
+	part
 	name     string // \\?\Volume{…}\
-	disk     int
 	at, size int64
+}
+
+func systemDrive() string {
+	if d, err := windows.GetSystemWindowsDirectory(); err == nil && len(d) > 1 && d[1] == ':' {
+		return strings.ToUpper(d[:2])
+	}
+	return "C:"
+}
+
+// letter is the drive of a volume, or "".
+func letter(vol *uint16) string {
+	b := make([]uint16, 4096)
+	var n uint32
+	if windows.GetVolumePathNamesForVolumeName(vol, &b[0], uint32(len(b)), &n) != nil {
+		return ""
+	}
+	for _, x := range strings.Split(string(utf16.Decode(b[:min(int(n), len(b))])), "\x00") {
+		if len(x) == 3 && x[1:] == `:\` {
+			return strings.ToUpper(x[:2])
+		}
+	}
+	return ""
 }
 
 func volumes() (r []volume, err error) {
@@ -292,11 +333,10 @@ func volumes() (r []volume, err error) {
 		p, _ := windows.UTF16PtrFromString(n)
 		if windows.GetDriveType(p) == windows.DRIVE_FIXED {
 			fs := make([]uint16, 64)
-			if windows.GetVolumeInformation(p, nil, 0, nil, nil, nil, &fs[0], uint32(len(fs))) == nil && slices.Contains([]string{"NTFS", "ReFS"}, windows.UTF16ToString(fs)) {
-				v, err := extent(n)
-				if err != nil {
-					return nil, err
-				}
+			windows.GetVolumeInformation(p, nil, 0, nil, nil, nil, &fs[0], uint32(len(fs)))
+			v, err := extent(n)
+			if v.letter = letter(p); err == nil || v.letter != "" { // hidden and unreadable: no part of a disk
+				v.fs = windows.UTF16ToString(fs)
 				r = append(r, v)
 			}
 		}
@@ -308,7 +348,31 @@ func volumes() (r []volume, err error) {
 	}
 }
 
+// drives lists what a person can choose from.
+func drives(ds []disk) (r []link.Drive) {
+	vs, _ := volumes()
+	for _, v := range vs {
+		if v.letter == "" || !slices.ContainsFunc(ds, func(d disk) bool { return d.n == v.disk }) {
+			continue
+		}
+		d := link.Drive{Name: v.letter, FS: v.fs, Size: v.size, System: v.letter == systemDrive()}
+		p, _ := windows.UTF16PtrFromString(v.name)
+		l := make([]uint16, 64)
+		if windows.GetVolumeInformation(p, &l[0], uint32(len(l)), nil, nil, nil, nil, 0) == nil {
+			d.Label = windows.UTF16ToString(l)
+		}
+		var free uint64
+		if windows.GetDiskFreeSpaceEx(p, nil, nil, &free) == nil {
+			d.Free = int64(free)
+		}
+		r = append(r, d)
+	}
+	slices.SortFunc(r, func(a, b link.Drive) int { return strings.Compare(a.Name, b.Name) })
+	return r
+}
+
 func extent(name string) (v volume, err error) {
+	v = volume{part: part{disk: -1}, name: name}
 	h, err := open(strings.TrimSuffix(name, `\`))
 	if err != nil {
 		return v, err
@@ -319,9 +383,10 @@ func extent(name string) (v volume, err error) {
 		return v, err
 	}
 	if binary.LittleEndian.Uint32(b) != 1 {
-		return v, errors.New("a volume lies on more than one disk; choose folders instead of the whole computer")
+		return v, errors.New("the volume lies on more than one disk")
 	}
-	return volume{name, int(binary.LittleEndian.Uint32(b[8:])), int64(binary.LittleEndian.Uint64(b[16:])), int64(binary.LittleEndian.Uint64(b[24:]))}, nil
+	v.disk, v.at, v.size = int(binary.LittleEndian.Uint32(b[8:])), int64(binary.LittleEndian.Uint64(b[16:])), int64(binary.LittleEndian.Uint64(b[24:]))
+	return v, nil
 }
 
 // raw reads a device. Those only take whole sectors, at whole sectors.
@@ -377,18 +442,38 @@ func power(ctx context.Context, script string) (string, error) {
 	return strings.TrimSpace(string(o)), nil
 }
 
-type shadow struct{ ID, Dev string }
+type shadow struct {
+	Code    int
+	ID, Dev string
+}
 
-// freeze makes a frozen copy of a volume (Volume Shadow Copy).
-func freeze(ctx context.Context, vol string) (s shadow, err error) {
-	o, err := power(ctx, `$r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{Volume='`+vol+`'; Context='ClientAccessible'}; if ($r.ReturnValue -ne 0) { throw "shadow copy failed, code $($r.ReturnValue)" }; $s = Get-CimInstance Win32_ShadowCopy | Where-Object ID -eq $r.ShadowID; @{ID=$s.ID; Dev=$s.DeviceObject} | ConvertTo-Json -Compress`)
-	if err == nil {
-		err = json.Unmarshal([]byte(o), &s)
+// freeze makes a frozen copy of a volume (Volume Shadow Copy). code is the
+// answer of Windows when it refused.
+func freeze(ctx context.Context, v volume) (s shadow, code int, err error) {
+	for try := 0; ; try++ {
+		o, err := power(ctx, `$r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{Volume='`+v.name+`'; Context='ClientAccessible'}; $s = $null; if ($r.ReturnValue -eq 0) { $s = Get-CimInstance Win32_ShadowCopy | Where-Object ID -eq $r.ShadowID }; @{Code=[int]$r.ReturnValue; ID=$s.ID; Dev=$s.DeviceObject} | ConvertTo-Json -Compress`)
+		if err != nil {
+			return s, 0, err
+		}
+		if err := json.Unmarshal([]byte(o), &s); err != nil {
+			return s, 0, err
+		}
+		if s.Code == shadowBusy && try < 10 {
+			select {
+			case <-ctx.Done():
+				return s, s.Code, ctx.Err()
+			case <-time.After(30 * time.Second):
+			}
+			continue
+		}
+		if s.Code != 0 {
+			return s, s.Code, shadowError(v.letter, s.Code)
+		}
+		if s.Dev == "" {
+			return s, 0, errors.New("the shadow copy was not made")
+		}
+		return s, 0, nil
 	}
-	if err == nil && s.Dev == "" {
-		err = errors.New("the shadow copy was not made")
-	}
-	return s, err
 }
 
 func thaw(s shadow) {
@@ -423,26 +508,58 @@ func (j *job) work() error {
 	if err != nil {
 		return err
 	}
+	ps := make([]part, len(vs))
+	for i, v := range vs {
+		ps[i] = v.part
+	}
+	hows, warn, err := pick(ps, j.plan.Drives, systemDrive())
+	if err != nil {
+		return err
+	}
+	j.warn = append(j.warn, warn...)
+	ds = slices.DeleteFunc(ds, func(d disk) bool {
+		for i, v := range vs {
+			if v.disk == d.n && hows[i] != leave {
+				return false
+			}
+		}
+		return true
+	})
+	if len(ds) == 0 {
+		return errors.New("the drives are not on a disk that can be backed up")
+	}
 	var all, done int64
 	for _, d := range ds {
 		all += d.size
 	}
 	// All volumes are frozen first, so that the disks fit together.
 	spans := map[int][]span{}
-	for _, v := range vs {
-		s, err := freeze(j.ctx, v.name)
-		if err != nil {
-			return err
-		}
-		defer thaw(s)
-		h, err := open(s.Dev)
-		if err != nil {
-			return err
-		}
-		defer windows.CloseHandle(h)
-		sp := span{at: v.at, size: v.size, src: raw{h}}
-		if u, c, err := bitmap(h, v.size); err == nil {
-			sp.used, sp.cluster = u, c
+	for i, v := range vs {
+		sp := span{at: v.at, size: v.size}
+		switch hows[i] {
+		case leave, plain:
+			continue
+		case blank:
+			sp.used, sp.cluster = func(int64) bool { return false }, 4096
+		case frozen:
+			s, code, err := freeze(j.ctx, v)
+			if err != nil && readable(v.letter, v.size, code) {
+				fmt.Println(err, "- it is read as it is")
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			defer thaw(s)
+			h, err := open(s.Dev)
+			if err != nil {
+				return err
+			}
+			defer windows.CloseHandle(h)
+			sp.src = raw{h}
+			if u, c, err := bitmap(h, v.size); err == nil {
+				sp.used, sp.cluster = u, c
+			}
 		}
 		spans[v.disk] = append(spans[v.disk], sp)
 	}

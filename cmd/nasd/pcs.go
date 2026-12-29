@@ -165,6 +165,11 @@ func checkPC(s State, h *PC) error {
 	default:
 		return errors.New("請選擇要備份的內容")
 	}
+	for _, d := range p.Drives {
+		if len(p.Drives) > 26 || len(d) != 2 || d[0] < 'A' || d[0] > 'Z' || d[1] != ':' {
+			return errors.New("磁碟機代號不正確")
+		}
+	}
 	if p.Limit < 0 || len(p.Paths)+len(p.Exclude) > 200 {
 		return errors.New("設定不正確")
 	}
@@ -327,6 +332,7 @@ func pcAnswer(id, code string) map[string]string {
 	if c, err := link.Parse(code); err == nil {
 		a, pin := c.Addrs[0], c.Pin
 		r["command"] = fmt.Sprintf("curl -fsSk --pinnedpubkey 'sha256//%s' https://%s/install.sh | sudo sh -s '%s' '%s' '%s'", pin, a, code, a, pin)
+		r["code"] = code // the page seals it into the program for Windows
 		r["windows"] = fmt.Sprintf(`curl.exe -fk --pinnedpubkey "sha256//%s" -o "$env:TEMP\nas-agent.exe" "https://%s/bin/nas-agent-windows-amd64.exe"; if ($?) { & "$env:TEMP\nas-agent.exe" install %s }`, pin, a, code)
 	}
 	return r

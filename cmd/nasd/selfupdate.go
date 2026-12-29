@@ -236,26 +236,42 @@ func followUpdate() {
 
 // checkSelf looks at the address that the administrator chose. It returns a
 // version that waits because automatic updates are off.
-func checkSelf(c UpdateConf, log func(string), force bool) (string, error) {
+// openSelf asks the source of c for its newest version. Without one, h is empty.
+func openSelf(c UpdateConf) (h updHead, br *bufio.Reader, end func(), err error) {
+	end = func() {}
 	if c.Source == "" {
 		c.Source = updSource
 	}
 	hc := &http.Client{Timeout: 30 * time.Minute}
 	resp, err := hc.Get(c.Source)
 	if err != nil {
-		return "", errors.New("連不上 NAS 主程式的更新來源")
+		return h, nil, end, errors.New("連不上 NAS 主程式的更新來源")
 	}
-	defer resp.Body.Close()
+	end = func() { resp.Body.Close() }
 	if resp.StatusCode == 404 && c.Source == updSource {
-		return "", nil // nothing published yet
+		return h, nil, end, nil // nothing published yet
 	}
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("NAS 主程式的更新來源回應 %s", resp.Status)
+		return h, nil, end, fmt.Errorf("NAS 主程式的更新來源回應 %s", resp.Status)
 	}
-	br := bufio.NewReaderSize(resp.Body, 64<<10)
-	h, err := readHead(br, pubKey())
-	if err != nil {
-		return "", fmt.Errorf("NAS 主程式的更新來源：%w", err)
+	br = bufio.NewReaderSize(resp.Body, 64<<10)
+	if h, err = readHead(br, pubKey()); err != nil {
+		err = fmt.Errorf("NAS 主程式的更新來源：%w", err)
+	}
+	return h, br, end, err
+}
+
+func latestSelf(c UpdateConf) (string, error) {
+	h, _, end, err := openSelf(c)
+	end()
+	return h.Version, err
+}
+
+func checkSelf(c UpdateConf, log func(string), force bool) (string, error) {
+	h, br, end, err := openSelf(c)
+	defer end()
+	if err != nil || h.Version == "" {
+		return "", err
 	}
 	if !newer(h.Version, version) || !force && c.Bad["nasd"] == h.Version {
 		return "", nil

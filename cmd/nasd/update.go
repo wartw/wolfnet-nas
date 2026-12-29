@@ -125,6 +125,15 @@ func record(i UpdateItem) {
 	}
 }
 
+// Image registries limit anonymous requests. After a refusal the hourly rounds
+// leave the apps out until this time. Only the holder of updates.busy sets it.
+var appsFrom time.Time
+
+func tooMany(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "toomanyrequests") || strings.Contains(s, "too many requests") || strings.Contains(s, "pull rate limit")
+}
+
 func updateLoop() {
 	if b, err := os.ReadFile(updateFile()); err == nil {
 		updates.Lock()
@@ -132,9 +141,8 @@ func updateLoop() {
 		updates.Unlock()
 	}
 	time.Sleep(3 * time.Minute)
-	for n := 0; ; n++ {
-		// Image registries limit anonymous requests, so apps take every 4th round.
-		if err := checkUpdates(n%4 == 0, func(string) {}); err != nil {
+	for {
+		if err := checkUpdates(time.Now().After(appsFrom), func(string) {}); err != nil {
 			alert("update", err.Error(), "warn", "檢查更新時發生錯誤："+err.Error())
 		} else {
 			wasAlerted("update")
@@ -144,10 +152,10 @@ func updateLoop() {
 		} else {
 			wasAlerted("selfupdate")
 		}
-		if n%24 == 0 {
-			if err := checkRelease(); err != nil {
-				event("info", "查不到 Ubuntu 的新版本："+err.Error())
-			}
+		if err := checkRelease(); err != nil {
+			alert("release", err.Error(), "info", "查不到 Ubuntu 的新版本："+err.Error())
+		} else {
+			wasAlerted("release")
 		}
 		for end := time.Now().Add(time.Hour); time.Now().Before(end); time.Sleep(time.Minute) {
 			c := view().Updates
@@ -214,7 +222,13 @@ func checkUpdates(apps bool, log func(string)) error {
 	}
 	if apps && !c.NoApps {
 		for _, a := range view().Apps {
-			if err := updateApp(a, log); err != nil {
+			err := updateApp(a, log)
+			if err != nil && tooMany(err.Error()) {
+				appsFrom = time.Now().Add(6 * time.Hour)
+				log("映像檔的伺服器暫時限制下載次數，6 小時後再檢查應用程式\n")
+				break
+			}
+			if err != nil {
 				errs = append(errs, fmt.Errorf("應用程式 %s：%w", a.ID, err))
 			}
 		}
@@ -280,6 +294,9 @@ func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
 	aptHeal(log)
 	if _, err := runOpt(cmdOpt{Timeout: 20 * time.Minute, Log: log}, "apt-get", "update", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "APT::Update::Error-Mode=any"); err != nil {
 		return nil, err
+	}
+	if err := fixPkgs(log); err != nil {
+		log(err.Error() + "\n")
 	}
 	out, err := run("apt-get", "-s", "--with-new-pkgs", "upgrade")
 	if err != nil {

@@ -66,6 +66,22 @@ export function bytes(n) {
 }
 export const when = t => { const d = new Date(typeof t === 'number' ? t * 1000 : t); return d.getFullYear() < 2000 ? '' : d.toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', hour12: false }); };
 
+// A small menu at a place on the screen. Items are [text, action, class]; null is a line.
+export function menuAt(x, y, items, title) {
+  document.querySelector('.pop')?.dispatchEvent(new Event('shut'));
+  const back = document.activeElement, m = h('div', { class: 'pop', role: 'menu' }, title && h('div', { class: 'small dim' }, title));
+  let line = false;
+  for (const i of items) { if (i === null) { line = m.querySelector('button') !== null; continue; } if (!i) continue; if (line) m.append(h('hr')); line = false; m.append(h('button', { type: 'button', role: 'menuitem', class: i[2] || '', onclick: () => { shut(); act(i[1])(); } }, i[0])); }
+  const shut = () => { m.remove(); removeEventListener('pointerdown', out, true); removeEventListener('keydown', key, true); removeEventListener('blur', shut); };
+  const out = ev => { if (!m.contains(ev.target)) shut(); };
+  const key = ev => { const b = [...m.querySelectorAll('button')], i = b.indexOf(document.activeElement); if (ev.key === 'Escape') { ev.stopPropagation(); ev.preventDefault(); shut(); back?.focus({ preventScroll: true }); } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); b[(i + (ev.key === 'ArrowDown' ? 1 : b.length - 1)) % b.length].focus(); } };
+  m.addEventListener('shut', shut);
+  document.body.append(m);
+  m.style.left = Math.max(6, Math.min(x, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - m.offsetHeight - 6)) + 'px';
+  m.querySelector('button')?.focus({ preventScroll: true });
+  setTimeout(() => { addEventListener('pointerdown', out, true); addEventListener('keydown', key, true); addEventListener('blur', shut); });
+}
+
 const paths = {
   disk: 'M4 5h16v6H4zM4 13h16v6H4zM16.5 8h.01M16.5 16h.01M7 8h4M7 16h4',
   folder: 'M3 6.5h6l2 2.5h10v10.5H3z',
@@ -83,6 +99,7 @@ const paths = {
   lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3M12 14.500v2',
   file: 'M6 3h8l4 4v14H6zM14 3v4h4',
   image: 'M4 5h16v14H4zM4 16l4.500-4.500L13 16l3-3 4 4M15.500 9h.01',
+  power: 'M12 3.5v8M7.200 6.800a7 7 0 1 0 9.600 0',
   film: 'M4 5h16v14H4zM10 9.200v5.600l4.800-2.800z',
 };
 export function icon(n) {
@@ -137,6 +154,49 @@ export async function copy(text) {
   catch { toast('無法複製，請手動選取', true); }
 }
 export const secretRow = (label, v) => h('div', { class: 'stack', style: 'gap:4px' }, h('span', { class: 'lab' }, label), h('div', { class: 'row' }, h('code', { style: 'flex:1' }, v), btn('複製', () => copy(v), 'sm')));
+
+// Starts a job and shows how far it is in a window that stays in front, so
+// nothing can be clicked twice. The NAS goes on when the window is closed.
+export async function jobBox(p, about) {
+  const j = await p, t0 = Date.parse(j.start) || Date.now();
+  const line = h('p', { class: 'break', role: 'status' }, '準備中…'), bar = h('i'), meter = h('div', { class: 'meter busy' }, bar), log = h('pre', {}, '');
+  const more = h('details', {}, h('summary', {}, '詳細記錄'), log), time = h('p', { class: 'small dim num' });
+  const shut = h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, '在背景繼續');
+  const title = h('h2', {}, j.title);
+  const d = h('dialog', {}, h('form', { method: 'dialog', onsubmit: e => e.preventDefault() }, h('header', {}, title),
+    h('div', { class: 'in' }, line, meter, time, about && h('p', { class: 'small dim' }, about), more), h('footer', {}, shut)));
+  let shown = true;
+  d.addEventListener('close', () => { shown = false; d.remove(); });
+  document.body.append(d);
+  d.showModal();
+  const clock = setInterval(() => { const s = Math.max(0, Math.round((Date.now() - t0) / 1000)); time.textContent = '已經過 ' + Math.floor(s / 60) + ' 分 ' + s % 60 + ' 秒'; }, 1000);
+  for (;;) {
+    let x;
+    try { x = (await api('jobs')).find(x => x.id === j.id); } catch (e) { if (e.status === 401) break; line.textContent = '連不上 NAS，正在重試…'; }
+    if (x) {
+      const l = x.log.trim().split('\n');
+      line.textContent = l[l.length - 1].slice(0, 200) || '準備中…';
+      const end = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+      log.textContent = x.log;
+      if (end) log.scrollTop = log.scrollHeight;
+      if (x.pct) { meter.classList.remove('busy'); bar.style.width = x.pct + '%'; }
+      if (x.state !== 'running') {
+        const ok = x.state === 'done';
+        title.textContent = j.title + (ok ? '：完成' : '：失敗');
+        line.textContent = ok ? '已經完成，可以關閉這個視窗。' : x.error;
+        line.className = 'break note' + (ok ? '' : ' bad');
+        meter.classList.remove('busy'); bar.style.width = '100%'; if (!ok) { meter.classList.add('bad'); more.open = true; }
+        shut.textContent = '關閉';
+        if (!shown) toast(title.textContent + (ok ? '' : '。' + x.error), !ok);
+        document.dispatchEvent(new Event('job-done'));
+        break;
+      }
+    }
+    await new Promise(r => setTimeout(r, shown ? 700 : 3000));
+  }
+  clearInterval(clock);
+  return j;
+}
 
 // Starts a background job and tells the person how it ends.
 export async function job(p) {

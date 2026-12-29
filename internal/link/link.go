@@ -68,6 +68,7 @@ type Report struct {
 	Name    string   `json:"name"` // of the computer
 	System  string   `json:"system"`
 	Boot    string   `json:"boot"` // uefi, bios
+	Drives  []Drive  `json:"drives,omitempty"`
 	Disks   []Disk   `json:"disks"`
 	Notes   []string `json:"notes"` // what a restore of the whole computer can't bring back
 	Ask     bool     `json:"ask"`   // somebody at the computer wants a backup now
@@ -78,6 +79,16 @@ type Disk struct {
 	Name  string `json:"name"`
 	Model string `json:"model"`
 	Size  int64  `json:"size"`
+}
+
+// Drive is a volume of Windows with a letter, on a disk that can be backed up.
+type Drive struct {
+	Name   string `json:"name"` // C:
+	Label  string `json:"label"`
+	FS     string `json:"fs"`
+	Size   int64  `json:"size"`
+	Free   int64  `json:"free"`
+	System bool   `json:"system"`
 }
 
 // Run is a backup, under way or over.
@@ -107,4 +118,6 @@ type Plan struct {
 	Paths   []string `json:"paths"`
 	Exclude []string `json:"exclude"`
 	Limit   int      `json:"limit"` // KiB/s, 0: none
+	// Drives are the drives of Windows that come along with the one of the system.
+	Drives []string `json:"drives,omitempty"`
 }

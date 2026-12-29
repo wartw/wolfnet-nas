@@ -45,7 +45,7 @@ type SysConf struct {
 }
 
 type PowerRule struct {
-	Act  string `json:"act"` // on, off
+	Act  string `json:"act"` // on, off, reboot
 	Days []int  `json:"days"`
 	Hour int    `json:"hour"`
 	Min  int    `json:"min"`
@@ -96,7 +96,7 @@ func (c *SysConf) check() error {
 		return errors.New("休眠時間不正確")
 	}
 	for _, p := range c.Power {
-		if p.Act != "on" && p.Act != "off" || len(p.Days) == 0 || p.Hour < 0 || p.Hour > 23 || p.Min < 0 || p.Min > 59 || slices.ContainsFunc(p.Days, func(d int) bool { return d < 0 || d > 6 }) {
+		if p.Act != "on" && p.Act != "off" && p.Act != "reboot" || len(p.Days) == 0 || p.Hour < 0 || p.Hour > 23 || p.Min < 0 || p.Min > 59 || slices.ContainsFunc(p.Days, func(d int) bool { return d < 0 || d > 6 }) {
 			return errors.New("定時開關機至少要選一天，時間也要正確")
 		}
 	}
@@ -398,14 +398,16 @@ func setAlarm(l []PowerRule) {
 
 func powerLoop() {
 	last, n := time.Now(), 0
-	due := false
+	due := "" // off or reboot, waiting for a job to end
 	for ; ; time.Sleep(20 * time.Second) {
 		now, c := time.Now(), view().Sys
 		// A jump of the clock must not switch the NAS off.
 		if d := now.Sub(last); d > 0 && d < 5*time.Minute {
-			if t := nextPower(c.Power, "off", last); !t.IsZero() && !t.After(now) {
-				due = true
-				event("info", "到了設定的關機時間")
+			for act, text := range map[string]string{"reboot": "重新開機", "off": "關機"} {
+				if t := nextPower(c.Power, act, last); !t.IsZero() && !t.After(now) && due != "off" {
+					due = act
+					event("info", "到了設定的"+text+"時間")
+				}
 			}
 		}
 		last = now
@@ -413,20 +415,25 @@ func powerLoop() {
 			diskSleep(c.Sleep)
 			setAlarm(c.Power)
 		}
-		if !due {
+		if due == "" {
 			continue
 		}
-		if !slices.ContainsFunc(c.Power, func(p PowerRule) bool { return p.Act == "off" }) {
-			due = false
+		if !slices.ContainsFunc(c.Power, func(p PowerRule) bool { return p.Act == due }) {
+			due = ""
 			continue
 		}
 		if w := working(); w != "" {
-			alert("off", w, "info", "還在「"+w+"」，完成後才會關機")
+			alert("off", w, "info", "還在「"+w+"」，完成後才會關機或重新開機")
 			continue
 		}
 		setAlarm(c.Power)
-		event("info", "定時關機")
-		run("systemctl", "poweroff")
+		if due == "reboot" {
+			event("info", "定時重新開機")
+			run("systemctl", "reboot")
+		} else {
+			event("info", "定時關機")
+			run("systemctl", "poweroff")
+		}
 		return
 	}
 }

@@ -20,7 +20,7 @@ function choose(v) {
   return new Promise(done => {
     const pick = (t, d, fn) => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.currentTarget.closest('dialog').close(); fn().then(done); } }, h('b', {}, t), h('div', { class: 'small' }, d));
     dialog('要備份什麼？', h('div', { class: 'stack' },
-      pick('一台電腦或虛擬機', '在 Linux 或 Windows 安裝代理程式。任何平台的虛擬機都能用。', () => edit(null, v)),
+      pick('一台電腦或虛擬機', '在 Windows 或 Linux 安裝備份程式。任何平台的虛擬機都能用。', () => edit(null, v)),
       pick('虛擬化主機上的虛擬機', 'NAS 用 SSH 登入主機，不用在虛擬機裡安裝程式，也不需要付費的備份授權。', () => editSite(null, v))), { cancel: '關閉' });
   });
 }
@@ -28,10 +28,11 @@ function choose(v) {
 function card(c, v, again) {
   const l = c.live, r = l.report?.run, on = !c.site && Date.now() - new Date(l.seen) < 180000, busy = l.want || r?.state === 'running', res = l.last && results[l.last.state];
   return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, c.name), c.site ? tag(kind(c.site.kind)) : never(l.seen) ? tag('等待安裝', 'warn') : tag(on ? '已連線' : '離線', on ? 'ok' : '')),
-    h('div', { class: 'small break' }, c.site ? c.site.user + '@' + c.site.addr + '，' + (c.site.all ? '全部虛擬機' : (c.site.vms?.length || 0) + ' 台虛擬機') : [l.report?.system, c.plan.what === 'all' ? '整台電腦' : '指定的資料夾'].filter(Boolean).join('，')),
+    h('div', { class: 'small break' }, c.site ? c.site.user + '@' + c.site.addr + '，' + (c.site.all ? '全部虛擬機' : (c.site.vms?.length || 0) + ' 台虛擬機') : [l.report?.system, c.plan.what !== 'all' ? '指定的資料夾' : chosen(c) ? '' : '整台電腦'].filter(Boolean).join('，')),
+    chosen(c) && h('div', { class: 'small' }, chosen(c)),
     h('div', { class: 'small' }, c.enabled ? plan(c.schedule) : '排程已停用', l.size > 0 && '，占用 ' + bytes(l.size)),
     busy ? h('div', { class: 'small break' }, tag('備份中', 'warn'), ' ' + (r ? (r.message ? r.message + ' ' : '') + (r.part > 0 ? Math.round(r.part * 100) + '% ' : '') + (r.bytes ? bytes(r.bytes) : '') : '等待電腦回應'))
-      : res ? h('div', { class: 'small break' }, tag(...res), ' ' + when(l.lastAt), l.last.message && h('div', {}, l.last.message.slice(0, 400))) : h('div', { class: 'small dim' }, '還沒備份過'),
+      : res ? h('div', { class: 'small break' }, tag(...res), ' ' + when(l.lastAt), l.last.message && h('div', {}, says(l.last.message).slice(0, 400))) : h('div', { class: 'small dim' }, '還沒備份過'),
     !never(l.goodAt) && l.last?.state !== 'done' && h('div', { class: 'small dim' }, '上次成功：' + when(l.goodAt)),
     l.report?.notes?.length > 0 && h('div', { class: 'small dim break' }, '還原整台電腦時不會重建：' + l.report.notes.map(x => ({ encryption: '加密', raid: 'RAID', zfs: 'ZFS', multipath: '多路徑' }[x] || x)).join('、') + '。裡面的檔案仍有備份。'),
     h('div', { class: 'row' }, busy ? btn('停止', async () => { await api('pcs/' + c.id + '/stop', {}); again(); }, 'sm') : btn('立即備份', async () => { await api('pcs/' + c.id + '/run', {}); again(); }, 'sm main'),
@@ -41,7 +42,7 @@ function card(c, v, again) {
 function more(c, again) {
   const close = e => e.currentTarget.closest('dialog').close();
   return dialog(c.name, h('div', { class: 'row' },
-    c.site ? btn('連接主機', e => { close(e); return connect(c.id).then(again); }) : btn('重新產生安裝指令', e => { close(e); return confirmBox('重新產生？', '舊的代碼會失效。已經安裝的代理程式要用新的指令再安裝一次。', '產生', async () => { const r = await api('pcs/' + c.id + '/code', {}); install(r); }); }),
+    c.site ? btn('連接主機', e => { close(e); return connect(c.id).then(again); }) : btn('重新安裝備份程式', e => { close(e); return confirmBox('重新產生？', '舊的安裝程式會失效。已經安裝的電腦要用新的安裝程式再裝一次。', '產生', async () => { const r = await api('pcs/' + c.id + '/code', {}); install(r); }); }),
     !c.site && btn('還原整台電腦', e => { close(e); return whole(c); }),
     btn('用網址啟動備份', e => { close(e); return hook(c, again); }),
     btn('刪除', e => { close(e); return typeToConfirm('刪除 ' + c.name + '？', '這台電腦的全部備份都會刪除，無法復原。', c.name, '刪除', () => job(del('pcs/' + c.id + '?confirm=' + encodeURIComponent(c.name)))).then(again); }, 'bad')), { cancel: '關閉' });
@@ -64,14 +65,41 @@ const fresh = v => ({ name: '', volume: v[0].name, enabled: true, schedule: { ev
 function edit(c, v) {
   c ||= fresh(v);
   const sch = scheduleFields(c.schedule), paths = field('資料夾，一行一個', h('textarea', { name: 'paths', rows: 4, placeholder: '/home\nC:\\Users' }, (c.plan.paths || []).join('\n')));
-  const what = select('what', [['all', '整台電腦（建議）'], ['paths', '只備份指定的資料夾']], c.plan.what, { onchange: () => { paths.hidden = what.value !== 'paths'; } });
-  paths.hidden = c.plan.what !== 'paths';
-  return dialog(c.id ? '編輯 ' + c.name : '新增電腦', h('div', { class: 'stack' }, common(c, v), field('備份內容', what), paths, sch.el, check('en', '啟用排程', c.enabled), keepFields(c.keep),
+  const what = select('what', [['all', '系統和選擇的磁碟（建議）'], ['paths', '只備份指定的資料夾']], c.plan.what, { onchange: () => { paths.hidden = what.value !== 'paths'; dr.hidden = what.value !== 'all'; } });
+  const ds = c.live?.report?.drives || [], win = c.live?.report?.os === 'windows';
+  const dr = h('div', { class: 'stack' }, ds.length ? [h('span', { class: 'lab' }, '要備份的磁碟'), ...ds.map(x => check('dr', x.name + (x.label ? ' ' + x.label : '') + '，' + bytes(x.size - x.free) + ' / ' + bytes(x.size) + (x.system ? '（系統，一定會備份）' : /^(NTFS|ReFS)$/.test(x.fs) ? '' : '（' + (x.fs || '無法讀取') + '，沒有快照，會讀取整個磁碟）'), x.system || c.plan.drives?.includes(x.name), { value: x.name, disabled: x.system })), h('p', { class: 'small dim' }, '開機和修復分割區會跟著系統磁碟備份。同一顆硬碟上沒勾選的磁碟，還原後是空的。USB 硬碟不會列出。')]
+    : h('p', { class: 'small dim' }, win ? '目前只備份系統磁碟。電腦更新備份程式並連上後，這裡會列出其他磁碟。' : 'Windows 預設只備份 C 槽，連上後可以在「編輯」加選其他磁碟。Linux 會備份整台電腦。'));
+  paths.hidden = c.plan.what !== 'paths'; dr.hidden = c.plan.what !== 'all';
+  return dialog(c.id ? '編輯 ' + c.name : '新增電腦', h('div', { class: 'stack' }, common(c, v), field('備份內容', what), dr, paths, sch.el, check('en', '啟用排程', c.enabled), keepFields(c.keep),
     h('details', {}, h('summary', {}, '其他設定'), h('div', { class: 'stack', style: 'margin-top:10px' }, field('不備份的項目，一行一個', h('textarea', { name: 'ex', rows: 3, placeholder: '*.iso' }, (c.plan.exclude || []).join('\n'))), field('上傳速度上限（KB/s）', input('lim', c.plan.limit || 0, { type: 'number', min: 0 }), '0 是不限制')))),
-  { ok: '儲存', wide: true, onok: async f => { const r = await api('pcs', { id: c.id || '', name: f.nm.value.trim(), volume: f.vol.value, enabled: f.en.checked, schedule: sch.get(f), keep: keepOf(f), plan: { what: what.value, paths: words(f.paths.value), exclude: words(f.ex.value), limit: +f.lim.value } }); if (r.command) install(r); } });
+  { ok: '儲存', wide: true, onok: async f => { const r = await api('pcs', { id: c.id || '', name: f.nm.value.trim(), volume: f.vol.value, enabled: f.en.checked, schedule: sch.get(f), keep: keepOf(f), plan: { what: what.value, paths: words(f.paths.value), exclude: words(f.ex.value), limit: +f.lim.value, drives: ds.length ? [...dr.querySelectorAll('input:checked:not(:disabled)')].map(x => x.value) : c.plan.drives || [] } }); if (r.command) install(r); } });
 }
 
-const install = r => dialog('在電腦上安裝代理程式', [h('p', {}, '指令只會顯示這一次。裝好後，電腦會自動出現為「已連線」，以後代理程式會自己更新。'), secretRow('Linux：在終端機執行', r.command), secretRow('Windows：用系統管理員身分開啟 PowerShell 執行', r.windows), h('p', { class: 'small dim' }, '電腦要連得到 NAS 的 5510 連接埠。')], { cancel: '關閉', wide: true });
+// The code goes behind the program, so opening it is all that a person does.
+async function setupExe(r) {
+  const x = await fetch('/api/pcs/setup.exe', { headers: { 'X-NAS': '1' } });
+  if (!x.ok) throw new Error('下載不到安裝程式');
+  const u = URL.createObjectURL(new Blob([await x.arrayBuffer(), '\nNASCODE1:' + r.code + '\n'], { type: 'application/octet-stream' }));
+  h('a', { href: u, download: 'NAS-Backup-Setup.exe' }).click();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+const install = r => dialog('在電腦上安裝備份程式', [h('p', {}, '裝好後，電腦會自動出現為「已連線」，以後會自己更新。安裝程式只能用在這一台電腦。'),
+  h('h3', {}, 'Windows'), h('div', {}, btn('下載安裝程式', () => setupExe(r), 'main')), h('ol', { class: 'small' }, ['在要備份的電腦上打開 NAS-Backup-Setup.exe。', '出現藍色的「Windows 已保護您的電腦」時，按「其他資訊」，再按「仍要執行」。這是因為程式沒有購買微軟認可的簽章。', '詢問是否允許變更時，按「是」。'].map(x => h('li', {}, x))),
+  h('h3', {}, 'Linux'), secretRow('在終端機執行', r.command),
+  h('details', {}, h('summary', {}, '用指令安裝 Windows'), h('div', { style: 'margin-top:10px' }, secretRow('用系統管理員身分開啟 PowerShell 執行', r.windows))),
+  h('p', { class: 'small dim' }, '關閉後就不能再下載同一個安裝程式，需要時可以重新產生。電腦要連得到 NAS 的 5510 連接埠。')], { cancel: '關閉', wide: true });
+
+// What the program on the computer reports, in words for the person.
+const says = m => m.replace(/drive (\S+) has no room for a shadow copy/g, '磁碟 $1 的可用空間不足，Windows 無法建立快照。請先清出一些空間').replace(/no shadow copy of drive (\S+), code (\d+)/g, 'Windows 無法替磁碟 $1 建立快照（代碼 $2）')
+  .replace(/drive (\S+) \((\S*)\) was read without a shadow copy/g, '磁碟 $1 是 $2 格式，沒有快照，備份時正在寫入的檔案可能不完整').replace(/drive (\S+) was not found/g, '找不到磁碟 $1').replace(/drive (\S+) lies on more than one disk/g, '磁碟 $1 跨好幾顆硬碟，請改成備份資料夾')
+  .replace(/^\+ FullyQualifiedErrorId : shadow copy failed, code 6$/, 'Windows 的某個分割區空間不足，無法建立快照。更新後的備份程式會處理，請再備份一次');
+// chosen says which drives of a Windows computer are in the backup.
+function chosen(c) {
+  const d = c.live.report?.drives || [], inn = x => x.system || c.plan.drives?.includes(x.name);
+  if (c.plan.what !== 'all' || !d.length) return '';
+  const out = d.filter(x => !inn(x)).map(x => x.name);
+  return '備份 ' + d.filter(inn).map(x => x.name).join('、') + (out.length ? '，不含 ' + out.join('、') : '');
+}
 
 function editSite(c, v) {
   c ||= { ...fresh(v), site: { kind: 'proxmox', addr: '', user: 'root', all: true, vms: [] } };

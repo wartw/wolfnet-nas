@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
-	"net/smtp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -157,6 +155,15 @@ func sampler() {
 	}
 }
 
+func cpuTemp() (temp int) {
+	zs, _ := filepath.Glob("/sys/class/thermal/thermal_zone*/temp")
+	for _, z := range zs {
+		t, _ := strconv.Atoi(sysStr(z))
+		temp = max(temp, t/1000)
+	}
+	return
+}
+
 func overview() map[string]any {
 	host, _ := os.Hostname()
 	up, _, _ := strings.Cut(sysStr("/proc/uptime"), ".")
@@ -182,12 +189,7 @@ func overview() map[string]any {
 			osName = strings.Trim(v, `"`)
 		}
 	}
-	temp := 0
-	zs, _ := filepath.Glob("/sys/class/thermal/thermal_zone*/temp")
-	for _, z := range zs {
-		t, _ := strconv.Atoi(sysStr(z))
-		temp = max(temp, t/1000)
-	}
+	temp := cpuTemp()
 	samples.Lock()
 	hist := append([]Sample{}, samples.list...)
 	samples.Unlock()
@@ -244,10 +246,11 @@ func event(level, msg string) {
 		f.Close()
 	}
 	evMu.Unlock()
+	changed()
 	fmt.Println(level+":", msg)
 	if level != "info" {
 		go func() {
-			if err := notify(view().Notify, e); err != nil {
+			if err := notify(view().Notify, e, ""); err != nil {
 				fmt.Println("notify:", err)
 			}
 		}()
@@ -267,36 +270,6 @@ func recentEvents(n int) []Event {
 		}
 	}
 	return out
-}
-
-func notify(n Notify, e Event) error {
-	host, _ := os.Hostname()
-	text := fmt.Sprintf("[%s] %s", host, e.Msg)
-	var first error
-	if n.Webhook != "" {
-		// "text" and "content" cover Slack, Mattermost and Discord.
-		b, _ := json.Marshal(map[string]any{"text": text, "content": text, "level": e.Level, "time": e.T})
-		c := http.Client{Timeout: 15 * time.Second}
-		r, err := c.Post(n.Webhook, "application/json", bytes.NewReader(b))
-		if err == nil {
-			r.Body.Close()
-			if r.StatusCode >= 300 {
-				err = fmt.Errorf("Webhook 回應 %s", r.Status)
-			}
-		}
-		first = err
-	}
-	if n.SMTPHost != "" && n.To != "" {
-		var auth smtp.Auth
-		if n.SMTPUser != "" {
-			auth = smtp.PlainAuth("", n.SMTPUser, n.SMTPPass, n.SMTPHost)
-		}
-		msg := "From: " + n.From + "\r\nTo: " + n.To + "\r\nSubject: =?UTF-8?B?" + b64(text) + "?=\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + text + "\r\n"
-		if err := smtp.SendMail(fmt.Sprintf("%s:%d", n.SMTPHost, n.SMTPPort), auth, n.From, []string{n.To}, []byte(msg)); err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
 }
 
 // ---- health checks ----

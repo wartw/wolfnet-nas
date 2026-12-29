@@ -1,6 +1,8 @@
-import { h, api, act, icon, input, field, check, toast } from './core.js';
+import { menuAt, dialog, confirmBox, h, api, act, icon, input, field, check, toast } from './core.js';
 import { apps } from './views.js';
 import { files } from './files.js';
+import { guide } from './guide.js';
+import { liveCard } from './live.js';
 
 const root = document.getElementById('root');
 let me = null, host = 'NAS';
@@ -8,8 +10,8 @@ let me = null, host = 'NAS';
 async function boot() {
   let r;
   try { r = await api('hello'); } catch (e) { root.replaceChildren(h('div', { class: 'gate' }, h('form', {}, h('h1', {}, '連不上 NAS'), h('p', {}, e.message), h('button', { class: 'btn main' }, '再試一次')))); return; }
-  host = r.host; document.title = host; me = r.user; if (me) { me.manage = r.manage; me.files = r.files; }
-  if (r.setup) setup(); else if (!me) login(); else desk();
+  host = r.host; document.title = host; me = r.user; if (me) { me.manage = r.manage; me.files = r.files; me.guide = r.guide; }
+  if (r.setup) setup(); else if (!me) login(); else { desk(); ear?.abort(); if (!hearing) { hearing = true; hear().finally(() => { hearing = false; }); } if (me.guide) guide(me); }
 }
 document.addEventListener('signed-out', () => { if (me) { me = null; wins.clear(); login('登入已過期，請重新登入'); } });
 
@@ -49,16 +51,62 @@ function login(text) {
 
 // ---- windows ----
 const wins = new Map();
-let z = 1, area, tabs;
+let z = 1, area, tabs, ear = null, hearing = false;
+
+// Tells every open window at once when something on the NAS changed.
+async function hear() {
+  for (let wait = 1000; me;) {
+    ear = new AbortController();
+    try {
+      const r = await fetch('/api/changes', { headers: { 'X-NAS': '1' }, signal: ear.signal });
+      if (r.status === 401) { document.dispatchEvent(new Event('signed-out')); return; }
+      if (!r.ok) throw new Error();
+      for (const rd = r.body.getReader(), dec = new TextDecoder(); ;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        wait = 1000;
+        if (dec.decode(value).includes('changed')) document.dispatchEvent(new Event('nas-changed'));
+      }
+    } catch { /* again below */ }
+    await new Promise(x => setTimeout(x, wait));
+    wait = Math.min(wait * 2, 15000);
+  }
+}
 
 function desk() {
   tabs = h('div', { class: 'tabs' });
   const list = [...(me.files ? [files] : []), ...apps].filter(a => me.admin || !a.admin || me.manage.includes(a.area) || a.id === 'vms' && me.vms);
-  area = h('div', { class: 'area' }, h('div', { class: 'home' }, list.map(a =>
+  area = h('div', { class: 'area' }, h('div', { class: 'home' }, (me.admin || me.manage.includes('monitor')) && liveCard(() => open(apps.find(a => a.id === 'monitor'))), list.map(a =>
     h('button', { class: 'launch', onclick: () => open(a) }, h('span', { class: 'tile', style: 'background:' + a.color }, icon(a.icon)), a.name))));
   root.replaceChildren(h('div', { class: 'desk' },
-    h('div', { class: 'top' }, h('b', {}, host), tabs, h('span', { class: 'small' }, me.name),
-      h('button', { onclick: act(async () => { await api('logout', {}); location.reload(); }) }, '登出')), area));
+    h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, h('span', { class: 'small' }, me.name)), area));
+}
+
+const app = id => apps.find(a => a.id === id);
+const logout = async () => { await api('logout', {}); location.reload(); };
+// Everything about the NAS as a whole, behind its name at the top left.
+function mainMenu() {
+  const to = page => () => { close('settings'); open(app('settings'), page); };
+  return [
+    me.admin && ['關於這台 NAS', about], me.admin && ['設定引導', () => guide(me)], null,
+    ['我的帳號', to('我的帳號')], me.admin && ['設定', () => open(app('settings'))], me.admin && ['檢查更新', to('更新')], me.admin && ['定時開關機', () => open(app('power'))], null,
+    wins.size > 0 && ['縮小所有視窗', () => { for (const w of wins.values()) { w.el.hidden = true; w.el.style.display = 'none'; } mark(); }], wins.size > 0 && ['關閉所有視窗', () => [...wins.keys()].forEach(id => close(id, true))], null,
+    me.admin && ['重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘，執行中的虛擬機和應用程式也會重新啟動。', '重新開機', async () => { await api('power', { action: 'reboot' }); away('NAS 正在重新開機', true); })],
+    me.admin && ['關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', async () => { await api('power', { action: 'poweroff' }); away('NAS 正在關機'); }), 'bad'],
+    ['登出', logout],
+  ];
+}
+async function about() {
+  const o = await api('overview'), row = (a, b) => h('tr', {}, h('td', { class: 'dim' }, a), h('td', { class: 'break' }, b));
+  return dialog('關於這台 NAS', h('table', {}, h('tbody', {}, row('名稱', o.host), row('版本', 'NAS ' + o.version), row('作業系統', o.os), row('核心', o.kernel), row('處理器', o.cpu + '，' + o.cores + ' 核心'), row('記憶體', (o.memTotal / 2 ** 30).toFixed(1) + ' GB'), o.net.filter(n => n.up).map(n => row('網路 ' + n.name, n.ips.join('，'))))));
+}
+// Covers the page while the NAS is away, and comes back with it.
+async function away(text, back) {
+  me = null; ear?.abort();
+  root.replaceChildren(h('div', { class: 'gate' }, h('form', {}, h('h1', {}, text), h('p', { class: 'dim' }, back ? '好了會自動回到登入畫面，通常要 2 到 5 分鐘。' : '電源燈熄滅後就完成了，可以關閉這個網頁。'))));
+  if (!back) return;
+  await new Promise(r => setTimeout(r, 20000));
+  for (;;) { try { const r = await fetch('/api/hello', { cache: 'no-store', signal: AbortSignal.timeout(5000) }); if (r.ok) return location.reload(); } catch { /* still away */ } await new Promise(r => setTimeout(r, 4000)); }
 }
 
 export function open(a, arg) {
@@ -81,7 +129,7 @@ export function open(a, arg) {
     tabs.append(w.tab);
     wins.set(a.id, w);
     if (matchMedia('(max-width:720px)').matches) history.pushState({ app: a.id }, '');
-    a.render(body, { me, arg, open: id => open(apps.find(x => x.id === id)), every: (ms, fn) => w.timers.push(setInterval(() => { if (!el.hidden && !document.hidden) fn(); }, ms)), alive: () => w.alive });
+    a.render(body, { me, arg, guide: () => guide(me), open: id => open(apps.find(x => x.id === id)), every: (ms, fn) => w.timers.push(setInterval(() => { if (!el.hidden && !document.hidden) fn('quiet'); }, ms)), alive: () => w.alive });
   }
   front(w);
 }

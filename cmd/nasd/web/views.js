@@ -1,5 +1,6 @@
+import { liveCard } from './live.js';
 import { h, api, upload, del, act, btn, bytes, when, field, input, check, select, dialog, confirmBox, typeToConfirm, toast, secretRow, job, confirmLock, span } from './core.js';
-import { network, time, ddns, certs, domain, machine, care, recovery } from './system.js';
+import { schedule, network, time, ddns, certs, domain, machine, care, recovery } from './system.js';
 import { firewall, gateway } from './gateway.js';
 import { machines, devices } from './vm.js';
 import { computers } from './pcs.js';
@@ -15,15 +16,51 @@ export const empty = t => h('p', { class: 'note' }, t);
 export function live(body, load, draw) {
   const box = h('div', { class: 'body', style: 'padding:0;overflow:visible;flex:none' });
   body.append(box);
-  const again = async () => { try { const d = await load(); box.replaceChildren(...[draw(d, again)].flat(9).filter(Boolean)); } catch (e) { box.replaceChildren(h('p', { class: 'note bad' }, e.message)); } };
-  document.addEventListener('job-done', again);
+  let last, typed = false, busy = false, took = 0, at = 0;
+  // Nobody loses what they were typing: a form that was touched stays until
+  // it is saved. Folds and places that were scrolled to stay as well.
+  for (const t of ['input', 'change']) box.addEventListener(t, e => { if (e.target.closest('form')) typed = true; });
+  const show = x => {
+    const open = [...box.querySelectorAll('details')].map(d => d.open), top = [...box.querySelectorAll('.scroll,pre')].map(e => [e.scrollTop, e.scrollLeft]), first = last === undefined;
+    const out = body.closest('.body'), y = out?.scrollTop;
+    box.replaceChildren(...[x].flat(9).filter(Boolean));
+    if (first) return;
+    const d = [...box.querySelectorAll('details')], s = [...box.querySelectorAll('.scroll,pre')];
+    if (d.length === open.length) d.forEach((e, i) => { e.open = e.open || open[i]; });
+    if (s.length === top.length) s.forEach((e, i) => { [e.scrollTop, e.scrollLeft] = top[i]; });
+    if (out) out.scrollTop = y;
+  };
+  const again = async quiet => {
+    quiet = quiet === 'quiet';
+    if (busy && quiet) return;
+    busy = true;
+    const t0 = performance.now();
+    try {
+      const d = await load(), k = JSON.stringify(d);
+      took = performance.now() - t0;
+      if (quiet && (k === last || typed || box.contains(document.activeElement) && document.activeElement.matches('input,select,textarea') || String(getSelection()) && box.contains(getSelection().anchorNode))) return;
+      if (!quiet) typed = false;
+      show(draw(d, again)); last = k;
+    } catch (e) { if (!quiet) { box.replaceChildren(h('p', { class: 'note bad' }, e.message)); last = ''; } }
+    finally { busy = false; at = performance.now(); }
+  };
+  const visible = () => box.isConnected && box.offsetParent !== null && !document.hidden;
+  const done = () => { if (box.isConnected) again(); }, soon = () => visible() && again('quiet');
+  document.addEventListener('job-done', done);
+  document.addEventListener('nas-changed', soon);
+  const timer = setInterval(() => {
+    if (!box.isConnected) { if (at) { clearInterval(timer); document.removeEventListener('job-done', done); document.removeEventListener('nas-changed', soon); } return; }
+    if (visible() && performance.now() - at > Math.max(1900, took * 5)) again('quiet'); // slow ones less often
+  }, 500);
   again();
   return again;
 }
-export function menu(body, items) {
+export function menu(body, want, items) {
+  if (!items) { items = want; want = null; }
+  const start = Math.max(0, items.findIndex(x => x[0] === want));
   const nav = h('div', { class: 'menu' }), box = h('div', { class: 'stack', style: 'gap:18px' });
   body.append(nav, box);
-  items.forEach(([label, fn], i) => { const b = h('button', { onclick: () => { nav.querySelector('.on')?.classList.remove('on'); b.classList.add('on'); box.replaceChildren(); fn(box); } }, label); nav.append(b); if (!i) setTimeout(() => b.click()); });
+  items.forEach(([label, fn], i) => { const b = h('button', { onclick: () => { nav.querySelector('.on')?.classList.remove('on'); b.classList.add('on'); box.replaceChildren(); fn(box); } }, label); nav.append(b); if (i === start) setTimeout(() => { b.click(); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); });
 }
 
 // ---- storage ----
@@ -86,7 +123,7 @@ const diskPick = (free, multi, onchange) => free.length ? h('div', { class: 'sta
 const picked = f => [...f.querySelectorAll('input[name=disk]:checked')];
 const wipeBox = () => check('wipe', '我知道所選硬碟上的資料會全部清除', false, { required: true });
 
-function createVolume(free, levels) {
+export function createVolume(free, levels) {
   const rec = h('div', { class: 'stack', style: 'gap:8px' }), fs = field('檔案系統', select('fs', [['btrfs', 'Btrfs（有快照，建議）'], ['ext4', 'ext4'], ['xfs', 'XFS']], 'btrfs'));
   const upd = () => {
     const ds = picked(disks).map(i => free.find(d => d.id === i.value)), n = ds.length, sz = ds.map(d => d.size).sort((a, b) => a - b), low = sz[0] || 0, sum = sz.reduce((a, b) => a + b, 0), old = rec.querySelector(':checked')?.value;
@@ -146,7 +183,7 @@ function shares(body, ctx) {
         boss && x.encrypted && (x.locked ? btn('解鎖', () => dialog('解鎖「' + x.name + '」', field('加密密碼或復原金鑰', input('p', '', { type: 'password', required: true })), { ok: '解鎖', onok: f => api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: false, passphrase: f.p.value }) }).then(again), 'sm') : btn('上鎖', async () => { await api('shares/' + encodeURIComponent(x.name) + '/lock', { lock: true }); again(); }, 'sm')),
         !x.lockLeft && btn('刪除', () => typeToConfirm('刪除「' + x.name + '」？', '裡面的檔案和快照會全部消失，無法復原。', x.name, '刪除', () => del('shares/' + encodeURIComponent(x.name) + '?confirm=' + encodeURIComponent(x.name))).then(again), 'sm bad')))))]);
 }
-function editShare(x, vols, users, groups, boss) {
+export function editShare(x, vols, users, groups, boss) {
   const isNew = !x; x ||= { name: '', desc: '', volume: vols[0]?.name, perms: { 'g:nasusers': 'rw' }, recycle: true, nfs: [], quotaGB: 0, lock: { readers: [] } };
   const L = { grace: 10, days: 30, ...x.lock }; if (!L.grace) L.grace = 10; if (!L.days) L.days = 30;
   const auto = h('div', { class: 'grid2' }, field('幾分鐘沒有變動就上鎖', input('lg', L.grace, { type: 'number', min: 1, max: 10080 })), field('上鎖天數', input('ld', L.days, { type: 'number', min: 1, max: 3650 }), '從上鎖時開始算')), aBox = check('la', '新檔案自動上鎖', L.auto, { onchange: () => showLock() });
@@ -218,7 +255,7 @@ const uses = f => Object.fromEntries(Object.keys(useNames).map(k => [k, f['use:'
 const rightsText = x => { const l = v => Object.keys(useNames).filter(k => x.access?.[k] === v).map(k => useNames[k]).join('、'), t = [l('deny') && '拒絕：' + l('deny'), l('allow') && '允許：' + l('allow'), x.manage?.length > 0 && '可以' + x.manage.map(k => areaNames[k]).join('、')].filter(Boolean); return t.length > 0 && h('div', { class: 'small' }, t.join('；')); };
 const nameHint = '小寫英文開頭，可用數字、_ 和 -';
 const rename = (what, name, path) => dialog('更改' + what + '名稱', [field('新的名稱', input('n', name, { required: true, autocapitalize: 'off' }), nameHint), h('p', { class: 'small' }, what === '帳號' ? '密碼和檔案不變。這個人會被登出，之後要用新的名稱登入。' : '成員和權限不變。')], { ok: '更改', onok: f => api(path + '/' + name + '/rename', { name: f.n.value.trim() }) });
-function editUser(x, groups, boss) {
+export function editUser(x, groups, boss) {
   const isNew = !x; x ||= { name: '', groups: [], desc: '', email: '' };
   return dialog(isNew ? '新增使用者' : '編輯 ' + x.name, [isNew && field('帳號', input('n', '', { required: true, autocapitalize: 'off' }), nameHint), x.from ? h('p', { class: 'small' }, '這是網域帳號。名稱、密碼和網域群組要在網域更改。') : field(isNew ? '密碼' : '新密碼（不改請留空）', input('p', '', { type: 'password', required: isNew, minlength: 8, autocomplete: 'new-password' }), '至少 8 個字元'), !x.from && h('div', { class: 'grid2' }, field('說明', input('d', x.desc)), field('電子郵件', input('em', x.email, { type: 'email' }))),
     groups.some(g => !g.from) && h('div', {}, h('span', { class: 'lab' }, '權限組'), groups.filter(g => !g.from).map(g => check('g', g.name, x.groups.includes(g.name), { value: g.name, disabled: !boss && g.manage?.length > 0 }))),
@@ -246,11 +283,13 @@ function services(body) {
 }
 
 // ---- S3 ----
-function s3(body) {
-  live(body, async () => { const [s, sh, u] = await Promise.all([api('s3'), api('shares'), api('users')]); return { s, sh, u }; }, ({ s, sh, u }, again) => {
+function s3(body, ctx) {
+  const again = live(body, async () => { const [s, sh, u] = await Promise.all([api('s3'), api('shares'), api('users')]); return { s, sh, u }; }, ({ s, sh, u }, again) => {
     const c = s.conf, url = (c.tls ? 'https' : 'http') + '://' + location.hostname + ':' + c.port;
-    const set = () => dialog('S3 伺服器設定', [check('en', '啟用 S3 伺服器', c.enabled || !c.share), field('存放在', select('share', sh.filter(x => !x.locked).map(x => [x.name, x.name]), c.share), '每個儲存桶是裡面的一個資料夾，可同時用 SMB 開啟'), h('div', { class: 'grid2' }, field('連接埠', input('port', c.port, { type: 'number' })), field('區域', input('region', c.region))), field('虛擬主機網域（可不填）', input('domain', c.domain, { placeholder: 's3.example.com' }), '讓程式用「儲存桶.網域」的方式連線'), check('tls', '使用 HTTPS（自簽憑證需在用戶端設為信任）', c.tls)],
-      { ok: '套用', onok: f => api('s3', { enabled: f.en.checked, share: f.share.value, port: +f.port.value, region: f.region.value.trim(), domain: f.domain.value.trim(), tls: f.tls.checked }) }).then(again);
+    const set = () => { const pickShare = select('share', [['', '請選擇'], ...sh.filter(x => !x.locked).map(x => [x.name, x.name + (s.used.includes(x.name) ? '（裡面已有檔案，不能選）' : '')])], sh.some(x => x.name === c.share) ? c.share : '', { required: true });
+      for (const o of pickShare.options) if (s.used.includes(o.value)) o.disabled = true;
+      return dialog('S3 伺服器設定', [check('en', '啟用 S3 伺服器', c.enabled || !c.share), field('存放在', pickShare, '只能選空的共享資料夾。每個儲存桶是裡面的一個資料夾，可同時用 SMB 開啟'), h('div', { class: 'grid2' }, field('連接埠', input('port', c.port, { type: 'number' })), field('區域', input('region', c.region))), field('虛擬主機網域（可不填）', input('domain', c.domain, { placeholder: 's3.example.com' }), '讓程式用「儲存桶.網域」的方式連線'), check('tls', '使用 HTTPS（自簽憑證需在用戶端設為信任）', c.tls)],
+      { ok: '套用', onok: f => api('s3', { enabled: f.en.checked, share: f.share.value, port: +f.port.value, region: f.region.value.trim(), domain: f.domain.value.trim(), tls: f.tls.checked }) }).then(again); };
     if (!sh.length) return empty('S3 需要一個共享資料夾來存放資料。請先新增共享資料夾。');
     return [head('S3 伺服器', tag(!c.enabled ? '未啟用' : s.running ? '執行中' : '沒有回應', !c.enabled ? '' : s.running ? 'ok' : 'bad'), btn('設定', set, c.enabled ? '' : 'main')), s.error && h('p', { class: 'note bad' }, s.error),
       !c.enabled ? empty('啟用後，支援 Amazon S3 的程式和備份軟體就能把資料存到這台 NAS。') : [h('div', { class: 'card' }, secretRow('端點網址', url), h('div', { class: 'small dim' }, '區域 ' + c.region + '。大多數程式要選「路徑樣式」（path-style）。')),
@@ -295,6 +334,32 @@ const meter2 = p => h('div', { class: 'meter' + (p < 20 ? ' bad' : p < 50 ? ' wa
 // ---- backup ----
 const taskTypes = { snapshot: '資料夾快照', backup: '版本備份', sync: '雲端同步', scrub: '檢查儲存空間', smart: '硬碟自我檢測', script: '執行指令' };
 const dows = ['日', '一', '二', '三', '四', '五', '六'];
+// Every messenger has its own card: what is on, how to get the key, and a test.
+function notifyPage(b) {
+  return live(b, () => api('notify'), (n, again) => {
+    const has = n.has || {}, keep = ok => ok ? '已儲存，不改請留空' : '';
+    const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }), v = k => f[k].value.trim();
+    const send = test => api('notify', { tgToken: v('tt'), tgChat: v('tc'), lineToken: v('lt'), lineTo: v('ll'), discord: v('dc'), slack: v('sl'), webhook: v('wh'), smtpHost: v('sh'), smtpPort: +f.sp.value || 587, smtpUser: v('su'), smtpPass: f.pw.value, from: v('fr'), to: v('to'), test });
+    const save = (test, need) => act(async () => { if (test && need && !need()) throw new Error('請先把這一項填好'); await send(test); toast(test ? '已送出測試通知，請看有沒有收到' : '已儲存'); again(); });
+    const card = (id, name, on, need, steps, ...rest) => h('details', { class: 'card', open: on }, h('summary', {}, h('strong', {}, name), ' ', on ? tag('使用中', 'ok') : tag('未設定')),
+      h('div', { class: 'stack', style: 'margin-top:12px' }, steps && h('ol', { class: 'small', style: 'margin:0;padding-left:1.4em' }, steps.map(x => h('li', {}, x))), ...rest, h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: save(id, need) }, '儲存並測試'))));
+    const secret = (k, on, max) => input(k, '', { type: 'password', autocomplete: 'off', maxlength: max, placeholder: on ? '••••••••' : '' });
+    const find = h('div', { class: 'row' });
+    f.append(h('p', {}, '硬碟異常、RAID 降級、空間不足或備份失敗時通知你。可以同時使用好幾種。'),
+      card('tg', 'Telegram', has.tg, () => v('tc') && (v('tt') || has.tg), ['在 Telegram 搜尋 @BotFather，傳送 /newbot，照指示取名，會拿到一串權杖。', '打開你的新機器人，按「開始」。要發到群組的話，把機器人加進群組。', '把權杖貼在下面，再按「找出聊天室」。'],
+        field('機器人權杖', secret('tt', has.tg, 100), keep(has.tg)), field('聊天室 ID', input('tc', n.tgChat || '', { maxlength: 40 }), has.tg ? '清空後儲存，就會停用' : ''),
+        h('div', {}, btn('找出聊天室', async () => { const l = await api('notify/chats', { token: v('tt') }); f.tc.value = l[0].id; find.replaceChildren(...l.map(c => h('button', { class: 'btn' + (c.id === f.tc.value ? ' main' : ''), type: 'button', onclick: e => { f.tc.value = c.id; [...find.children].forEach(x => x.classList.toggle('main', x === e.currentTarget)); } }, c.name))); })), find),
+      card('line', 'LINE', has.line, () => v('ll') && (v('lt') || has.line), ['LINE Notify 已經停止服務，所以要用你自己的 LINE 官方帳號，免費申請。', '到 LINE Official Account Manager 建立帳號，在「設定」的「Messaging API」啟用。', '到 LINE Developers 開啟這個 channel：在「Messaging API」頁最下面發行 Channel access token，在「Basic settings」頁最下面找到 Your user ID。', '用你的 LINE 掃描「Messaging API」頁的 QR code，把官方帳號加為好友。'],
+        field('Channel access token', secret('lt', has.line, 400), keep(has.line)), field('使用者 ID', input('ll', n.lineTo || '', { maxlength: 40, placeholder: 'U…' }), 'U 開頭加 32 個字，不是平常的 LINE ID。' + (has.line ? '清空後儲存，就會停用。' : '') + '免費帳號每月能發的則數有限')),
+      card('discord', 'Discord', !!n.discord, () => v('dc'), ['在頻道的「編輯頻道」開啟「整合」，建立 Webhook，複製網址。'], field('Webhook 網址', input('dc', n.discord || '', { type: 'url', placeholder: 'https://discord.com/api/webhooks/…' }))),
+      card('slack', 'Slack', !!n.slack, () => v('sl'), ['在 Slack 建立應用程式並啟用 Incoming Webhooks，選好頻道，複製網址。'], field('Webhook 網址', input('sl', n.slack || '', { type: 'url', placeholder: 'https://hooks.slack.com/services/…' }))),
+      card('mail', '電子郵件', !!(n.smtpHost && n.to), () => v('sh') && v('to'), null, h('div', { class: 'grid2' }, field('SMTP 主機', input('sh', n.smtpHost)), field('連接埠', input('sp', n.smtpPort || 587, { type: 'number' })), field('帳號', input('su', n.smtpUser)), field('密碼', input('pw', '', { type: 'password', autocomplete: 'new-password' }), keep(has.smtp)), field('寄件人', input('fr', n.from)), field('收件人', input('to', n.to)))),
+      card('webhook', '其他 Webhook', !!n.webhook, () => v('wh'), null, field('Webhook 網址', input('wh', n.webhook, { type: 'url', placeholder: 'https://…' }), '會收到 JSON，適合 Mattermost 或自己的服務')),
+      h('div', { class: 'row' }, h('button', { class: 'btn main', type: 'button', onclick: save('') }, '儲存')));
+    return f;
+  });
+}
+
 export const plan = s => { const t = String(s.hour).padStart(2, '0') + ':' + String(s.min).padStart(2, '0'); return { manual: '手動', hourly: '每小時 ' + s.min + ' 分', daily: '每天 ' + t, weekly: '每週' + dows[s.dow] + ' ' + t, monthly: '每月 ' + s.dom + ' 日 ' + t }[s.every]; };
 function backup(body) {
   menu(body, [['其他電腦', computers], ['工作', b => live(b, async () => { const [t, r, s, v] = await Promise.all(['tasks', 'remotes', 'shares', 'volumes'].map(p => api(p))); return { t, r, s, v }; }, (d, again) => [
@@ -385,6 +450,7 @@ function chart(title, l, series, fmt, top) {
   return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, title), h('span', { class: 'small num' }, series.map((s, i) => [h('span', { class: 'key' + (i ? ' b' : ''), style: i ? 'margin-left:12px' : '' }), s.n + ' ' + (last ? fmt(last[s.k]) : '')]))), svg);
 }
 function monitor(body, ctx) {
+  body.append(liveCard());
   const pc = x => Math.round(x) + '%', bs = x => bytes(x) + '/s', dur = s => { const d = Math.floor(s / 86400), H = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + ' 天 ' : '') + (H ? H + ' 小時 ' : '') + m + ' 分'; };
   ctx.every(5000, live(body, () => api('overview'), o => [h('div', { class: 'cards' }, chart('處理器', o.history, [{ k: 'cpu', n: '使用率' }], pc, 100), chart('記憶體', o.history, [{ k: 'mem', n: bytes(o.memTotal - o.memAvail) + '／' + bytes(o.memTotal) }], pc, 100), chart('網路', o.history, [{ k: 'rx', n: '接收' }, { k: 'tx', n: '傳送' }], bs), chart('硬碟', o.history, [{ k: 'read', n: '讀取' }, { k: 'write', n: '寫入' }], bs)),
     h('h2', {}, '這台 NAS'), h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [['主機名稱', o.host], ['已開機', dur(o.uptime)], ['處理器', o.cpu + '，' + o.cores + ' 核心' + (o.temp ? '，' + o.temp + '°C' : '')], ['作業系統', o.os + '，核心 ' + o.kernel], ['版本', o.version], ...o.net.map(n => ['網路 ' + n.name, (n.up ? n.ips.join('，') : '沒有連線') + (n.speed > 0 ? '，' + n.speed + ' Mbps' : '')])].map(r => tr(h('span', { class: 'dim' }, r[0]), h('span', { class: 'break' }, r[1])))))) ]));
@@ -407,8 +473,8 @@ function settings(body, ctx) {
     live(b, () => api('links'), (l, again) => [h('h2', {}, '分享連結'), l.length ? table(['檔案', '到期', ''], l.map(x => tr([h('span', { class: 'break' }, x.path), ' ', x.hasPass && tag('有密碼'), x.user !== ctx.me.name && h('div', { class: 'small dim' }, x.user)], when(x.expires), { act: [btn('複製', () => navigator.clipboard.writeText(location.origin + '/s/' + x.token).then(() => toast('已複製')), 'sm'), ' ', btn('停止分享', async () => { await del('links/' + x.token); again(); }, 'sm bad')] }))) : empty('沒有分享中的檔案。')]);
   };
   if (!ctx.me.admin) return mine(body);
-  menu(body, [['我的帳號', mine], ['通知', b => live(b, () => api('notify'), n => { const send = test => api('notify', { webhook: f.wh.value.trim(), smtpHost: f.sh.value.trim(), smtpPort: +f.sp.value || 587, smtpUser: f.su.value.trim(), smtpPass: f.pw.value, from: f.fr.value.trim(), to: f.to.value.trim(), test }); const f = h('form', { class: 'stack', onsubmit: e => e.preventDefault() }, h('p', {}, '硬碟異常、RAID 降級、空間不足或備份失敗時通知你。'), field('Webhook 網址', input('wh', n.webhook, { type: 'url', placeholder: 'https://…' }), '可用 Discord、Slack 或自己的服務'), h('h3', {}, '電子郵件'), h('div', { class: 'grid2' }, field('SMTP 主機', input('sh', n.smtpHost)), field('連接埠', input('sp', n.smtpPort || 587, { type: 'number' })), field('帳號', input('su', n.smtpUser)), field('密碼', input('pw', '', { type: 'password', autocomplete: 'new-password' }), '不改請留空'), field('寄件人', input('fr', n.from)), field('收件人', input('to', n.to))), h('div', { class: 'row' }, h('button', { class: 'btn main', type: 'button', onclick: act(() => send(false), '已儲存') }, '儲存'), h('button', { class: 'btn', type: 'button', onclick: act(() => send(true), '已送出測試通知') }, '儲存並測試'))); return f; })],
-    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['系統', machine], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['顯示卡', devices], ['root 鎖定', b => rootLock(b, ctx)], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
+  menu(body, ctx.arg, [['我的帳號', mine], ['通知', notifyPage],
+    ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['系統', machine], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['顯示卡', devices], ['root 鎖定', b => rootLock(b, ctx)], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '設定引導'), h('p', { class: 'small dim' }, '一步一步設定名稱、儲存空間、共享資料夾、使用者和防火牆。'), h('div', {}, btn('打開引導', () => ctx.guide()))),h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
 function updatesView(b, ctx) {
@@ -417,12 +483,12 @@ function updatesView(b, ctx) {
       h('div', {}, btn('儲存', async () => { await api('updates', { noSystem: !f.sys.checked, noTools: !f.tools.checked, noApps: !f.ap.checked, noReboot: !f.rb.checked, noRelease: !f.rl.checked, noSelf: !f.sf.checked, source: f.src.value.trim(), hour: +f.hr.value, day: +f.dy.value }); toast('已儲存'); again(); }, 'main')));
     if (b.contains(document.activeElement) && document.activeElement.closest('form')) return [...b.lastChild.childNodes];
     return [head('更新', s.running ? tag('檢查中', 'warn') : s.reboot ? tag('等待重新開機', 'warn') : s.error ? tag('有項目沒檢查成功', 'warn') : tag(when(s.checked) ? '已是最新' : '尚未檢查', when(s.checked) ? 'ok' : ''), btn('立即檢查', () => job(api('updates/check', {})), 'main')),
-      h('p', { class: 'small' }, '每小時檢查一次，應用程式每 4 小時一次。' + (when(s.checked) ? '上次檢查：' + when(s.checked) + '。' : '') + 'Ubuntu 的安全修補一律自動安裝，不能關閉。元件或應用程式的新版無法執行時，會自動改回舊版。'),
+      h('p', { class: 'small' }, '系統、NAS 主程式、內建元件和應用程式都是每小時檢查一次。' + (when(s.checked) ? '上次檢查：' + when(s.checked) + '。' : '') + 'Ubuntu 的安全修補一律自動安裝，不能關閉。元件或應用程式的新版無法執行時，會自動改回舊版。'),
       s.error && s.error.split('\n').map(e => h('p', { class: 'note bad break' }, e)), s.waiting?.length > 0 && h('p', { class: 'note warn break' }, '有新版但沒有自動安裝：' + s.waiting.join('、')),
       s.open?.length > 0 && h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、'))))),
       s.release.from ? h('p', { class: 'note warn' }, '正在升級到 Ubuntu ' + s.release.name + '。完成後會重新開機，期間請不要關機。') : s.release.found && h('div', { class: 'card' }, h('h3', {}, 'Ubuntu ' + s.release.name), h('p', { class: 'small' }, s.release.error || '有新的 Ubuntu 大版本。升級約需 1 小時，完成後會重新開機，期間服務會中斷。'), h('div', {}, btn('檢查並升級', () => upgradeRelease(s.release).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。', h('a', { href: 'https://github.com/wartw/wolfnet-nas', target: '_blank', rel: 'noopener' }, '原始碼（AGPL-3.0）')),
-      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('上傳更新檔', () => pickUpdate(v.nasd), 'main'), btn('從 USB 隨身碟更新', () => usbUpdate(v.nasd)), btn('從更新來源安裝', () => job(api('updates/self', {}))), pv.version && !pv.blocked && btn('改回上一版 ' + pv.version, () => confirmBox('改回 ' + pv.version + '？', '用在新版有問題時。資料和設定會保留，但新版才有的功能會停用。網頁會中斷約 1 分鐘。之後不會自動再裝回 ' + v.nasd + '。', '改回', async () => { await api('updates/back', {}); toast('開始改回上一版'); waitVersion(v.nasd); }))), pv.blocked && h('p', { class: 'small dim' }, pv.blocked)),
+      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('上傳更新檔', () => pickUpdate(v.nasd), 'main'), btn('從 USB 隨身碟更新', () => usbUpdate(v.nasd)), btn('從更新來源安裝', async () => { const j = await api('updates/self', {}); if (j.latest) toast('已經是最新版 ' + j.latest); else await job(j); }), pv.version && !pv.blocked && btn('改回上一版 ' + pv.version, () => confirmBox('改回 ' + pv.version + '？', '用在新版有問題時。資料和設定會保留，但新版才有的功能會停用。網頁會中斷約 1 分鐘。之後不會自動再裝回 ' + v.nasd + '。', '改回', async () => { await api('updates/back', {}); toast('開始改回上一版'); waitVersion(v.nasd); }))), pv.blocked && h('p', { class: 'small dim' }, pv.blocked)),
       h('div', { class: 'card' }, h('h3', {}, '救援模式'), h('p', { class: 'small' }, '系統無法正常啟動時使用。可以改回上一版、從 USB 安裝更新檔、修復系統硬碟和開機選單、重設網路或管理員密碼。不能讀取檔案，也不能解除檔案鎖定。'), h('ul', { class: 'small' }, h('li', {}, '開機時在選單選「NAS Rescue」。Linux 或 NAS 主程式無法啟動時會自動進入。'), h('li', {}, '系統硬碟開不了機時，用救援 USB 開機。請趁系統正常時先做一支。')), h('div', {}, btn('製作救援 USB', () => makeStick()))),
       h('h2', {}, '更新記錄'), s.history?.length ? table(['時間', '項目', '版本'], [...s.history].reverse().slice(0, 100).map(i => tr(h('span', { class: 'small num' }, when(i.time)), [h('b', { class: 'break' }, i.name), i.cve?.length > 0 && h('div', { class: 'small break' }, '修補 ' + i.cve.join('、')), i.error && h('div', { class: 'small break' }, tag('失敗，維持舊版', 'bad'), ' ' + i.error)], h('span', { class: 'small break' }, i.from + ' → ' + i.to)))) : empty('還沒有更新記錄。')];
   }));
@@ -466,7 +532,7 @@ function rootLock(b, ctx) {
 async function upgradeRelease(r) {
   const x = await api('updates/release');
   if (x.blocks.length) return dialog('現在不能升級', [h('p', {}, '目前是 ' + x.now + '。'), x.blocks.map(b => h('p', { class: 'note warn' }, b))]);
-  return typeToConfirm('升級到 Ubuntu ' + r.name + '？', '檢查都通過了。升級後不能退回舊版，請先備份重要資料，並確認電源穩定。設定會先另存一份。升級途中可能連不上 NAS，完成後會自動重新開機。', r.found, '開始升級', f => api('updates/release', { confirm: r.found }));
+  return typeToConfirm('升級到 Ubuntu ' + r.name + '？', '檢查都通過了，NAS 需要的套件在新版都有。' + (x.tested ? '' : '這個版本的 NAS 還沒有完整測試過這個升級。') + '升級後不能退回舊版，請先備份重要資料，並確認電源穩定。設定會先另存一份。升級途中可能連不上 NAS，完成後會自動重新開機。', r.found, '開始升級', f => api('updates/release', { confirm: r.found }));
 }
 function totp() {
   const a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', s = [...crypto.getRandomValues(new Uint8Array(32))].map(x => a[x % 32]).join('');
@@ -485,5 +551,6 @@ export const apps = [
   { id: 'vms', name: '虛擬機', icon: 'vm', color: '#2f6b6f', admin: true, width: 980, render: machines },
   { id: 'monitor', name: '系統監控', icon: 'chart', color: '#1f6f8b', admin: true, area: 'monitor', render: monitor },
   { id: 'logs', name: '記錄', icon: 'log', color: '#5c6166', admin: true, area: 'monitor', render: logs },
+  { id: 'power', name: '定時開關機', icon: 'power', color: '#8a3b3b', admin: true, width: 640, render: schedule },
   { id: 'settings', name: '設定', icon: 'gear', color: '#444f5a', width: 760, render: settings },
 ];

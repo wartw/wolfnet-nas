@@ -19,9 +19,15 @@ import (
 // testedReleases may only name releases on which the tests in test/ have passed.
 var testedReleases = []string{}
 
+// Other releases can be chosen by hand when no package is missing there.
+func tested(num string) bool { return slices.Contains(testedReleases, num) }
+
 type ReleaseState struct {
 	Found   string    `json:"found"` // 26.04
 	Name    string    `json:"name"`  // 26.04.1 LTS
+	Dist    string    `json:"dist"`  // resolute
+	Missing []string  `json:"missing"`
+	Pkgs    string    `json:"pkgs"`  // the release and NAS version that Missing is about
 	Since   time.Time `json:"since"` // first seen
 	Checked time.Time `json:"checked"`
 	From    string    `json:"from"` // set while an upgrade runs
@@ -49,7 +55,7 @@ func osRelease(key string) string {
 var reRelease = regexp.MustCompile(`^(\d\d\.\d\d)`)
 
 // nextRelease reads Ubuntu's list: the first supported one after the current.
-func nextRelease(list, now string) (num, name string) {
+func nextRelease(list, now string) (num, name, dist string) {
 	for _, block := range strings.Split(list, "\n\n") {
 		f := map[string]string{}
 		for _, l := range strings.Split(block, "\n") {
@@ -59,7 +65,7 @@ func nextRelease(list, now string) (num, name string) {
 		}
 		m := reRelease.FindString(f["Version"])
 		if m > now && f["Supported"] == "1" && (num == "" || m < num) {
-			num, name = m, f["Version"]
+			num, name, dist = m, f["Version"], f["Dist"]
 		}
 	}
 	return
@@ -73,21 +79,39 @@ func checkRelease() error {
 	if c != 200 {
 		return fmt.Errorf("Ubuntu 的伺服器回答 %d", c)
 	}
-	num, name := nextRelease(b, osRelease("VERSION_ID"))
+	num, name, dist := nextRelease(b, osRelease("VERSION_ID"))
 	r := updateStatus().Release
 	if num != "" && num != r.Found {
 		r.Since, r.Error = time.Now(), ""
-		if slices.Contains(testedReleases, num) {
+		{
 			t := "可以在「設定」的「更新」頁手動升級"
-			if !view().Updates.NoRelease {
+			if tested(num) && !view().Updates.NoRelease {
 				t = "會在 7 天後的重新開機時間自動升級，不想升級請到「設定」的「更新」頁關閉"
 			}
 			event("warn", "Ubuntu "+name+" 已經推出，"+t)
 		}
 	}
 	setUpdates(func(s *UpdateStatus) {
-		s.Release.Found, s.Release.Name, s.Release.Since, s.Release.Error, s.Release.Checked = num, name, r.Since, r.Error, time.Now()
+		s.Release.Found, s.Release.Name, s.Release.Dist, s.Release.Since, s.Release.Error, s.Release.Checked = num, name, dist, r.Since, r.Error, time.Now()
 	})
+	return checkReleasePkgs()
+}
+
+// checkReleasePkgs reads the package lists once for each release and version.
+func checkReleasePkgs() error {
+	r := updateStatus().Release
+	k := r.Found + " " + version
+	if r.Found == "" || r.Pkgs == k {
+		return nil
+	}
+	if r.Dist == "" { // found by an older version
+		return errors.New("還沒檢查新版 Ubuntu 的套件，請先按「立即檢查」")
+	}
+	m, err := missingPkgs(r.Dist, neededPkgs())
+	if err != nil {
+		return err
+	}
+	setUpdates(func(s *UpdateStatus) { s.Release.Missing, s.Release.Pkgs = m, k })
 	return nil
 }
 
@@ -98,8 +122,10 @@ func releaseBlocks() []string {
 	if r.Release.Found == "" {
 		return []string{"目前沒有新的 Ubuntu 大版本"}
 	}
-	if !slices.Contains(testedReleases, r.Release.Found) {
-		l = append(l, "這個版本的 NAS 還沒在 Ubuntu "+r.Release.Found+" 測試過，請先更新 NAS 主程式")
+	if err := checkReleasePkgs(); err != nil {
+		l = append(l, err.Error())
+	} else if m := updateStatus().Release.Missing; len(m) > 0 {
+		l = append(l, "Ubuntu "+r.Release.Found+" 少了 NAS 需要的套件："+strings.Join(m, "、"))
 	}
 	if r.Reboot {
 		l = append(l, "有核心更新還沒生效，要先重新開機")
@@ -159,6 +185,8 @@ func startRelease() error {
 		event("info", "升級前已把套件來源改回 Ubuntu 官方，升級後可以再改")
 	}
 	script := `export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+# When its server does not answer, the tool only says that there is no release.
+for i in 1 2 3 4 5 6; do do-release-upgrade -c && break; sleep 20; done
 do-release-upgrade -f DistUpgradeViewNonInteractive -m server
 echo $? > ` + releaseExit()
 	args := []string{"--unit=" + releaseUnit, "--collect", "--property=OOMScoreAdjust=-500"}
@@ -218,5 +246,5 @@ func followRelease() {
 func releaseDue(c UpdateConf, now time.Time, up time.Duration) bool {
 	r := updateStatus().Release
 	c.NoReboot = false
-	return !c.NoRelease && r.Found != "" && r.From == "" && r.Error == "" && slices.Contains(testedReleases, r.Found) && now.Sub(r.Since) > releaseWait && c.rebootNow(now, up)
+	return !c.NoRelease && r.Found != "" && r.From == "" && r.Error == "" && tested(r.Found) && now.Sub(r.Since) > releaseWait && c.rebootNow(now, up)
 }

@@ -9,6 +9,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,9 @@ import (
 	"nasos/internal/link"
 )
 
-var version = "0.7.2"
+var version = "0.7.3"
+
+const usage = "usage: nas-agent install CODE | status | backup | uninstall"
 
 func main() {
 	cmd := ""
@@ -25,6 +28,11 @@ func main() {
 	}
 	var err error
 	switch cmd {
+	case "", "setup", "remove":
+		if window(cmd) {
+			return
+		}
+		err = errors.New(usage)
 	case "install":
 		if len(os.Args) != 3 {
 			err = fmt.Errorf("usage: nas-agent install CODE")
@@ -44,7 +52,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("usage: nas-agent install CODE | status | backup | uninstall")
+		err = errors.New(usage)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "nas-agent:", err)

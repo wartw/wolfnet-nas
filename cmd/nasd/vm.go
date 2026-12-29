@@ -37,6 +37,8 @@ type VMDisk struct {
 	GB   int    `json:"gb"`
 	IOPS int    `json:"iops"` // 0: no limit
 	SSD  bool   `json:"ssd"`
+	// Volume is where the file is; empty means with the machine itself.
+	Volume string `json:"volume,omitempty"`
 }
 
 type VMNic struct {
@@ -118,10 +120,23 @@ func (s *State) vm(id string) *VM {
 }
 
 func vmRoot(vol string) string { return path.Join("/", vol, ".vms") }
-func (v VM) dir() string       { return path.Join(vmRoot(v.Volume), v.ID) }
-func (v VM) dom() string       { return "nas-" + v.ID }
-func (v VM) sock() string      { return vmRun + "/" + v.ID + ".vnc" }
-func isoDir(vol string) string { return path.Join(vmRoot(vol), "iso") }
+
+// vols are the volumes that hold something of the machine, its own first.
+func (v VM) vols() []string {
+	l := []string{v.Volume}
+	for _, d := range v.Disks {
+		if n := v.diskVol(d); !slices.Contains(l, n) {
+			l = append(l, n)
+		}
+	}
+	return l
+}
+func (v VM) diskVol(d VMDisk) string { return firstOf(d.Volume, v.Volume) }
+func (v VM) disk(d VMDisk) string    { return path.Join(vmRoot(v.diskVol(d)), v.ID, d.File) }
+func (v VM) dir() string             { return path.Join(vmRoot(v.Volume), v.ID) }
+func (v VM) dom() string             { return "nas-" + v.ID }
+func (v VM) sock() string            { return vmRun + "/" + v.ID + ".vnc" }
+func isoDir(vol string) string       { return path.Join(vmRoot(vol), "iso") }
 
 func newUUID() string {
 	h := []byte(randHex(16))
@@ -334,7 +349,7 @@ func (v VM) xml() string {
 		if d.IOPS > 0 {
 			lim = fmt.Sprintf("<iotune><total_iops_sec>%d</total_iops_sec></iotune>", d.IOPS)
 		}
-		p("<disk type='file' device='disk'><driver name='qemu' type='qcow2'%s/><source file=%s/><target dev='%s' bus='%s'%s/>%s<boot order='%d'/></disk>", disc, q(v.dir()+"/"+d.File), dev(d.Bus), d.Bus, rot, lim, boot+i)
+		p("<disk type='file' device='disk'><driver name='qemu' type='qcow2'%s/><source file=%s/><target dev='%s' bus='%s'%s/>%s<boot order='%d'/></disk>", disc, q(v.disk(d)), dev(d.Bus), d.Bus, rot, lim, boot+i)
 	}
 	cdbus := "sata"
 	if mach == "pc" {
@@ -450,7 +465,7 @@ func listVMs(u *User) []VMInfo {
 		}
 		i := VMInfo{VM: v, State: firstOf(st[v.ID], "off"), IPs: []string{}}
 		for _, d := range v.Disks {
-			i.Space += blocks(v.dir() + "/" + d.File)
+			i.Space += blocks(v.disk(d))
 		}
 		if x := stats[v.ID]; x != nil {
 			ns, _ := strconv.ParseInt(x["cpu.time"], 10, 64)
@@ -577,8 +592,10 @@ func vmClaim(id, what string) (func(), error) {
 func getVM(id string) (VM, error) {
 	s := view()
 	if v := s.vm(id); v != nil {
-		if !isMounted("/" + v.Volume) {
-			return *v, fmt.Errorf("儲存空間 %s 目前無法使用", v.Volume)
+		for _, n := range v.vols() {
+			if !isMounted("/" + n) {
+				return *v, fmt.Errorf("儲存空間 %s 目前無法使用", n)
+			}
 		}
 		return *v, nil
 	}
@@ -625,8 +642,10 @@ func startVM(v VM) error {
 	if used > mem-512 {
 		return fmt.Errorf("記憶體不夠：執行中的虛擬機加上這台要 %d MB，NAS 只有 %d MB", used, mem)
 	}
-	if free := freeSpace("/" + v.Volume); free < 1<<30 {
-		return fmt.Errorf("%s 的空間快滿了，虛擬機可能會損壞，所以沒有啟動", v.Volume)
+	for _, n := range v.vols() {
+		if freeSpace("/"+n) < 1<<30 {
+			return fmt.Errorf("%s 的空間快滿了，虛擬機可能會損壞，所以沒有啟動", n)
+		}
 	}
 	if err := vmRunDir(); err != nil {
 		return err
@@ -710,7 +729,7 @@ func stopVMs(vol string, wait time.Duration) error {
 	on := func() (l []VM) {
 		st := domStates()
 		for _, v := range view().VMs {
-			if (vol == "" || v.Volume == vol) && st[v.ID] != "" && st[v.ID] != "off" {
+			if (vol == "" || slices.Contains(v.vols(), vol)) && st[v.ID] != "" && st[v.ID] != "off" {
 				l = append(l, v)
 			}
 		}
@@ -736,7 +755,7 @@ func stopVMs(vol string, wait time.Duration) error {
 // ---- create, change, delete ----
 
 func installVMs() (*Job, error) {
-	return startJob("安裝虛擬機功能", func(log func(string)) error {
+	return startOnce("安裝虛擬機功能", func(log func(string)) error {
 		if err := aptInstall(log, vmPkgs...); err != nil {
 			return err
 		}
@@ -774,10 +793,13 @@ func vmFolders(vol string) error {
 }
 
 func newDisk(v VM, log func(string), d VMDisk) error {
-	if free := freeSpace("/" + v.Volume); free < 2<<30 {
+	if free := freeSpace("/" + v.diskVol(d)); free < 2<<30 {
 		return errors.New("儲存空間不夠")
 	}
-	_, err := runOpt(cmdOpt{Timeout: 10 * time.Minute, Log: log}, "qemu-img", "create", "-q", "-f", "qcow2", "-o", "lazy_refcounts=on,extended_l2=off", v.dir()+"/"+d.File, fmt.Sprintf("%dG", d.GB))
+	if err := os.MkdirAll(path.Dir(v.disk(d)), 0o711); err != nil {
+		return err
+	}
+	_, err := runOpt(cmdOpt{Timeout: 10 * time.Minute, Log: log}, "qemu-img", "create", "-q", "-f", "qcow2", "-o", "lazy_refcounts=on,extended_l2=off", v.disk(d), fmt.Sprintf("%dG", d.GB))
 	return err
 }
 
@@ -812,6 +834,17 @@ func saveVM(v VM, by string) error {
 		d := &v.Disks[i]
 		if d.File == "" {
 			d.File = "disk" + randHex(3) + ".qcow2"
+			if d.Volume == v.Volume {
+				d.Volume = ""
+			}
+			if d.Volume != "" {
+				if s.volumeOK(d.Volume) != nil {
+					return errors.New("請選擇磁碟要放的儲存空間")
+				}
+				if err := vmFolders(d.Volume); err != nil {
+					return err
+				}
+			}
 			fresh = append(fresh, *d)
 			continue
 		}
@@ -826,6 +859,7 @@ func saveVM(v VM, by string) error {
 		if o == nil {
 			return errors.New("找不到這顆磁碟")
 		}
+		d.Volume = o.Volume // moveDisk changes it
 		if d.GB < o.GB {
 			return errors.New("磁碟只能放大，縮小會損壞裡面的資料")
 		}
@@ -848,10 +882,10 @@ func saveVM(v VM, by string) error {
 	}
 	undo := func() {
 		for _, d := range fresh {
-			os.Remove(v.dir() + "/" + d.File)
+			os.Remove(v.disk(d))
 		}
 		if old == nil {
-			os.RemoveAll(v.dir())
+			v.wipe()
 		}
 	}
 	for _, d := range fresh {
@@ -861,7 +895,7 @@ func saveVM(v VM, by string) error {
 		}
 	}
 	for _, d := range grow {
-		f := v.dir() + "/" + d.File
+		f := v.disk(d)
 		if st == "off" {
 			_, err = run("qemu-img", "resize", "-q", "-f", "qcow2", f, fmt.Sprintf("%dG", d.GB))
 		} else {
@@ -886,7 +920,8 @@ func saveVM(v VM, by string) error {
 	if old != nil {
 		for _, d := range old.Disks {
 			if !slices.ContainsFunc(v.Disks, func(x VMDisk) bool { return x.File == d.File }) {
-				os.Remove(v.dir() + "/" + d.File)
+				os.Remove(v.disk(d))
+				os.Remove(path.Dir(v.disk(d))) // when it was the last one there
 			}
 		}
 		if st == "running" && !slices.Equal(old.ISOs, v.ISOs) {
@@ -928,17 +963,125 @@ func deleteVM(id string) error {
 	if vmState(id) != "off" {
 		return errors.New("請先把虛擬機關機")
 	}
-	if !isMounted("/" + v.Volume) {
-		return errors.New("儲存空間目前無法使用，不能刪除")
+	for _, n := range v.vols() {
+		if !isMounted("/" + n) {
+			return fmt.Errorf("儲存空間 %s 目前無法使用，不能刪除", n)
+		}
 	}
 	virsh("undefine", v.dom(), "--nvram", "--tpm")
-	if err := os.RemoveAll(v.dir()); err != nil {
+	if err := v.wipe(); err != nil {
 		return err
 	}
 	return update(func(s *State) error {
 		s.VMs = slices.DeleteFunc(s.VMs, func(x VM) bool { return x.ID == id })
 		return nil
 	})
+}
+
+// wipe removes the folders of a machine on every volume.
+func (v VM) wipe() error {
+	var err error
+	for _, n := range v.vols() {
+		err = errors.Join(err, os.RemoveAll(path.Join(vmRoot(n), v.ID)))
+	}
+	return err
+}
+
+// moveDisk takes one disk to another volume. The old file goes only after the
+// copy was compared with it and the settings point to the new one.
+func moveDisk(id, file, vol string) (*Job, error) {
+	v, err := getVM(id)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(v.Disks, func(d VMDisk) bool { return d.File == file })
+	if i < 0 {
+		return nil, errors.New("找不到這顆磁碟")
+	}
+	if err := view().volumeOK(vol); err != nil {
+		return nil, err
+	}
+	old := v.Disks[i]
+	if v.diskVol(old) == vol {
+		return nil, errors.New("磁碟已經在這個儲存空間")
+	}
+	if vmState(id) != "off" {
+		return nil, errors.New("請先把虛擬機關機再搬磁碟")
+	}
+	from, size := v.disk(old), blocks(v.disk(old))
+	if freeSpace("/"+vol) < size+(2<<30) {
+		return nil, errors.New("儲存空間 " + vol + " 不夠")
+	}
+	free, err := vmClaim(id, "搬移磁碟")
+	if err != nil {
+		return nil, err
+	}
+	to := old
+	if to.Volume = vol; vol == v.Volume {
+		to.Volume = ""
+	}
+	return startJob("搬移「"+v.Name+"」的磁碟到 "+vol, func(log func(string)) (err error) {
+		defer free()
+		if err := vmFolders(vol); err != nil {
+			return err
+		}
+		dst := v.disk(to)
+		if err := os.MkdirAll(path.Dir(dst), 0o711); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			return errors.New("目的地已經有同名的檔案")
+		}
+		tmp := dst + ".part"
+		defer os.Remove(tmp)
+		stop := make(chan struct{})
+		go func() {
+			for t := time.NewTicker(2 * time.Second); ; {
+				select {
+				case <-stop:
+					t.Stop()
+					return
+				case <-t.C:
+					log(fmt.Sprintf("進度 %d%%\n", min(80, blocks(tmp)*80/max(1, size))))
+				}
+			}
+		}()
+		err = copyDisk(log, from, tmp)
+		close(stop)
+		if err != nil {
+			return err
+		}
+		log("正在核對\n進度 82%\n")
+		if _, err := runOpt(cmdOpt{Timeout: 24 * time.Hour, Log: log}, "cmp", from, tmp); err != nil {
+			return errors.New("核對後內容不同，沒有搬移，原來的磁碟沒有變動")
+		}
+		if out, err := run("sync", tmp); err != nil {
+			return errors.New(out)
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			return err
+		}
+		if err := update(func(s *State) error {
+			o := s.vm(id)
+			if o == nil {
+				return errors.New("找不到這台虛擬機")
+			}
+			for k := range o.Disks {
+				if o.Disks[k].File == file {
+					o.Disks[k].Volume = to.Volume
+				}
+			}
+			return nil
+		}); err != nil {
+			os.Remove(dst)
+			return err
+		}
+		os.Remove(from)
+		if v.diskVol(old) != v.Volume {
+			os.Remove(path.Dir(from)) // empty by now, or it stays
+		}
+		return nil
+	}), nil
 }
 
 func copyDisk(log func(string), from, to string) error {
@@ -969,28 +1112,32 @@ func cloneVM(id, name string) (*Job, error) {
 	}
 	return startJob("複製虛擬機 "+v.Name, func(log func(string)) (err error) {
 		defer free()
-		if err := os.MkdirAll(n.dir(), 0o711); err != nil {
-			return err
+		need := map[string]int64{}
+		for _, d := range v.Disks {
+			need[v.diskVol(d)] += blocks(v.disk(d))
+		}
+		for _, x := range v.vols() {
+			if freeSpace("/"+x) < need[x]+(2<<30) {
+				return errors.New("儲存空間 " + x + " 不夠")
+			}
 		}
 		defer func() {
 			if err != nil {
-				os.RemoveAll(n.dir())
+				n.wipe()
 			}
 		}()
-		var need int64
-		for _, d := range v.Disks {
-			need += blocks(v.dir() + "/" + d.File)
-		}
-		if freeSpace("/"+v.Volume) < need+(2<<30) {
-			return errors.New("儲存空間不夠")
+		for _, x := range n.vols() {
+			if err := os.MkdirAll(path.Join(vmRoot(x), n.ID), 0o711); err != nil {
+				return err
+			}
 		}
 		for _, d := range v.Disks {
-			if err := copyDisk(log, v.dir()+"/"+d.File, n.dir()+"/"+d.File); err != nil {
+			if err := copyDisk(log, v.disk(d), n.disk(d)); err != nil {
 				return err
 			}
 			// The copy starts without the snapshots of the original.
 			for _, x := range v.Snaps {
-				run("qemu-img", "snapshot", "-d", x.Name, n.dir()+"/"+d.File)
+				run("qemu-img", "snapshot", "-d", x.Name, n.disk(d))
 			}
 		}
 		if _, err := os.Stat(v.dir() + "/nvram.fd"); err == nil {
@@ -1072,16 +1219,18 @@ func snapVM(id, desc string, auto bool) error {
 		return err
 	}
 	defer free()
-	if f := freeSpace("/" + v.Volume); f < 2<<30 {
-		return errors.New("儲存空間不夠")
+	for _, n := range v.vols() {
+		if freeSpace("/"+n) < 2<<30 {
+			return errors.New("儲存空間 " + n + " 不夠")
+		}
 	}
 	now := time.Now()
 	n := VMSnap{Name: "s" + strconv.FormatInt(now.UnixMilli(), 10), Desc: desc, At: now, Auto: auto}
 	if vmState(id) == "off" {
 		for i, d := range v.Disks {
-			if _, err := run("qemu-img", "snapshot", "-c", n.Name, v.dir()+"/"+d.File); err != nil {
+			if _, err := run("qemu-img", "snapshot", "-c", n.Name, v.disk(d)); err != nil {
 				for _, x := range v.Disks[:i] {
-					run("qemu-img", "snapshot", "-d", n.Name, v.dir()+"/"+x.File)
+					run("qemu-img", "snapshot", "-d", n.Name, v.disk(x))
 				}
 				return err
 			}
@@ -1136,7 +1285,7 @@ func dropVMSnap(id, name string) error {
 	defer free()
 	if vmState(id) == "off" {
 		for _, d := range v.Disks {
-			if out, err := run("qemu-img", "snapshot", "-d", name, v.dir()+"/"+d.File); err != nil && !strings.Contains(out+err.Error(), "not found") {
+			if out, err := run("qemu-img", "snapshot", "-d", name, v.disk(d)); err != nil && !strings.Contains(out+err.Error(), "not found") {
 				return err
 			}
 		}
@@ -1177,7 +1326,7 @@ func revertVM(id, name string) error {
 		return errors.New("還原快照前請先把虛擬機關機")
 	}
 	for _, d := range v.Disks {
-		if _, err := run("qemu-img", "snapshot", "-a", name, v.dir()+"/"+d.File); err != nil {
+		if _, err := run("qemu-img", "snapshot", "-a", name, v.disk(d)); err != nil {
 			return err
 		}
 	}
@@ -1503,11 +1652,11 @@ func importVM(v VM, from string) (*Job, error) {
 				return errors.New("轉換磁碟失敗：" + lastLine(err.Error()))
 			}
 			os.Remove(x)
-			if err := os.Rename(out, v.dir()+"/"+d.File); err != nil {
+			if err := os.Rename(out, v.disk(d)); err != nil {
 				return err
 			}
 			if i.Size%(1<<30) != 0 {
-				if _, err := run("qemu-img", "resize", "-q", "-f", "qcow2", v.dir()+"/"+d.File, fmt.Sprintf("%dG", d.GB)); err != nil {
+				if _, err := run("qemu-img", "resize", "-q", "-f", "qcow2", v.disk(d), fmt.Sprintf("%dG", d.GB)); err != nil {
 					return err
 				}
 			}
@@ -1657,7 +1806,7 @@ func exportVM(id, share, by string) (*Job, error) {
 		for i, d := range v.Disks {
 			f := fmt.Sprintf("%s/disk%d.vmdk", tmp, i+1)
 			log(fmt.Sprintf("轉換磁碟 %d\n", i+1))
-			if _, err := runOpt(cmdOpt{Timeout: 48 * time.Hour, Log: log}, "qemu-img", "convert", "-f", "qcow2", "-O", "vmdk", "-o", "subformat=streamOptimized", v.dir()+"/"+d.File, f); err != nil {
+			if _, err := runOpt(cmdOpt{Timeout: 48 * time.Hour, Log: log}, "qemu-img", "convert", "-f", "qcow2", "-O", "vmdk", "-o", "subformat=streamOptimized", v.disk(d), f); err != nil {
 				return err
 			}
 			fi, err := os.Stat(f)

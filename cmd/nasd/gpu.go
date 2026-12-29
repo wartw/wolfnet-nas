@@ -218,9 +218,9 @@ func installGPU(vendor string) (*Job, error) {
 	}
 	switch vendor {
 	case "nvidia":
-		return startJob("安裝 NVIDIA 驅動程式", installNvidia), nil
+		return startOnce("安裝 NVIDIA 驅動程式", installNvidia), nil
 	case "amd", "intel":
-		return startJob("安裝顯示卡元件", func(log func(string)) error {
+		return startOnce("安裝顯示卡元件", func(log func(string)) error {
 			// The drivers are part of the kernel; firmware and the video
 			// libraries are not on every server.
 			p := []string{"linux-firmware", "vainfo", "pciutils"}

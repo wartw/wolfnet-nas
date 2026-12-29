@@ -1010,7 +1010,7 @@ func deleteVolume(name string) (*Job, error) {
 		}
 	}
 	for _, v := range s.VMs {
-		if v.Volume == name {
+		if slices.Contains(v.vols(), name) {
 			return nil, fmt.Errorf("請先刪除虛擬機「%s」", v.Name)
 		}
 	}

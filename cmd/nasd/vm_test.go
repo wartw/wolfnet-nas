@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -160,5 +161,15 @@ func TestFamilyAndGPU(t *testing.T) {
 	}
 	if _, err := gpuCompose([]string{"app"}, l[1:]); err == nil {
 		t.Error("no card, no error")
+	}
+}
+
+func TestDiskVolumes(t *testing.T) {
+	v := VM{ID: "a1", Volume: "vol1", Disks: []VMDisk{{File: "d0.qcow2"}, {File: "d1.qcow2", Volume: "vol2"}, {File: "d2.qcow2", Volume: "vol2"}}}
+	if l := v.vols(); !slices.Equal(l, []string{"vol1", "vol2"}) {
+		t.Fatal(l)
+	}
+	if a, b := v.disk(v.Disks[0]), v.disk(v.Disks[1]); a != vmRoot("vol1")+"/a1/d0.qcow2" || b != vmRoot("vol2")+"/a1/d1.qcow2" {
+		t.Fatal(a, b)
 	}
 }

@@ -1,12 +1,12 @@
 #!/bin/bash
 # 產生開機安裝 ISO：dist/wolfnet-nas-<版本>-amd64.iso。要先執行 ./build.sh，並用 root 在 Ubuntu 24.04 執行。
-# ISO 裡是裝好 NAS 的 Ubuntu（壓縮成一個檔案），加上 nasd 的安裝程式和救援模式。
+# ISO 裡是裝好 NAS 的 Ubuntu 26.04（壓縮成一個檔案），加上 nasd 的安裝程式和救援模式。
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 [ "$(id -u)" = 0 ] || { echo "請用 sudo 執行" >&2; exit 1; }
 VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/nasd/main.go)
 DEB=$PWD/dist/wolfnet-nas_${VER}_amd64.deb OUT=$PWD/dist/wolfnet-nas-$VER-amd64.iso
-MIRROR=${MIRROR:-http://archive.ubuntu.com/ubuntu} SUITE=noble LABEL=NAS_INSTALL
+MIRROR=${MIRROR:-http://archive.ubuntu.com/ubuntu} SUITE=${SUITE:-resolute} LABEL=NAS_INSTALL
 [ -f "$DEB" ] || { echo "找不到 $DEB，請先執行 ./build.sh" >&2; exit 1; }
 for c in mmdebstrap mksquashfs xorriso mcopy mkfs.vfat grub-mkimage /usr/lib/grub/i386-pc/boot_hybrid.img; do
   command -v "$c" >/dev/null || [ -f "$c" ] && continue
@@ -38,6 +38,7 @@ inroot() { chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/
 inroot apt-get update -q
 inroot apt-get install -y -q --no-install-recommends /root/nas.deb
 inroot systemctl enable systemd-networkd systemd-resolved systemd-timesyncd ssh
+inroot systemctl disable nut-server nut-monitor # 設定 UPS 時 nasd 會啟用
 inroot passwd -l root
 KREL=$(ls "$R/lib/modules" | sort -V | tail -1)
 inroot /opt/nas/bin/nasd rescue-initrd "$KREL" /root/initrd
@@ -49,7 +50,7 @@ done
 for t in udev/cdrom_id udev/rules.d/60-cdrom_id.rules; do # 少了就認不出掛成光碟的 ISO
   grep -q "$t\$" <<< "$L" || { echo "安裝程式裡少了 $t"; exit 1; }
 done
-for t in nft iptables sgdisk efibootmgr vgcreate mkfs.xfs mkfs.btrfs mkfs.vfat mkswap sfdisk blkdiscard /opt/nas/agent/restic-linux-amd64; do # 防火牆和還原其他電腦用
+for t in nft iptables bsdtar sgdisk efibootmgr vgcreate mkfs.xfs mkfs.btrfs mkfs.vfat mkswap sfdisk blkdiscard /opt/nas/agent/restic-linux-amd64; do # 防火牆和還原其他電腦用
   inroot sh -c "command -v $t" > /dev/null || { echo "系統裡少了 $t"; exit 1; }
 done
 mv "$R/root/initrd" "$I/nas/initrd"; cp "$R/boot/vmlinuz-$KREL" "$I/nas/vmlinuz"

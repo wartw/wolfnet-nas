@@ -214,6 +214,22 @@ func workerGet(name, to string, q url.Values, out any) error {
 	return json.NewDecoder(res.Body).Decode(out)
 }
 
+// keepWorker holds the worker of a person while it packs or unpacks, also when
+// nobody looks at the page any more.
+func keepWorker(name string) {
+	p, err := getWorker(name)
+	if err != nil {
+		return
+	}
+	defer func() { workers.Lock(); p.active--; p.last = time.Now(); workers.Unlock() }()
+	for l := []arcJob{{}}; len(l) > 0; {
+		time.Sleep(20 * time.Second)
+		if workerGet(name, "/arc", nil, &l) != nil {
+			return
+		}
+	}
+}
+
 func reapWorkers() {
 	for range time.Tick(time.Minute) {
 		workers.Lock()

@@ -54,6 +54,18 @@ func TestSystemFiles(t *testing.T) {
 	}
 }
 
+// A restart is planned like a shutdown, and one does not answer for the other.
+func TestNextReboot(t *testing.T) {
+	l := []PowerRule{{Act: "off", Days: []int{1}, Hour: 1}, {Act: "reboot", Days: []int{0, 1, 2, 3, 4, 5, 6}, Hour: 23, Min: 30}}
+	now := time.Date(2027, 1, 1, 23, 30, 0, 0, time.UTC) // a Friday
+	if g := nextPower(l, "reboot", now.Add(-time.Minute)); !g.Equal(now) {
+		t.Fatal(g)
+	}
+	if g := nextPower(l, "off", now); g.Weekday() != time.Monday || g.Hour() != 1 {
+		t.Fatal(g)
+	}
+}
+
 func TestNextPower(t *testing.T) {
 	now := time.Date(2027, 1, 6, 22, 0, 0, 0, time.UTC) // Wednesday
 	l := []PowerRule{{"off", []int{3, 4}, 21, 0}, {"off", []int{0}, 1, 0}, {"on", []int{3}, 22, 0}}

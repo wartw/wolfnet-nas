@@ -166,6 +166,13 @@ type Notify struct {
 	SMTPPass string `json:"smtpPass"`
 	From     string `json:"from"`
 	To       string `json:"to"`
+	// Messengers. Discord and Slack give out an address that is the key.
+	TgToken   string `json:"tgToken,omitempty"`
+	TgChat    string `json:"tgChat,omitempty"`
+	LineToken string `json:"lineToken,omitempty"`
+	LineTo    string `json:"lineTo,omitempty"`
+	Discord   string `json:"discord,omitempty"`
+	Slack     string `json:"slack,omitempty"`
 }
 
 type App struct {
@@ -210,6 +217,7 @@ type State struct {
 	Sys       SysConf           `json:"sys"`
 	Health    HealthConf        `json:"health"`
 	Recovery  Recovery          `json:"recovery"`
+	Guided    bool              `json:"guided"` // the first steps are done or skipped
 }
 
 var (
@@ -301,6 +309,7 @@ func update(fn func(*State) error) error {
 		return err
 	}
 	st = c
+	changed()
 	return nil
 }
 

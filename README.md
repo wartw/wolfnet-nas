@@ -1,6 +1,6 @@
-# NAS 系統 0.7.2
+# NAS 系統 0.7.3
 
-以 Ubuntu Server 24.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
+以 Ubuntu Server 26.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
 目前只在虛擬機測過，還沒在實體主機上跑過。**請先用沒有重要資料的硬碟試用，重要資料一定要另外有備份。**
 
@@ -10,9 +10,9 @@
 
 ### 用 ISO 安裝（建議）
 
-ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用連網。
+ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.7.2-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.7.3-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會先等網路分配 IP，再顯示網址。沒有 DHCP 時，照畫面輸入固定 IP 和閘道，網址就會出現。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。在主機螢幕上設過的固定 IP 會先幫你填好。
@@ -21,13 +21,13 @@ ISO 裡已經有 Ubuntu，主機上不用先裝任何東西，安裝時也不用
 
 用 ISO 安裝的系統一開始就鎖定 root，沒有任何可以登入作業系統的帳號。所有設定都在網頁上，網頁打不開時用救援模式。
 
-### 裝在現有的 Ubuntu Server 24.04
+### 裝在現有的 Ubuntu Server 24.04 或 26.04
 
-下載 `wolfnet-nas_0.7.2_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.3_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.2_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.3_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -82,7 +82,7 @@ sudo apt install ./wolfnet-nas_0.7.2_amd64.deb
 | 檔案變動時自動保留先前版本，用戶可自己還原、找回刪除的檔案 | Synology Drive 的版本記錄 | ZFS、Btrfs 已測試 |
 | 系統套件自動更新，每小時檢查 CVE | DSM 更新、安全諮詢中心 | 已測試 |
 | NAS 主程式自動、上傳、USB 更新，失敗改回舊版 | DSM 更新 | 上傳、USB（含斷網時）和失敗改回已測試；從 GitHub 自動抓取，要等下一版發布才能驗證 |
-| Ubuntu 大版本升級 | DSM 大版本更新 | 程式已寫好，還沒測試，所以目前不會升級 |
+| Ubuntu 大版本升級 | DSM 大版本更新 | 先檢查新版有沒有 NAS 需要的全部套件，都有才能手動升級；測試過的版本才會自動升級 |
 | Docker 應用自動更新，失敗改回舊版 | Container Manager | 已測試 |
 | S3 與雲端元件自動更新，失敗改回舊版 | 套件中心 | 只用模擬的發布伺服器測過 |
 | 快照與還原、Windows「以前的版本」 | Snapshot Replication | ZFS 已測試；不含複製到另一台 |
@@ -105,10 +105,10 @@ sudo apt install ./wolfnet-nas_0.7.2_amd64.deb
 | 把顯示卡、USB、PCI 裝置交給虛擬機（直通） | （DSM 只有 USB） | **未測試，需要實體裝置** |
 | 顯示卡：安裝 NVIDIA 驅動，讓 Docker 應用使用 NVIDIA、AMD、Intel 顯示卡 | （部分機種） | **未測試，需要實體顯示卡** |
 | 備份其他 Linux 電腦，還原檔案或整台電腦 | Active Backup for Business | 已測試，用 Ubuntu 24.04 備份，還原到空硬碟後正常開機，包括 UEFI、BIOS、LVM、XFS 和 Btrfs；其他發行版未測試 |
-| 備份其他 Windows 電腦（磁碟映像或資料夾） | Active Backup for Business | **未測試**，代理程式可以編譯，還沒在 Windows 上跑過 |
+| 備份其他 Windows 電腦（磁碟映像或資料夾） | Active Backup for Business | 安裝程式只在 Wine 測過安裝和連線，磁碟映像還沒在 Windows 上完整測過 |
 | 備份 KVM、HPE VM Essentials 的虛擬機 | Active Backup for Business | 已測試一般的 KVM，開機和關機的虛擬機還原後內容相同；HPE VM Essentials 未測試 |
 | 備份 VMware ESXi、Hyper-V、Proxmox VE、XCP-ng 的虛擬機 | Active Backup for Business | **未測試**，需要各平台的主機 |
-| 系統監控、記錄、Email 與 Webhook 通知 | 資源監控、通知 | 監控和記錄已測試，通知未測試 |
+| 系統監控、記錄、Telegram、LINE、Discord、Slack、Email 與 Webhook 通知 | 資源監控、通知 | 監控和記錄已測試，通訊軟體用模擬的伺服器測過，Email 未測試 |
 
 應用中心：Immich（照片）、Jellyfin（影音）、Navidrome（音樂）、Nextcloud（文件協作）、qBittorrent（下載）、Syncthing（同步）、Vaultwarden（密碼）、Home Assistant、Frigate（監視器）、AdGuard Home、WireGuard。
 
@@ -138,7 +138,11 @@ sudo apt install ./wolfnet-nas_0.7.2_amd64.deb
 
 在「備份與排程」的「其他電腦」。所有備份都會加密並去除重複的資料，第二次以後只存有變動的部分。
 
-**Linux 和 Windows 電腦：** 按「新增」，選「一台電腦或虛擬機」，再把畫面上的指令貼到那台電腦執行一次。之後代理程式會依排程備份，也會自己更新。電腦要連得到 NAS 的 5510 連接埠。
+**Windows 電腦：** 按「新增」，選「一台電腦或虛擬機」，下載安裝程式，在那台電腦上打開，再允許變更就裝好了。預設備份 C 槽和開機需要的分割區，連上後可以在「編輯」加選其他磁碟。磁碟映像用 Windows 的磁碟快照製作；修復分割區太滿、做不出快照時會直接讀取。exFAT 磁碟沒有快照，USB 硬碟不備份。安裝程式沒有微軟認可的簽章，第一次打開時會出現警告。
+
+**Linux 電腦：** 把畫面上的指令貼到那台電腦執行一次。
+
+之後備份程式會依排程備份，也會自己更新。電腦要連得到 NAS 的 5510 連接埠。
 
 **虛擬化主機：** 按「新增」，選「虛擬化主機上的虛擬機」。NAS 用 SSH 登入主機，執行平台內建的指令，不需要付費的備份 API 授權。
 
@@ -220,10 +224,11 @@ sudo apt install ./wolfnet-nas_0.7.2_amd64.deb
 
 ## 自動更新
 
-- 每小時檢查一次。Ubuntu 的安全性修正一律自動安裝，不能關閉；一般更新、內建元件和 Docker 應用可以各自關閉。
+- 系統、NAS 主程式、內建元件、Docker 應用和 Ubuntu 大版本都是每小時檢查一次。Ubuntu 的安全性修正一律自動安裝，不能關閉；一般更新、內建元件和 Docker 應用可以各自關閉。
 - 修正核心漏洞要重新開機才有效，預設在凌晨 4 點自動重開。可以改成每週固定一天、改時間或關閉。
+- 開機時和每次檢查時，會自動補裝 NAS 缺少的套件。
 - 已公開但 Ubuntu 還沒修補的重大漏洞會列在「設定」的「更新」頁。
-- Ubuntu 有新的大版本時，只有這套系統測試過的版本才會升級，可以設定時間。目前還沒有測試過的版本，所以不會自動升級到 26.04。
+- Ubuntu 有新的大版本時，會先檢查 NAS 需要的套件在新版是否都有。都有就可以手動升級，缺少時會列出是哪幾個。只有這套系統測試過的版本才會自動升級，目前還沒有。
 - **NAS 主程式**每小時從 GitHub 檢查一次，有新版就自動安裝，也可以關閉。更新檔有數位簽章，簽章不對就不會安裝。
 - 不能上網時，可以在「更新」頁上傳 `.nas` 更新檔，或把它放進 USB 隨身碟再插到 NAS 上。
 - 新版啟動失敗會自動改回上一版。也可以在「更新」頁手動改回。

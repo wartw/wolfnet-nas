@@ -496,7 +496,7 @@ func applyFirewall() error {
 	if _, err := runOpt(cmdOpt{Timeout: 2 * time.Minute}, "nft", "-f", t); err != nil {
 		os.Remove(t)
 		if _, e := exec.LookPath("nft"); e != nil {
-			return errors.New("套用防火牆失敗：系統少了 nftables 套件，防火牆沒有作用。請更新 NAS")
+			return errors.New("套用防火牆失敗：系統少了 nftables 套件，自動補裝也沒有成功，防火牆沒有作用。請確認 NAS 連得上網路，稍後會再試")
 		}
 		return fmt.Errorf("套用防火牆失敗：%w", err)
 	}

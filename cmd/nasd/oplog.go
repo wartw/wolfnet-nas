@@ -148,6 +148,25 @@ func loggedAsUser(w http.ResponseWriter, r *http.Request, user, via, to string, 
 		}
 	case to == "/put":
 		add("write", query.Get("path"), "")
+	case to == "/part":
+		if n, _ := strconv.Atoi(query.Get("at")); r.Method == "PUT" && n == 0 { // the first piece stands for all
+			add("write", query.Get("path"), "")
+		}
+	case to == "/arc" && r.Method == "POST":
+		b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+		var o arcReq
+		json.Unmarshal(b, &o)
+		for _, p := range o.Paths {
+			add("read", p, "")
+		}
+		if o.Dest != "" {
+			add("write", o.Dest, "")
+		}
 	case to == "/op":
 		b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		if err != nil {
