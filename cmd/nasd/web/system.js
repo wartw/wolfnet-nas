@@ -135,16 +135,29 @@ export function domain(b) {
 const days = ['日', '一', '二', '三', '四', '五', '六'], two = x => String(x).padStart(2, '0');
 const dayText = l => l.length === 7 ? '每天' : '星期' + [...l].sort().map(d => days[d]).join('、');
 const acts = { off: '關機', on: '開機', reboot: '重新開機' };
+// Dates and times are those of the NAS. They are only written out here, never moved to the time zone of the browser.
+const nasTime = (t, o) => new Date(t + 'Z').toLocaleString('zh-TW', { timeZone: 'UTC', month: 'numeric', day: 'numeric', weekday: 'short', ...o }), clock = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+const ruleText = p => (p.date ? nasTime(p.date + 'T00:00', { year: 'numeric' }) : dayText(p.days)) + ' ' + two(p.hour) + ':' + two(p.min);
+const over = (p, s) => s === 'wait' ? tag('等工作完成', 'warn') : s === 'done' ? tag('已執行') : s === 'past' && tag(p.act === 'on' ? '時間已過' : '已過期，沒有執行');
 // Its own app. It has nothing to do with the restarts after an update.
 export function schedule(b) {
-  live(b, () => api('system/power'), ({ rules, next }, again) => {
+  live(b, () => api('system/power'), ({ rules, state, next, now, alarm }, again) => {
     const save = async l => { await api('system/power', { rules: l }); toast('已儲存'); again(); };
-    const rule = p => dialog(p ? '編輯排程' : '新增排程', [field('動作', select('ac', Object.entries(acts), p?.act || 'off')), h('div', {}, h('span', { class: 'lab' }, '日子'), h('div', { class: 'row' }, days.map((d, i) => check('dy', d, p ? p.days.includes(i) : true, { value: i })))), field('時間', input('at', p ? two(p.hour) + ':' + two(p.min) : '23:30', { type: 'time', required: true }))],
-      { ok: '儲存', onok: f => { const [hour, min] = f.at.value.split(':').map(Number), r = { act: f.ac.value, hour, min, days: [...f.querySelectorAll('[name=dy]:checked')].map(x => +x.value) }; return save(p ? rules.map(x => x === p ? r : x) : [...rules, r]); } });
+    const rule = p => {
+      const kind = select('ki', [['week', '每週重複'], ['date', '指定日期，只執行一次']], p?.date ? 'date' : 'week', { onchange: () => sync() });
+      const day = input('da', p?.date || '', { type: 'date', min: now.slice(0, 10), max: '9999-12-31' }), W = h('div', {}, h('span', { class: 'lab' }, '日子'), h('div', { class: 'row' }, days.map((d, i) => check('dy', d, p && !p.date ? p.days.includes(i) : true, { value: i })))), D = field('日期', day);
+      // A field that nobody sees must not hold up the form.
+      const sync = () => { const one = kind.value === 'date'; W.hidden = one; D.hidden = !one; day.disabled = !one; day.required = one; }; sync();
+      return dialog(p ? '編輯排程' : '新增排程', [field('動作', select('ac', Object.entries(acts), p?.act || 'off')), field('重複', kind), W, D, field('時間', input('at', p ? two(p.hour) + ':' + two(p.min) : '23:30', { type: 'time', required: true }), '以 NAS 的時間為準，現在是 ' + nasTime(now, clock))],
+        { ok: '儲存', onok: f => { const [hour, min] = f.at.value.split(':').map(Number), r = { act: f.ac.value, hour, min, days: [] }; if (kind.value === 'date') r.date = day.value; else r.days = [...f.querySelectorAll('[name=dy]:checked')].map(x => +x.value); return save(p ? rules.map(x => x === p ? r : x) : [...rules, r]); } });
+    };
+    // What is over goes to the end.
+    const list = rules.map((p, i) => [p, state[i]]).sort((a, b) => ['done', 'past'].includes(a[1]) - ['done', 'past'].includes(b[1]));
     return [head('定時開關機', btn('新增', () => rule(), 'main')),
-      next.length > 0 && h('div', { class: 'card' }, h('h3', {}, '接下來'), next.map(n => h('div', { class: 'num' }, new Date(n.at).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) + '　' + acts[n.act]))),
-      rules.length ? h('div', { class: 'stack' }, rules.map(p => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('span', {}, h('b', {}, acts[p.act]), '　' + dayText(p.days) + ' ' + two(p.hour) + ':' + two(p.min)), h('div', { class: 'row' }, btn('編輯', () => rule(p), 'sm'), btn('刪除', () => save(rules.filter(x => x !== p)), 'sm bad')))))) : h('p', { class: 'note' }, '還沒有排程。可以設定每天或某幾天自動關機、開機或重新開機。'),
-      h('p', { class: 'small dim' }, '有工作在執行時，會等它完成才關機或重新開機。定時開機需要主機板支援，虛擬機裡的 NAS 通常不行。更新後的重新開機在「設定」的「更新」另外設定，互不影響。')];
+      alarm && h('p', { class: 'note warn break' }, alarm),
+      next.length > 0 && h('div', { class: 'card' }, h('h3', {}, '接下來'), next.map(n => h('div', { class: 'num' }, nasTime(n.local, { ...(n.local.slice(0, 4) !== now.slice(0, 4) && { year: 'numeric' }), ...clock }) + '　' + acts[n.act]))),
+      rules.length ? h('div', { class: 'stack' }, list.map(([p, s]) => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('span', {}, h('b', {}, acts[p.act]), '　' + ruleText(p) + ' ', over(p, s)), h('div', { class: 'row' }, btn('編輯', () => rule(p), 'sm'), btn('刪除', () => save(rules.filter(x => x !== p)), 'sm bad')))))) : h('p', { class: 'note' }, '還沒有排程。可以設定每天或某幾天自動關機、開機或重新開機，也可以指定某一天只執行一次。'),
+      h('p', { class: 'small dim' }, '有工作在執行時，會等它完成才關機或重新開機。指定日期只會執行一次，時間到的時候 NAS 沒有開著，之後不會補做。定時開機需要主機板支援，有些主機板只能設定一天、一個月或一年內的時間，虛擬機裡的 NAS 通常不行。更新後的重新開機在「設定」的「更新」另外設定，互不影響。')];
   });
 }
 

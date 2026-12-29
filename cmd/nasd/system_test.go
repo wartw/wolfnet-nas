@@ -21,8 +21,13 @@ func TestSysConf(t *testing.T) {
 		{SysConf{Docker: []string{"https://docker.example.org"}}, true},
 		{SysConf{Docker: []string{"docker.example.org"}}, false},
 		{SysConf{Sleep: 7}, false},
-		{SysConf{Power: []PowerRule{{"off", []int{1}, 23, 30}}}, true},
-		{SysConf{Power: []PowerRule{{"off", nil, 23, 30}}}, false},
+		{SysConf{Power: []PowerRule{{Act: "off", Days: []int{1}, Hour: 23, Min: 30}}}, true},
+		{SysConf{Power: []PowerRule{{Act: "off", Hour: 23, Min: 30}}}, false},
+		{SysConf{Power: []PowerRule{{Act: "on", Date: "2028-02-29", Hour: 7}}}, true},
+		{SysConf{Power: []PowerRule{{Act: "on", Date: "2027-02-29", Hour: 7}}}, false},
+		{SysConf{Power: []PowerRule{{Act: "on", Date: "2027-1-5", Hour: 7}}}, false},
+		{SysConf{Power: []PowerRule{{Act: "on", Date: "2027-01-05", Hour: 24}}}, false},
+		{SysConf{Power: []PowerRule{{Act: "stop", Date: "2027-01-05"}}}, false},
 		{SysConf{Hosts: []HostLine{{"10.0.0.5", "db  db.lan"}}}, true},
 		{SysConf{Hosts: []HostLine{{"10.0.0.5", "db\n1.1.1.1 x;"}}}, false},
 		{SysConf{Syslog: "tls://log.example.org:6514"}, true},
@@ -68,7 +73,7 @@ func TestNextReboot(t *testing.T) {
 
 func TestNextPower(t *testing.T) {
 	now := time.Date(2027, 1, 6, 22, 0, 0, 0, time.UTC) // Wednesday
-	l := []PowerRule{{"off", []int{3, 4}, 21, 0}, {"off", []int{0}, 1, 0}, {"on", []int{3}, 22, 0}}
+	l := []PowerRule{{Act: "off", Days: []int{3, 4}, Hour: 21}, {Act: "off", Days: []int{0}, Hour: 1}, {Act: "on", Days: []int{3}, Hour: 22}}
 	if x := nextPower(l, "off", now); !x.Equal(time.Date(2027, 1, 7, 21, 0, 0, 0, time.UTC)) {
 		t.Error(x)
 	}

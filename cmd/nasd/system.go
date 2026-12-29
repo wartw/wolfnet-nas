@@ -44,11 +44,14 @@ type SysConf struct {
 	ARC     int         `json:"arc"`     // MB of memory ZFS may use; 0 = automatic
 }
 
+// PowerRule comes back every week on Days, or happens once on Date.
 type PowerRule struct {
 	Act  string `json:"act"` // on, off, reboot
 	Days []int  `json:"days"`
 	Hour int    `json:"hour"`
 	Min  int    `json:"min"`
+	Date string `json:"date,omitempty"` // 2006-01-02 in the time zone of the NAS
+	Done bool   `json:"done,omitempty"` // the one time was used up
 }
 
 type HostLine struct {
@@ -95,10 +98,21 @@ func (c *SysConf) check() error {
 	if !slices.Contains(sleepTimes, c.Sleep) {
 		return errors.New("休眠時間不正確")
 	}
-	for _, p := range c.Power {
-		if p.Act != "on" && p.Act != "off" && p.Act != "reboot" || len(p.Days) == 0 || p.Hour < 0 || p.Hour > 23 || p.Min < 0 || p.Min > 59 || slices.ContainsFunc(p.Days, func(d int) bool { return d < 0 || d > 6 }) {
-			return errors.New("定時開關機至少要選一天，時間也要正確")
+	for i, p := range c.Power {
+		if p.Act != "on" && p.Act != "off" && p.Act != "reboot" || p.Hour < 0 || p.Hour > 23 || p.Min < 0 || p.Min > 59 {
+			return errors.New("定時開關機的動作或時間不正確")
 		}
+		if p.Date != "" {
+			if _, err := time.Parse(time.DateOnly, p.Date); err != nil {
+				return errors.New("定時開關機的日期不正確：" + p.Date)
+			}
+			c.Power[i].Days = []int{} // not null: the page of an older version reads it too
+			continue
+		}
+		if len(p.Days) == 0 || slices.ContainsFunc(p.Days, func(d int) bool { return d < 0 || d > 6 }) {
+			return errors.New("定時開關機至少要選一天，或指定日期")
+		}
+		c.Power[i].Done = false
 	}
 	for i, l := range c.Hosts {
 		c.Hosts[i].Names = strings.Join(strings.Fields(l.Names), " ")
@@ -366,60 +380,213 @@ func diskSleep(min int) {
 
 // ---- power ----
 
+// at is the moment of a rule that happens once, in the time zone loc.
+func (p PowerRule) at(loc *time.Location) time.Time {
+	d, err := time.Parse(time.DateOnly, p.Date)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Date(d.Year(), d.Month(), d.Day(), p.Hour, p.Min, 0, 0, loc)
+}
+
+// next is the first time after now, or zero when there is none any more.
+func (p PowerRule) next(now time.Time) time.Time {
+	if p.Date != "" {
+		if t := p.at(now.Location()); !p.Done && t.After(now) {
+			return t
+		}
+		return time.Time{}
+	}
+	for d := 0; d <= 7; d++ {
+		t := time.Date(now.Year(), now.Month(), now.Day()+d, p.Hour, p.Min, 0, 0, now.Location())
+		if t.After(now) && slices.Contains(p.Days, int(t.Weekday())) {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+// same compares what was planned, not whether it is done.
+func (p PowerRule) same(o PowerRule) bool {
+	return p.Act == o.Act && p.Date == o.Date && p.Hour == o.Hour && p.Min == o.Min && slices.Equal(p.Days, o.Days)
+}
+
 func nextPower(l []PowerRule, act string, now time.Time) time.Time {
 	var next time.Time
 	for _, p := range l {
-		if p.Act != act {
-			continue
-		}
-		for d := 0; d <= 7; d++ {
-			t := time.Date(now.Year(), now.Month(), now.Day()+d, p.Hour, p.Min, 0, 0, now.Location())
-			if t.After(now) && slices.Contains(p.Days, int(t.Weekday())) {
-				if next.IsZero() || t.Before(next) {
-					next = t
-				}
-				break
-			}
+		if t := p.next(now); p.Act == act && !t.IsZero() && (next.IsZero() || t.Before(next)) {
+			next = t
 		}
 	}
 	return next
 }
 
-// setAlarm leaves the next start in the clock of the main board.
-func setAlarm(l []PowerRule) {
-	if t := nextPower(l, "on", time.Now()); !t.IsZero() {
-		if _, err := run("rtcwake", "-m", "no", "-t", strconv.FormatInt(t.Unix(), 10)); err != nil {
-			alert("rtc", "bad", "warn", "主機板不支援定時開機："+err.Error())
-		}
-	} else if _, err := os.Stat("/sys/class/rtc/rtc0/wakealarm"); err == nil && !slices.ContainsFunc(l, func(p PowerRule) bool { return p.Act == "on" }) {
-		os.WriteFile("/sys/class/rtc/rtc0/wakealarm", []byte("0"), 0)
+// keepDone takes over from the saved rules which ones are used up. A page that
+// was opened earlier does not know it and must not bring them back.
+func keepDone(l, old []PowerRule) {
+	for i, p := range l {
+		l[i].Done = slices.ContainsFunc(old, func(o PowerRule) bool { return o.Done && o.same(p) })
 	}
 }
 
-func powerLoop() {
-	last, n := time.Now(), 0
-	due := "" // off or reboot, waiting for a job to end
-	for ; ; time.Sleep(20 * time.Second) {
-		now, c := time.Now(), view().Sys
-		// A jump of the clock must not switch the NAS off.
-		if d := now.Sub(last); d > 0 && d < 5*time.Minute {
-			for act, text := range map[string]string{"reboot": "重新開機", "off": "關機"} {
-				if t := nextPower(c.Power, act, last); !t.IsZero() && !t.After(now) && due != "off" {
-					due = act
-					event("info", "到了設定的"+text+"時間")
-				}
+// newPower refuses new rules for a moment that has passed. Old ones may stay in
+// the list, they do nothing.
+func newPower(l, old []PowerRule, now time.Time) error {
+	for _, p := range l {
+		if p.Date != "" && !p.at(now.Location()).After(now) && !slices.ContainsFunc(old, p.same) {
+			return errors.New("指定的日期和時間已經過了，請選之後的時間")
+		}
+	}
+	return nil
+}
+
+var alarmClock = "/sys/class/rtc/rtc0/wakealarm"
+
+var alarmErr struct {
+	sync.Mutex
+	text string // why the next start is not in the clock of the main board
+}
+
+// setAlarm leaves the next start in the clock of the main board.
+func setAlarm(l []PowerRule) {
+	alarmErr.Lock()
+	defer alarmErr.Unlock()
+	alarmErr.text = ""
+	t := nextPower(l, "on", time.Now())
+	if !t.IsZero() {
+		_, err := run("rtcwake", "-m", "no", "-t", strconv.FormatInt(t.Unix(), 10))
+		if err == nil {
+			alert("rtc", "", "", "")
+			return
+		}
+		alarmErr.text = "主機板不支援定時開機：" + err.Error()
+		if _, e := os.Stat(alarmClock); e == nil && time.Until(t) > 24*time.Hour {
+			alarmErr.text = "主機板沒有接受 " + t.Format("2006/01/02 15:04") + " 的開機時間。有些主機板只能設定一天、一個月或一年內的時間。NAS 開著時每小時會再試一次，關機前還沒設定成功的話，要自己按電源鍵開機"
+		}
+		alert("rtc", "bad", "warn", alarmErr.text)
+	}
+	// Nothing to wake up for, or not possible. An earlier alarm must not stay.
+	if _, err := os.Stat(alarmClock); err == nil {
+		os.WriteFile(alarmClock, []byte("0"), 0)
+	}
+}
+
+func alarmProblem() string {
+	alarmErr.Lock()
+	defer alarmErr.Unlock()
+	return alarmErr.text
+}
+
+var powerText = map[string]string{"reboot": "重新開機", "off": "關機"}
+
+// powerPlan notices when the time of a rule comes.
+type powerPlan struct {
+	sync.Mutex
+	last time.Time
+	due  []PowerRule // off or reboot, waiting for a job to end
+}
+
+var power powerPlan
+
+// step looks at the time since the last call and returns what is to be done.
+func (w *powerPlan) step(l []PowerRule, now time.Time) string {
+	w.Lock()
+	defer w.Unlock()
+	// Without the monotonic clock, which would hide a jump. A jump must not
+	// switch the NAS off, and what was missed is not made up for.
+	now = now.Round(0)
+	if d := now.Sub(w.last); d > 0 && d < 5*time.Minute {
+		for _, p := range l {
+			// The time zone may have changed since the last call.
+			if t := p.next(w.last.In(now.Location())); p.Act == "on" || t.IsZero() || t.After(now) || slices.ContainsFunc(w.due, p.same) {
+				continue
+			}
+			if !slices.ContainsFunc(w.due, func(o PowerRule) bool { return o.Act == p.Act }) {
+				event("info", "到了設定的"+powerText[p.Act]+"時間")
+			}
+			w.due = append(w.due, p)
+		}
+	}
+	w.last = now
+	// Whoever takes a rule away does not want it any more.
+	w.due = slices.DeleteFunc(w.due, func(p PowerRule) bool { return !slices.ContainsFunc(l, p.same) })
+	act := ""
+	for _, p := range w.due {
+		if act != "off" {
+			act = p.Act
+		}
+	}
+	return act
+}
+
+func (w *powerPlan) waits(p PowerRule) bool {
+	w.Lock()
+	defer w.Unlock()
+	return slices.ContainsFunc(w.due, p.same)
+}
+
+// finish writes down that the rules for one day were used, before the NAS goes
+// off. Not even a clock that is wrong after the start brings them back.
+func (w *powerPlan) finish(act string) {
+	w.Lock()
+	due := slices.DeleteFunc(slices.Clone(w.due), func(p PowerRule) bool { return p.Act != act || p.Date == "" })
+	w.Unlock()
+	if len(due) == 0 {
+		return
+	}
+	if err := update(func(s *State) error {
+		for i, p := range s.Sys.Power {
+			if slices.ContainsFunc(due, p.same) {
+				s.Sys.Power[i].Done = true
 			}
 		}
+		return nil
+	}); err != nil {
+		event("error", "無法記下已執行的"+powerText[act]+"排程："+err.Error())
+	}
+}
+
+// powerInfo is what the page shows. Its times are written out in the time zone
+// of the NAS, the browser may be in another one.
+func powerInfo(l []PowerRule, now time.Time) map[string]any {
+	next, state := []map[string]any{}, []string{}
+	for _, a := range []string{"off", "on", "reboot"} {
+		if t := nextPower(l, a, now); !t.IsZero() {
+			next = append(next, map[string]any{"act": a, "at": t, "local": t.Format("2006-01-02T15:04")})
+		}
+	}
+	slices.SortFunc(next, func(a, b map[string]any) int { return a["at"].(time.Time).Compare(b["at"].(time.Time)) })
+	for _, p := range l {
+		switch {
+		case p.Done:
+			state = append(state, "done")
+		case power.waits(p):
+			state = append(state, "wait")
+		case p.Date != "" && p.next(now).IsZero():
+			state = append(state, "past")
+		default:
+			state = append(state, "")
+		}
+	}
+	return map[string]any{"rules": append([]PowerRule{}, l...), "state": state, "next": next, "now": now.Format("2006-01-02T15:04"), "alarm": alarmProblem()}
+}
+
+func powerLoop() {
+	last := time.Now()
+	power.step(nil, last) // from now on
+	for n := 1; ; n++ {
+		time.Sleep(20 * time.Second)
+		now, c := time.Now(), view().Sys
+		on := nextPower(c.Power, "on", last)
 		last = now
-		if n++; n%180 == 0 { // new disks, a changed alarm
+		act := power.step(c.Power, now)
+		if n%180 == 0 { // new disks, a changed alarm
 			diskSleep(c.Sleep)
+		}
+		if n%180 == 0 || !on.IsZero() && !on.After(now) { // the alarm was used up
 			setAlarm(c.Power)
 		}
-		if due == "" {
-			continue
-		}
-		if !slices.ContainsFunc(c.Power, func(p PowerRule) bool { return p.Act == due }) {
-			due = ""
+		if act == "" {
 			continue
 		}
 		if w := working(); w != "" {
@@ -427,13 +594,9 @@ func powerLoop() {
 			continue
 		}
 		setAlarm(c.Power)
-		if due == "reboot" {
-			event("info", "定時重新開機")
-			run("systemctl", "reboot")
-		} else {
-			event("info", "定時關機")
-			run("systemctl", "poweroff")
-		}
+		power.finish(act)
+		event("info", "定時"+powerText[act])
+		run("systemctl", map[string]string{"reboot": "reboot", "off": "poweroff"}[act])
 		return
 	}
 }

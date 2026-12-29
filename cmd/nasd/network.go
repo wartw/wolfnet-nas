@@ -714,6 +714,7 @@ func saveTime(c TimeConf, set string) error {
 			return err
 		}
 	}
+	setAlarm(view().Sys.Power) // the next start is at another moment now
 	return update(func(s *State) error { s.NTP = c.Srv; return nil })
 }
 

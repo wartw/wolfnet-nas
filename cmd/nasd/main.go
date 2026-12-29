@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.5"
+var version = "0.7.6"
 
 //go:embed web
 var webFS embed.FS
@@ -1020,15 +1020,7 @@ func routes() http.Handler {
 		return done(update(func(s *State) error { s.Guided = true; return nil }))
 	})
 	get("system/power", true, func(*call) (any, error) {
-		l := view().Sys.Power
-		next := []map[string]any{}
-		for _, a := range []string{"off", "on", "reboot"} {
-			if t := nextPower(l, a, time.Now()); !t.IsZero() {
-				next = append(next, map[string]any{"act": a, "at": t})
-			}
-		}
-		slices.SortFunc(next, func(a, b map[string]any) int { return a["at"].(time.Time).Compare(b["at"].(time.Time)) })
-		return map[string]any{"rules": append([]PowerRule{}, l...), "next": next}, nil
+		return powerInfo(view().Sys.Power, time.Now()), nil
 	})
 	post("system/power", true, func(c *call) (any, error) {
 		var q struct{ Rules []PowerRule }
@@ -1036,12 +1028,20 @@ func routes() http.Handler {
 			return nil, err
 		}
 		n := view().Sys
+		old := n.Power
 		n.Power = q.Rules
 		if err := n.check(); err != nil {
 			return nil, err
 		}
+		if err := newPower(q.Rules, old, time.Now()); err != nil {
+			return nil, err
+		}
 		audit(c, "變更定時開關機")
-		if err := update(func(s *State) error { s.Sys.Power = q.Rules; return nil }); err != nil {
+		if err := update(func(s *State) error {
+			keepDone(q.Rules, s.Sys.Power)
+			s.Sys.Power = q.Rules
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 		setAlarm(q.Rules)
@@ -1063,7 +1063,12 @@ func routes() http.Handler {
 		audit(c, "變更系統設定")
 		return startJob("套用系統設定", func(log func(string)) error {
 			old := view().Sys
-			if err := update(func(s *State) error { s.Sys = q; s.Sys.Mirror = old.Mirror; return nil }); err != nil {
+			if err := update(func(s *State) error {
+				keepDone(q.Power, s.Sys.Power)
+				s.Sys = q
+				s.Sys.Mirror = old.Mirror
+				return nil
+			}); err != nil {
 				return err
 			}
 			if err := applySystem(q); err != nil {

@@ -1,4 +1,4 @@
-# NAS 系統 0.7.5
+# NAS 系統 0.7.6
 
 以 Ubuntu Server 26.04 為底層的 NAS 系統，用瀏覽器管理，電腦和手機都能用。功能以群暉 DSM 為目標，並參考飛牛 fnOS。
 
@@ -12,7 +12,7 @@
 
 ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也不用連網。
 
-1. 把 `wolfnet-nas-0.7.5-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
+1. 把 `wolfnet-nas-0.7.6-amd64.iso` 寫進 USB 隨身碟，例如用 Rufus（選 DD 模式）或 balenaEtcher，再用它開機。
 2. 主機螢幕會先等網路分配 IP，再顯示網址。沒有 DHCP 時，照畫面輸入固定 IP 和閘道，網址就會出現。用同一個網路裡的電腦或手機開啟，或直接在主機的螢幕上操作。螢幕上是英文。
 3. 選系統硬碟。選一顆是單碟，選兩顆可以做 RAID 1 或 ZFS 鏡像，壞一顆仍能開機。
 4. 選自動取得 IP，或自己填 IP、閘道和 DNS。在主機螢幕上設過的固定 IP 會先幫你填好。
@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也
 
 ### 裝在現有的 Ubuntu Server 24.04 或 26.04
 
-下載 `wolfnet-nas_0.7.5_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.6_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.5_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.6_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -66,7 +66,7 @@ sudo apt install ./wolfnet-nas_0.7.5_amd64.deb
 | Active Directory、LDAP 網域帳號 | 網域／LDAP | 用 Samba 網域控制站和 OpenLDAP 測過，未用 Windows Server 測 |
 | 網路：IP、DNS、網卡綁定、VLAN、路由 | 控制台 | IP 和自動還原已測試；綁定、VLAN 未測試 |
 | 時區與 NTP、DDNS（多張網卡、多個公開 IP）、ACME 自動憑證 | 控制台 | 已測試；DDNS 和 ACME 用測試伺服器，未逐家測試 |
-| 代理伺服器、套件來源、定時開關機、記錄轉送、診斷報告 | 控制台 | 已測試；定時開機未用實體主機測 |
+| 代理伺服器、套件來源、定時開關機（每週或指定日期）、記錄轉送、診斷報告 | 控制台 | 已測試；指定日期只有單元測試和模擬的網頁測試，定時開機未用實體主機測 |
 | root 鎖定，沒有人能登入作業系統 | （DSM 可以開 SSH） | 已測試 |
 | 救援模式與救援 USB | 重新安裝 DSM | 已測試：救援 USB 檢查硬碟、安裝更新、修復系統、改回上一版、重設密碼 |
 | 兩步驟驗證、登入失敗封鎖 | 控制台 | 有單元測試，未用手機 App 驗證 |
