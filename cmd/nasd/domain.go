@@ -793,7 +793,7 @@ func leaveDomain(u, pass string) error {
 		return err
 	}
 	for _, n := range gone {
-		dropSessions(n, "")
+		dropSessions(n)
 		run("smbpasswd", "-x", n)
 	}
 	s = view()

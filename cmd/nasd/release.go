@@ -173,7 +173,7 @@ func startRelease() error {
 		return errors.New("現在不能升級：" + strings.Join(l, "；"))
 	}
 	// The settings from before, in case somebody has to look at them later.
-	if err := steps(func(string) {}, []string{"tar", "--exclude=/var/lib/nasd/before-*", "-czf", filepath.Join(stateDir, "before-"+updateStatus().Release.Found+".tar.gz"), "/etc", "/var/lib/nasd"}); err != nil {
+	if err := steps(func(string) {}, []string{"tar", "--exclude=/var/lib/nasd/before-*", "--exclude=/var/lib/nasd/sessions.json", "-czf", filepath.Join(stateDir, "before-"+updateStatus().Release.Found+".tar.gz"), "/etc", "/var/lib/nasd"}); err != nil {
 		return err
 	}
 	os.Remove(releaseExit())

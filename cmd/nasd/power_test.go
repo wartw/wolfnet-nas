@@ -259,7 +259,8 @@ func TestPowerAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	newSession(w, "boss")
+	s := view()
+	newSession(w, s.user("boss"))
 	sid, h := w.Result().Cookies()[0], routes()
 	do := func(method, path, body string) (int, string) {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))

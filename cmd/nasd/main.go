@@ -219,9 +219,7 @@ func routes() http.Handler {
 	m.HandleFunc("POST /api/login", login)
 	m.HandleFunc("POST /api/logout", guarded(false, func(w http.ResponseWriter, r *http.Request, u *User) {
 		c, _ := r.Cookie("nas_sid")
-		sessions.Lock()
-		delete(sessions.m, c.Value)
-		sessions.Unlock()
+		endSession(c.Value)
 		wjson(w, map[string]bool{"ok": true})
 	}))
 
@@ -587,6 +585,10 @@ func routes() http.Handler {
 		return startJob("檢查更新", func(log func(string)) error {
 			return errors.Join(checkUpdates(true, log), selfRound(log, false), checkRelease())
 		}), nil
+	})
+	get("updates/self", true, func(*call) (any, error) {
+		v, err := latestSelf(view().Updates)
+		return map[string]any{"latest": v, "newer": newer(v, version), "bad": v != "" && view().Updates.Bad["nasd"] == v}, err
 	})
 	post("updates/self", true, func(c *call) (any, error) {
 		if v, err := latestSelf(view().Updates); err != nil {
@@ -1962,7 +1964,10 @@ func setup(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	newSession(w, q.Name)
+	s := view()
+	if u := s.user(q.Name); u != nil {
+		newSession(w, u)
+	}
 	event("info", "建立第一個管理員 "+q.Name)
 	if q.RootLock {
 		if _, err := startRootLock(q.Name); err != nil {
@@ -2006,7 +2011,7 @@ func login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cleared(ip)
-	newSession(w, u.Name)
+	newSession(w, u)
 	event("info", u.Name+" 從 "+ip+" 登入")
 	wjson(w, map[string]bool{"ok": true})
 }
@@ -2165,6 +2170,7 @@ func serve() error {
 	go versionLoop()
 	go updateLoop()
 	go rootLoop()
+	loadSessions(ranBefore())
 	followUpdate()
 	go followSuccess()
 	os.WriteFile(versionFile(), []byte(version+"\n"), 0o644)
@@ -2220,6 +2226,7 @@ func serve() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(ctx)
+		saveSessions()
 		return nil
 	}
 }

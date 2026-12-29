@@ -208,7 +208,7 @@ func renameUser(from, to string) error {
 		run("smbpasswd", "-x", to)
 		return undo(err)
 	}
-	dropSessions(from, "")
+	dropSessions(from)
 	resetWorkers()
 	go startFns("")
 	return applyServices()

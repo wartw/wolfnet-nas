@@ -534,7 +534,7 @@ function updatesView(b, ctx) {
       openHoles(s),
       up, !s.release.from && s.release.found && h('div', { class: 'card' }, h('h3', {}, 'Ubuntu ' + s.release.name), h('p', { class: 'small' }, s.release.error ? !s.release.last ? s.release.error : '上次沒有升級成功，處理好原因後可以再試一次。' : '有新的 Ubuntu 大版本。升級約需 1 小時，完成後會重新開機，期間服務會中斷。'), h('div', {}, btn('檢查並升級', () => upgradeRelease(s.release).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '自動安裝'), f), h('p', { class: 'small dim' }, '目前版本：NAS ' + v.nasd + '、versitygw ' + v.versitygw + '、rclone ' + v.rclone + '。', h('a', { href: 'https://github.com/wartw/wolfnet-nas', target: '_blank', rel: 'noopener' }, '原始碼（AGPL-3.0）')),
-      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('上傳更新檔', () => pickUpdate(v.nasd), 'main'), btn('從 USB 隨身碟更新', () => usbUpdate(v.nasd)), btn('從更新來源安裝', async () => { const j = await api('updates/self', {}); if (j.latest) toast('已經是最新版 ' + j.latest); else await job(j); }), pv.version && !pv.blocked && btn('改回上一版 ' + pv.version, () => confirmBox('改回 ' + pv.version + '？', '用在新版有問題時。資料和設定會保留，但新版才有的功能會停用。網頁會中斷約 1 分鐘。之後不會自動再裝回 ' + v.nasd + '。', '改回', async () => { await api('updates/back', {}); toast('開始改回上一版'); waitVersion(v.nasd); }))), pv.blocked && h('p', { class: 'small dim' }, pv.blocked)),
+      h('div', { class: 'card' }, h('h3', {}, '手動更新 NAS 主程式'), h('p', { class: 'small' }, '選擇下載好的 .nas 更新檔。更新時網頁會中斷幾分鐘，資料和設定會保留。新版無法啟動時，會自動改回舊版。'), h('div', { class: 'row' }, btn('上傳更新檔', () => pickUpdate(v.nasd), 'main'), btn('從 USB 隨身碟更新', () => usbUpdate(v.nasd)), btn('從更新來源安裝', () => sourceUpdate(v.nasd)), pv.version && !pv.blocked && btn('改回上一版 ' + pv.version, () => confirmBox('改回 ' + pv.version + '？', '用在新版有問題時。資料和設定會保留，但新版才有的功能會停用。網頁會中斷約 1 分鐘。之後不會自動再裝回 ' + v.nasd + '。', '改回', async () => { await api('updates/back', {}); toast('開始改回上一版'); waitVersion(v.nasd); }))), pv.blocked && h('p', { class: 'small dim' }, pv.blocked)),
       h('div', { class: 'card' }, h('h3', {}, '救援模式'), h('p', { class: 'small' }, '系統無法正常啟動時使用。可以改回上一版、從 USB 安裝更新檔、修復系統硬碟和開機選單、重設網路或管理員密碼。不能讀取檔案，也不能解除檔案鎖定。'), h('ul', { class: 'small' }, h('li', {}, '開機時在選單選「NAS Rescue」。Linux 或 NAS 主程式無法啟動時會自動進入。'), h('li', {}, '系統硬碟開不了機時，用救援 USB 開機。請趁系統正常時先做一支。')), h('div', {}, btn('製作救援 USB', () => makeStick()))),
       h('h2', {}, '更新記錄'), s.history?.length ? table(['時間', '項目', '版本'], [...s.history].reverse().slice(0, 100).map(i => tr(h('span', { class: 'small num' }, when(i.time)), [h('b', { class: 'break' }, i.name), i.cve?.length > 0 && h('div', { class: 'small break' }, '修補 ' + i.cve.join('、')), i.error && h('div', { class: 'small break' }, tag(i.name === 'Ubuntu' ? '有錯誤' : '失敗，維持舊版', 'bad'), ' ' + i.error)], h('span', { class: 'small break' }, i.from + ' → ' + i.to)))) : empty('還沒有更新記錄。')];
   }));
@@ -550,6 +550,14 @@ function pickUpdate(from) {
     } });
     i.addEventListener('cancel', () => ok()); i.click();
   });
+}
+async function sourceUpdate(from) {
+  const s = await api('updates/self');
+  if (!s.newer) return toast('已經是最新版 ' + from);
+  if (!await confirmBox('從 ' + from + ' 更新到 ' + s.latest + '？', (s.bad ? s.latest + ' 之前沒有裝成功，或曾經改回上一版。' : '') + '安裝時網頁會中斷幾分鐘，資料、設定和登入狀態會保留。裝不起來時會自動改回 ' + from + '。', '更新', () => true)) return;
+  const j = await api('updates/self', {});
+  if (j.latest) return toast('已經是最新版 ' + j.latest);
+  await job(j); toast('正在安裝 ' + s.latest); waitVersion(from);
 }
 // The page reloads once the other version answers.
 async function waitVersion(from) {

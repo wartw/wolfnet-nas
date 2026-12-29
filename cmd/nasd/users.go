@@ -168,7 +168,7 @@ func saveUser(r UserReq, create bool) error {
 		return undo(err)
 	}
 	if r.Password != "" && !create || r.Disabled {
-		dropSessions(r.Name, "")
+		dropSessions(r.Name)
 	}
 	if r.Disabled {
 		run("smbcontrol", "smbd", "close-denied-share", "*")
@@ -210,7 +210,7 @@ func saveDomainUser(s State, old *User, r UserReq) error {
 		return err
 	}
 	if r.Disabled {
-		dropSessions(r.Name, "")
+		dropSessions(r.Name)
 		run("smbcontrol", "smbd", "close-denied-share", "*")
 	}
 	resetWorkers()
@@ -265,7 +265,7 @@ func deleteUser(name string) error {
 	if err != nil {
 		return err
 	}
-	dropSessions(name, "")
+	dropSessions(name)
 	resetWorkers()
 	run("smbpasswd", "-x", name)
 	// Samba or SFTP may still run something for this person.

@@ -445,7 +445,8 @@ func TestIconOrder(t *testing.T) {
 	h := routes()
 	ask := func(who, method, path, body string) (int, string) {
 		c := httptest.NewRecorder()
-		newSession(c, who)
+		s := view()
+		newSession(c, s.user(who))
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("X-NAS", "1")
 		r.AddCookie(c.Result().Cookies()[0])
