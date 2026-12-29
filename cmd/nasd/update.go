@@ -437,7 +437,8 @@ func aptHeal(log func(string)) {
 }
 
 // kernelExtras makes sure the next kernel also has the modules for iSCSI,
-// Fibre Channel and RAID, which small server images leave out.
+// Fibre Channel and RAID, which small server images leave out. Since 7.0 they
+// are in linux-modules, and there is no package with this name any more.
 func kernelExtras(log func(string)) error {
 	ds, _ := filepath.Glob("/boot/vmlinuz-*")
 	for _, d := range ds {

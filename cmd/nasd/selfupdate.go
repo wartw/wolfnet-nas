@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -159,10 +160,9 @@ func applyUpdate(dir, from, to string) error {
 		run("cp", "-a", unitDir+"/"+u, old+"/"+u)
 	}
 	os.Remove(fallbackMark())
-	out, err := runOpt(cmdOpt{Timeout: 2 * time.Hour}, "/bin/bash", dir+"/install.sh")
-	why := lastLineOf(out)
+	why, err := runInstaller(dir + "/install.sh")
 	if err == nil {
-		err, why = answers(to), ""
+		err = answers(to)
 	}
 	r := UpdateItem{Name: "NAS 主程式", From: from, To: to, Time: time.Now()}
 	if err != nil {
@@ -181,6 +181,42 @@ func applyUpdate(dir, from, to string) error {
 	}
 	os.RemoveAll(updDir)
 	return err
+}
+
+// runInstaller also returns the line that tells why it failed.
+func runInstaller(script string) (string, error) {
+	// Both outputs in one keep their order. Without that, a progress line of
+	// apt hides its error.
+	out, err := runOpt(cmdOpt{Timeout: 2 * time.Hour}, "/bin/bash", "-c", `exec /bin/bash "$0" 2>&1`, script)
+	var x *exec.ExitError
+	if err == nil || !errors.As(err, &x) {
+		return "", err // it did not end by itself, so its last line says nothing
+	}
+	return failLine(out), err
+}
+
+// failLine picks the error from the output of an installation: what the script
+// says itself, else the start of the last errors of apt, else the last line.
+func failLine(out string) string {
+	last, apt, in := "", "", false
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "== ") { // the step before went well
+			apt = ""
+		}
+		e := strings.HasPrefix(l, "E: ")
+		if e && !in {
+			apt = l
+		}
+		in = e
+		if l != "" && !strings.HasPrefix(l, `See "`) { // systemctl adds where to read more
+			last = l
+		}
+	}
+	if apt != "" && !strings.HasPrefix(last, "錯誤：") {
+		return apt
+	}
+	return last
 }
 
 // answers waits until the page of the new version works.

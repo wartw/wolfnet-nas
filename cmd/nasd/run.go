@@ -54,7 +54,7 @@ func runOpt(o cmdOpt, name string, args ...string) (string, error) {
 		if len(msg) > 1500 {
 			msg = "…" + msg[len(msg)-1500:]
 		}
-		return out.String(), fmt.Errorf("%s 失敗（%v）：%s", name, err, msg)
+		return out.String(), fmt.Errorf("%s 失敗（%w）：%s", name, err, msg)
 	}
 	return out.String(), nil
 }

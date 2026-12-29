@@ -32,6 +32,11 @@ jobs:
         run: |
           go vet ./...
           go test ./...
+      # 24.04 或 26.04 少了 install/packages 的套件，更新和安裝就會失敗。讀不到 Ubuntu 的套件清單時只提醒，不算失敗
+      - name: Check the packages in Ubuntu 24.04 and 26.04
+        env:
+          NAS_CHECK_ARCHIVE: 1
+        run: go test -count=1 -v -run 'TestArchiveHasPackages' ./cmd/nasd
       - name: Build
         run: ./build.sh
       - name: Build the install ISO

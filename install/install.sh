@@ -4,7 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
-die() { echo "錯誤：$*" >&2; exit 1; }
+# 0.7.8 以前的主程式更新失敗時，只會顯示標準輸出的最後一行。所以錯誤也寫到標準輸出，而且放在最後
+exec 2>&1
+die() { echo "錯誤：$*"; exit 1; }
 [ "$(id -u)" = 0 ] || die "請用 sudo 執行"
 . /etc/os-release
 if [ "${ID:-}" != ubuntu ] || [[ ! " 24.04 26.04 " == *" ${VERSION_ID:-} "* ]]; then
@@ -12,6 +14,19 @@ if [ "${ID:-}" != ubuntu ] || [[ ! " 24.04 26.04 " == *" ${VERSION_ID:-} "* ]]; 
 fi
 [ "$(uname -m)" = x86_64 ] || die "目前只提供 x86_64 版本"
 for b in nasd versitygw rclone nas-cloud lego workerd nas-tailscale; do [ -x "bin/$b" ] || die "安裝檔不完整，缺少 bin/$b"; done
+
+# apt 失敗時，說明真正的原因：最後一段 E: 訊息的第一行，或是哪個套件裝不起來
+apt_install() {
+  local log rc=0; log=$(mktemp -p "${TMPDIR:-/run}")
+  LC_ALL=C.UTF-8 apt-get -o DPkg::Lock::Timeout=1800 install -y -q --no-upgrade --no-install-recommends "$@" 2>&1 | tee "$log" || rc=1
+  why=$(awk '/^E: /{ if (!e) w=$0; e=1; next } { e=0 } /^dpkg: error processing /&&!d{ d=$0 } END{ print w ~ /Sub-process/ && d ? d : w }' "$log")
+  rm -f "$log"
+  return $rc
+}
+# 24.04 的 6.x 核心把 iSCSI、光纖通道和部分 RAID 模組放在另一個套件。7.0 以後的核心（包括 26.04）
+# 已經併入 linux-modules，沒有這個套件。所以只在存在時安裝，裝不起來也不能讓整個更新失敗
+extra=linux-modules-extra-$(uname -r)
+has_extra() { [[ $(LC_ALL=C apt-cache policy "$extra" 2>/dev/null || true) == *"Candidate: "[0-9]* ]]; }
 
 running() { [ -d /run/systemd/system ]; } # 製作開機映像檔時沒有執行中的系統
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
@@ -21,7 +36,7 @@ if [ "${1:-}" != --configure ]; then
   # 別的程式正在安裝套件時，最多等 30 分鐘
   for i in $(seq 180); do
     out=$(dpkg --force-confdef --force-confold --configure -a 2>&1) && break
-    [[ $out == *"lock"* ]] || { echo "$out"; exit 1; }
+    [[ $out == *"lock"* ]] || { echo "$out"; die "上次中斷的套件安裝無法完成：$(grep -m1 '^dpkg: error' <<< "$out" || tail -n 1 <<< "$out")"; }
     [ "$i" = 180 ] && die "等了 30 分鐘，其他程式仍在安裝套件"
     [ "$i" = 1 ] && echo "其他程式正在安裝套件，等它完成"
     sleep 10
@@ -33,9 +48,12 @@ if [ "${1:-}" != --configure ]; then
     sleep 10
   done
   # shellcheck disable=SC2046
-  apt-get -o DPkg::Lock::Timeout=1800 install -y -q --no-upgrade --no-install-recommends $(cat packages) "linux-modules-extra-$(uname -r)"
-elif running && ! dpkg -s "linux-modules-extra-$(uname -r)" >/dev/null 2>&1; then
-  # iSCSI 和光纖通道的核心模組跟著核心版本，不能寫在相依套件裡。等 apt 結束後再裝
+  apt_install $(cat packages) || die "無法安裝系統套件：${why:-apt-get 沒有說明原因}"
+  if has_extra; then
+    apt_install "$extra" || echo "略過 $extra：${why:-裝不起來}。iSCSI 和光纖通道可能不能用，其他功能不受影響"
+  fi
+elif running && has_extra && ! dpkg -s "$extra" >/dev/null 2>&1; then
+  # 核心模組跟著核心版本，不能寫在相依套件裡。等 apt 結束後再裝
   systemd-run --quiet --collect --unit=nas-modules /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=1800 install -y -q "linux-modules-extra-$(uname -r)" && systemctl restart nasd' || true
 fi
 

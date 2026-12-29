@@ -164,7 +164,7 @@ func applySAN() error {
 	}
 	for _, m := range []string{"target_core_mod", "target_core_iblock", "target_core_file", "iscsi_target_mod"} {
 		if _, err := run("modprobe", m); err != nil {
-			return errors.New("核心沒有 iSCSI 目標模組，請安裝 linux-modules-extra 套件：" + err.Error())
+			return fmt.Errorf("目前的核心無法載入 iSCSI 目標模組。請到「設定」的「更新」頁按「立即檢查」，再重新開機：%w", err)
 		}
 	}
 	if len(s.SAN.FCPorts) > 0 {
