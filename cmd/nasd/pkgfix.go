@@ -62,6 +62,8 @@ func addPkgs(log func(string), pkgs []string) error {
 	if _, err := runOpt(o, "apt-get", inst...); err == nil {
 		return nil
 	}
+	// An earlier run may have been cut off, for example by a restart of nasd.
+	runOpt(o, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a")
 	if _, err := runOpt(o, "apt-get", "update", "-q", "-o", "DPkg::Lock::Timeout=600"); err != nil {
 		return err
 	}
