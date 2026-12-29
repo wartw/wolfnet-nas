@@ -66,6 +66,7 @@ var samples struct {
 type counters struct {
 	at                    time.Time
 	busy, total           float64
+	cores                 [][2]float64 // the same for each
 	rx, tx, readB, writeB float64
 	mem                   memory
 	units                 []ioUnit
@@ -89,20 +90,35 @@ func (c counters) since(p counters) (units, disks map[string]ioRate) {
 	return
 }
 
+// cpuTimes reads /proc/stat: the time in use and the whole time, of the
+// processor and of each of its cores.
+func cpuTimes(stat string) (busy, total float64, cores [][2]float64) {
+	for _, l := range strings.Split(stat, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 9 || !strings.HasPrefix(f[0], "cpu") {
+			break
+		}
+		var x [2]float64
+		for i, s := range f[1:9] {
+			v, _ := strconv.ParseFloat(s, 64)
+			x[1] += v
+			if i != 3 && i != 4 { // idle, and waiting for a disk
+				x[0] += v
+			}
+		}
+		if f[0] == "cpu" {
+			busy, total = x[0], x[1]
+		} else {
+			cores = append(cores, x)
+		}
+	}
+	return
+}
+
 func readCounters() counters {
 	c := counters{at: time.Now()}
 	b, _ := os.ReadFile("/proc/stat")
-	if l, _, ok := strings.Cut(string(b), "\n"); ok {
-		for i, f := range strings.Fields(l)[1:] {
-			v, _ := strconv.ParseFloat(f, 64)
-			if i < 8 {
-				c.total += v
-				if i != 3 && i != 4 {
-					c.busy += v
-				}
-			}
-		}
-	}
+	c.busy, c.total, c.cores = cpuTimes(string(b))
 	b, _ = os.ReadFile("/proc/net/dev")
 	for _, l := range strings.Split(string(b), "\n") {
 		n, rest, ok := strings.Cut(l, ":")

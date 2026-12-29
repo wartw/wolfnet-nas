@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.10"
+var version = "0.7.11"
 
 //go:embed web
 var webFS embed.FS
@@ -148,8 +148,13 @@ func guarded(admin bool, fn func(w http.ResponseWriter, r *http.Request, u *User
 			fail(w, 401, errors.New("請先登入"))
 			return
 		}
-		if s := view(); admin && !s.allowed(u, r.Method, r.URL.Path) {
+		s := view()
+		if admin && !s.allowed(u, r.Method, r.URL.Path) {
 			fail(w, 403, errors.New("需要管理員權限"))
+			return
+		}
+		if err := s.refuse(r.Method, r.URL.Path); err != nil {
+			fail(w, 404, err)
 			return
 		}
 		fn(w, r, u)
@@ -208,10 +213,14 @@ func routes() http.Handler {
 			s := view()
 			out["user"] = publicUser(*u)
 			out["manage"] = s.managed(u)
-			out["icons"] = u.Icons
+			out["desk"] = s.desk(u)
+			out["mods"] = s.modsOn()
+			if u.Admin {
+				out["apps"] = deskApps(s)
+			}
 			out["files"] = s.mayUse(u, "files")
 			out["guide"] = u.Admin && !s.Guided && (len(s.Volumes) == 0 || len(s.Shares) == 0)
-			out["vms"] = slices.ContainsFunc(s.VMs, func(v VM) bool { return v.seenBy(u) })
+			out["vms"] = s.has("vms") && slices.ContainsFunc(s.VMs, func(v VM) bool { return v.seenBy(u) })
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		wjson(w, out)
@@ -277,29 +286,6 @@ func routes() http.Handler {
 		return done(update(func(s *State) error { s.user(c.u.Name).TOTP = strings.ToUpper(q.Secret); return nil }))
 	})
 
-	// The order of the icons on the desktop. An empty list is the usual order.
-	post("me/icons", false, func(c *call) (any, error) {
-		var q struct{ Icons []string }
-		if err := c.body(&q); err != nil {
-			return nil, err
-		}
-		seen := map[string]bool{}
-		for _, id := range q.Icons {
-			if !reIcon.MatchString(id) || seen[id] || len(seen) == 100 {
-				return nil, errors.New("圖示的順序不正確")
-			}
-			seen[id] = true
-		}
-		return done(update(func(s *State) error {
-			u := s.user(c.u.Name)
-			if u == nil {
-				return errors.New("找不到帳號")
-			}
-			u.Icons = q.Icons
-			return nil
-		}))
-	})
-
 	// What each version changed, and the windows about it
 	get("me/news", false, func(c *call) (any, error) { return news(c.u), nil })
 	post("me/news", false, func(c *call) (any, error) {
@@ -308,6 +294,59 @@ func routes() http.Handler {
 			return nil, err
 		}
 		return done(closeNews(c.u.Name, q))
+	})
+
+	// The home page: icons and widgets
+	post("me/desk", false, func(c *call) (any, error) {
+		var q struct {
+			Home    []string
+			Widgets []Widget
+			Told    bool
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return done(saveDesk(c.u.Name, q))
+	})
+
+	// The store: modules of the NAS and programs in Docker
+	get("store", true, func(*call) (any, error) { return storeItems(), nil })
+	get("store/{id}/removal", true, func(c *call) (any, error) { return removal(c.PathValue("id"), clientIP(c.Request)), nil })
+	post("store/{id}/install", true, func(c *call) (any, error) {
+		id := c.PathValue("id")
+		var q struct {
+			AppReq
+			Pin bool `json:"pin"`
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		if modNames[id] != "" {
+			audit(c, "安裝模組「"+modNames[id]+"」")
+			return addModule(id, c.u.Name, q.Pin)
+		}
+		q.ID = id
+		audit(c, "安裝應用程式 "+id)
+		return installApp(q.AppReq, c.u.Name, q.Pin)
+	})
+	post("store/{id}/remove", true, func(c *call) (any, error) {
+		id := c.PathValue("id")
+		var q struct {
+			Wipe    bool
+			Confirm string
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		n := firstOf(modNames[id], appName(id))
+		if q.Wipe && q.Confirm != n {
+			return nil, errors.New("請輸入「" + n + "」確認刪除資料")
+		}
+		audit(c, map[bool]string{true: "解除安裝並刪除資料：", false: "解除安裝："}[q.Wipe]+n)
+		if modNames[id] != "" {
+			return dropModule(id, clientIP(c.Request), q.Wipe)
+		}
+		return dropApp(id, q.Wipe)
 	})
 
 	// System
@@ -1457,8 +1496,11 @@ func routes() http.Handler {
 	// Backup and schedules
 	get("remotes", true, func(*call) (any, error) {
 		rs := append([]Remote{}, view().Remotes...)
-		s3 := map[string]map[string]string{}
+		s3, gone := map[string]map[string]string{}, []string{}
 		for i := range rs {
+			if needsLogin(rs[i].ID) {
+				gone = append(gone, rs[i].ID)
+			}
 			if rs[i].Type == "s3" {
 				s3[rs[i].ID] = s3Show(rs[i].Params)
 			}
@@ -1468,7 +1510,26 @@ func routes() http.Handler {
 				}
 			}
 		}
-		return map[string]any{"remotes": rs, "types": remoteTypes, "providers": providers(), "presets": s3Presets, "s3": s3}, nil
+		return map[string]any{"remotes": rs, "types": remoteTypes, "providers": providers(), "presets": s3Presets, "s3": s3, "gone": gone}, nil
+	})
+	post("remotes/login", true, func(c *call) (any, error) {
+		var q loginAsk
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "開始登入雲端硬碟")
+		return startLogin(q)
+	})
+	post("remotes/login/finish", true, func(c *call) (any, error) {
+		var q loginAnswer
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		id, err := finishLogin(q)
+		if err == nil {
+			audit(c, "登入雲端硬碟「"+view().remoteName(id)+"」")
+		}
+		return map[string]string{"id": id}, err
 	})
 	post("remotes", true, func(c *call) (any, error) {
 		var q Remote
@@ -1690,7 +1751,7 @@ func routes() http.Handler {
 			return nil, err
 		}
 		audit(c, "安裝應用程式 "+q.ID)
-		return installApp(q, c.u.Name)
+		return installApp(q, c.u.Name, false)
 	})
 	post("apps/{id}/{act}", true, func(c *call) (any, error) {
 		audit(c, "應用程式 "+c.PathValue("id")+"："+c.PathValue("act"))
@@ -2135,6 +2196,7 @@ func serve() error {
 	if err := loadState(); err != nil {
 		return fmt.Errorf("無法讀取設定：%w", err)
 	}
+	findModules()
 	if err := ensureGroups(); err != nil {
 		return err
 	}
@@ -2207,12 +2269,14 @@ func serve() error {
 	go firewallLoop()
 	go loginLoop()
 	go pcLoop()
+	go restModules()
 	go vmLoop()
 	go domainLoop()
 	go careLoop()
 	go powerLoop()
 	go pkgLoop()
 	go cloudLoop()
+	go cloudLoginLoop()
 	go tailLoop()
 	go s3Loop()
 	go fnLoop()

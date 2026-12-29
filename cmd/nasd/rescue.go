@@ -760,6 +760,8 @@ DefaultDependencies=no
 
 [Service]
 Type=oneshot
+# Versions before 0.7.11 expect these to run, also when their module was not added.
+ExecStartPre=-/bin/sh -c 'systemctl enable docker.socket docker.service; systemctl start --no-block docker.socket docker.service; [ ! -x /usr/bin/virsh ] || { systemctl enable libvirtd; systemctl start --no-block libvirtd; }'
 ExecStart=/bin/sh -c 'for n in /opt/nas/previous/nasd /opt/nas/bin/nasd; do [ -x $n ] && cp $n /opt/nas/nasd-fallback && /opt/nas/nasd-fallback fallback && exit 0; done; exit 1'
 `,
 	// Linux asks for the root password here, which nobody has.

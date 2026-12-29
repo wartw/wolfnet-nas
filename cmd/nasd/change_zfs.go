@@ -451,7 +451,9 @@ func resumeServices() {
 	if err := applySAN(); err != nil {
 		event("error", "啟動區塊儲存失敗："+err.Error())
 	}
-	run("systemctl", "start", "docker.socket", "docker")
+	if s := view(); s.has("docker") {
+		run("systemctl", "start", "docker.socket", "docker")
+	}
 	for _, id := range pausedVMs {
 		if err := vmPower(id, "start"); err != nil {
 			event("error", "虛擬機沒有啟動："+err.Error())

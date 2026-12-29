@@ -2,7 +2,16 @@
 
 每一版改了什麼、來自哪個 PR。測過和還沒測的項目寫在各個 PR 裡。
 
+## 0.7.11
+
+- **首頁**：只放最常用的圖示，其他的都在「全部程式」，可以自己加到首頁或移除。跟著帳號，換電腦或用手機看都一樣。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）
+- **應用商店**：S3 伺服器、區塊儲存、虛擬機、Docker 容器、無伺服器和 Tailscale 改成需要時才安裝，沒安裝就不顯示也不執行。更新前已經在用的會自動保留，設定和資料不變。解除安裝時預設保留資料。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）
+- **雲端硬碟**：「儲存空間」可以連接 Google 雲端硬碟、OneDrive 和 Dropbox，在網頁登入就好，不用另外執行指令。登入失效時會通知。外部 S3 也移到這裡。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）
+- **小工具**：處理器、記憶體和 SWAP、網路、每個儲存空間、容量、備份狀態和最近事件，各有自己的開關，可以移動和改大小。原本的系統監控小工具會留在原來的位置。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）
+
 ## 0.7.10
+
+沒有單獨發布，包含在 0.7.11。
 
 - **搜尋記錄**：「記錄」的事件和系統記錄可以用關鍵字、帳號、IP、日期和等級搜尋，會找 NAS 保留的全部記錄，並顯示符合的筆數。（[#14](https://github.com/wartw/wolfnet-nas/pull/14)）
 - **記錄的分類**：事件分成登入與安全、儲存空間、備份、更新等 8 類，每一類顯示筆數。更新前的舊記錄也會分好。（[#14](https://github.com/wartw/wolfnet-nas/pull/14)）
@@ -20,11 +29,13 @@
 
 ## 0.7.9
 
-0.7.8 在 Ubuntu 26.04 上會更新失敗，並自動改回舊版。請直接更新到 0.7.9。換成 7.0 核心的 Ubuntu 24.04 也一樣。
+沒有單獨發布，包含在 0.7.11。
+
+0.7.8 在 Ubuntu 26.04 上會更新失敗，並自動改回舊版。請直接更新到 0.7.11。換成 7.0 核心的 Ubuntu 24.04 也一樣。
 
 - **線上更新**：修正 Ubuntu 26.04 無法更新 NAS 主程式。更新程式要裝的一個核心套件在新核心已經沒有了，現在沒有就略過。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **更新失敗的原因**：顯示真正的錯誤，不再只寫「Reading state information...」。更新記錄也不會再漏掉主程式的更新結果。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
-- **登入狀態**：更新 NAS 主程式或重新開機後，不用重新登入。從舊版更新到 0.7.9 這一次，仍然要重新登入。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
+- **登入狀態**：更新 NAS 主程式或重新開機後，不用重新登入。從 0.7.8 以前的版本更新這一次，仍然要重新登入。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **檔案**：修正資料夾和檔案不能雙擊打開。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **從更新來源安裝**：先寫明從哪一版更新到哪一版，確認後才開始。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
 - **版本更新說明**：每一版的發布頁寫明改了什麼、來自哪個 PR，以前的版本也補上。（[#12](https://github.com/wartw/wolfnet-nas/pull/12)）
@@ -34,7 +45,7 @@
 
 ## 0.7.8
 
-已知問題：在 Ubuntu 26.04 上會更新失敗，並自動改回舊版。請直接更新到 0.7.9。
+已知問題：在 Ubuntu 26.04 上會更新失敗，並自動改回舊版。請直接更新到 0.7.11。
 
 - **桌面圖示**：可以拖動排序，順序跟著帳號，換電腦或用手機看都一樣。（[#7](https://github.com/wartw/wolfnet-nas/pull/7)）
 - **從外面連線**：沒有對外 IP 也能用內建的 Tailscale 連回家，頁面會先檢查有沒有對外 IP。（[#8](https://github.com/wartw/wolfnet-nas/pull/8)）

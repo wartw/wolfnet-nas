@@ -7,8 +7,8 @@ const a = (href, ...t) => h('a', { href, target: '_blank', rel: 'noopener' }, ..
 
 // [tag, colour, what it means, what to do]
 const says = r => ({
-  port: ['有對外 IPv4', 'ok', 'NAS 的網卡上就是公開 IP，從外面可以直接連進來。請確認防火牆已經開啟。', 'Tailscale 和應用中心的 WireGuard 都能用。'],
-  router: ['有對外 IPv4', 'ok', '公開 IP 在路由器上，在路由器設定轉埠就能從外面連進來。', '不想動路由器，就用 Tailscale。想完全自己管理，就用應用中心的 WireGuard，並在路由器把 UDP 51820 轉到 NAS。'],
+  port: ['有對外 IPv4', 'ok', 'NAS 的網卡上就是公開 IP，從外面可以直接連進來。請確認防火牆已經開啟。', 'Tailscale 和應用商店的 WireGuard 都能用。'],
+  router: ['有對外 IPv4', 'ok', '公開 IP 在路由器上，在路由器設定轉埠就能從外面連進來。', '不想動路由器，就用 Tailscale。想完全自己管理，就用應用商店的 WireGuard，並在路由器把 UDP 51820 轉到 NAS。'],
   shared: ['沒有對外 IPv4', 'warn', '電信商讓很多用戶共用一個 IP，所以在路由器轉埠沒有用，外面連不進來。', '建議用 Tailscale。'],
   likely: ['可能沒有對外 IPv4', 'warn', '往外的路線經過電信商的共用網路，很可能是很多用戶共用一個 IP，在路由器轉埠沒有用。', '建議用 Tailscale。'],
   nested: ['路由器沒有對外 IPv4', 'warn', '你的路由器拿到的是內部 IP，上面還有一層。可能是電信商的數據機也在分享網路，也可能是電信商沒有給公開 IP。', '建議用 Tailscale。只在自己的路由器轉埠是不夠的。'],
@@ -49,7 +49,8 @@ const states = { starting: ['連線中', 'warn'], login: ['等待登入', 'warn'
 
 export function remote(b, ctx) {
   reachCard(b);
-  live(b, () => api('tailscale'), (t, again) => {
+  if (!ctx.me.mods.includes('tail')) b.append(h('div', { class: 'card' }, h('h3', {}, 'Tailscale 還沒有安裝'), h('p', { class: 'small' }, '由 NAS 主動往外連，所以不用對外 IP，路由器也不用轉埠。安裝後就能用手機和電腦從外面連回來。'), h('div', {}, btn('到應用商店安裝', () => ctx.open('apps'), 'main'))));
+  else live(b, () => api('tailscale'), (t, again) => {
     const official = !t.server, admin = p => official ? a('https://login.tailscale.com/admin/machines', p) : 'Headscale';
     const set = btn(t.on ? '設定' : '開啟', () => settings(t).then(again), t.on || t.state === 'foreign' ? '' : 'main');
     const relogin = btn('重新登入', async () => { await api('tailscale/login', {}); again(); }, 'sm');
@@ -73,5 +74,5 @@ export function remote(b, ctx) {
       t.on && t.state !== 'up' && t.health.length > 0 && h('details', {}, h('summary', {}, '詳細狀態'), h('pre', {}, t.health.join('\n'))),
       t.on && h('div', { class: 'row' }, btn('關閉', () => confirmBox('關閉 Tailscale？', (cut() || '外面的裝置會連不回來。') + '登入會保留，之後可以直接再開啟。', '關閉', () => api('tailscale', { on: false, server: t.server || '', routes: t.routes })).then(again), 'sm'), btn('登出', () => confirmBox('登出 Tailscale？', (cut() || '外面的裝置會連不回來。') + '下次開啟要重新登入。', '登出', async () => { await api('tailscale/logout', {}); toast('已登出'); }).then(again), 'sm bad'), t.version && h('span', { class: 'small dim' }, '版本 ' + t.version))];
   });
-  b.append(h('h2', {}, '其他方式'), h('p', { class: 'small' }, '應用中心的 WireGuard 不經過任何第三方，但要有對外 IP，路由器也要把 UDP 51820 轉到 NAS。', h('br'), '不要把 NAS 網頁的 5001 埠直接開放到網際網路。'), h('div', {}, btn('打開應用中心', () => ctx.open('apps'), 'sm')));
+  b.append(h('h2', {}, '其他方式'), h('p', { class: 'small' }, '應用商店的 WireGuard 不經過任何第三方，但要有對外 IP，路由器也要把 UDP 51820 轉到 NAS。', h('br'), '不要把 NAS 網頁的 5001 埠直接開放到網際網路。'), h('div', {}, btn('打開應用商店', () => ctx.open('apps'), 'sm')));
 }

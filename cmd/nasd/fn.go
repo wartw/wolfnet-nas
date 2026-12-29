@@ -248,7 +248,7 @@ func (f *Fn) check(s State, old *Fn) error {
 		}
 	}
 	if len(f.Buckets) > 0 && !s.S3.Enabled {
-		return errors.New("要使用儲存桶，請先到「S3 儲存」啟用 S3 伺服器")
+		return errors.New("要使用儲存桶，請先到「S3 伺服器」啟用")
 	}
 	for i := range f.Dirs {
 		d := &f.Dirs[i]
@@ -1333,7 +1333,7 @@ func (f Fn) remove(h Share) error {
 	haltFn(f)
 	if k := view(); k.S3.key(f.Access) != nil {
 		if err := delS3Key(f.Access); err != nil {
-			event("warn", "函式「"+f.Name+"」的 S3 金鑰沒有刪除，請到「S3 儲存」刪除："+err.Error())
+			event("warn", "函式「"+f.Name+"」的 S3 金鑰沒有刪除，請到「S3 伺服器」刪除："+err.Error())
 		}
 	}
 	if err := f.wipe(h); err != nil {

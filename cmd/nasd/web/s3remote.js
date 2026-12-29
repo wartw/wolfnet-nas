@@ -33,7 +33,7 @@ export async function testS3(r) {
 }
 
 export function editS3(r, d) {
-  const was = d.s3[r.id] || { preset: r.id ? 'other' : d.presets[0].id }, P = r.params, stored = r.id ? '不改請留空' : '';
+  const was = d.s3[r.id] || { preset: r.id ? 'other' : r.preset || d.presets[0].id }, P = r.params, stored = r.id ? '不改請留空' : '';
   const name = input('name_', r.name, { required: true }), box = h('div', { class: 'stack' }), sets = {};
   const access = input('k_access_key_id', P.access_key_id || '', { required: true, autocapitalize: 'off', spellcheck: 'false' });
   const secret = input('k_secret_access_key', '', { type: 'password', autocomplete: 'new-password', required: !r.id });

@@ -92,6 +92,8 @@ type Remote struct {
 	Name   string            `json:"name"`
 	Type   string            `json:"type"`
 	Params map[string]string `json:"params"`
+	// Account is whose cloud drive it is, as far as the service tells.
+	Account string `json:"account,omitempty"`
 }
 
 type Schedule struct {
@@ -231,7 +233,11 @@ type State struct {
 	Sys       SysConf           `json:"sys"`
 	Health    HealthConf        `json:"health"`
 	Recovery  Recovery          `json:"recovery"`
-	Guided    bool              `json:"guided"` // the first steps are done or skipped
+	// Modules and Desks are kept apart from what they belong to, because an
+	// older version only keeps what it does not know at this level.
+	Modules map[string]Module `json:"modules,omitempty"`
+	Desks   map[string]Desk   `json:"desks,omitempty"`
+	Guided  bool              `json:"guided"` // the first steps are done or skipped
 }
 
 var (
@@ -368,6 +374,12 @@ func (s *State) remote(id string) *Remote {
 		}
 	}
 	return nil
+}
+func (s State) remoteName(id string) string {
+	if r := s.remote(id); r != nil {
+		return r.Name
+	}
+	return ""
 }
 func (s *State) task(id string) *Task {
 	for i := range s.Tasks {

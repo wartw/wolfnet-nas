@@ -589,6 +589,11 @@ func restoreNAS(id, text string) (*Job, error) {
 		if err := applyServices(); err != nil {
 			log(err.Error() + "\n")
 		}
+		if len(view().Apps) > 0 {
+			if err := wakeDocker(); err != nil {
+				log(err.Error() + "\n")
+			}
+		}
 		for _, a := range view().Apps {
 			if !exists(appDir(a) + "/compose.yml") {
 				continue

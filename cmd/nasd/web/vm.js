@@ -138,7 +138,7 @@ function passthrough(b) {
 export function devices(b) {
   live(b, () => api('pci'), d => {
     const l = d.pci.filter(p => p.class === 'gpu'), has = [...new Set(l.map(p => p.vendor))].filter(v => makers[v]);
-    return [h('h2', {}, '顯示卡'), h('p', { class: 'small' }, '給影片轉檔和 AI 辨識使用。驅動程式裝好後，到「應用中心」替應用程式開啟顯示卡。要交給虛擬機，請到「虛擬機」的「裝置直通」。'),
+    return [h('h2', {}, '顯示卡'), h('p', { class: 'small' }, '給影片轉檔和 AI 辨識使用。驅動程式裝好後，到「應用商店」的「已安裝」替應用程式開啟顯示卡。要交給虛擬機，請到「虛擬機」的「裝置直通」。'),
       l.length ? h('div', { class: 'cards' }, l.map(p => h('div', { class: 'card' }, h('h3', { class: 'break' }, p.name), h('div', { class: 'small dim' }, (makers[p.vendor] || p.vendor) + (p.driver ? '，驅動程式 ' + p.driver : '，沒有驅動程式')),
         (p.busy >= 0 || p.temp > 0 || p.memAll > 0) && h('div', { class: 'small num' }, [p.busy >= 0 && '使用率 ' + p.busy + '%', p.memAll > 0 && '記憶體 ' + bytes(p.memUsed) + '／' + bytes(p.memAll), p.temp > 0 && p.temp + '°C'].filter(Boolean).join('，')), p.note ? h('div', { class: 'small' }, p.note) : p.render && h('div', {}, tag('Docker 可以使用', 'ok'))))) : empty('沒有偵測到顯示卡。'),
       has.length > 0 && h('div', { class: 'row' }, has.map(v => btn('安裝 ' + makers[v] + ' 驅動程式', () => confirmBox('安裝 ' + makers[v] + ' 驅動程式？', v === 'nvidia' ? '會下載約 1 GB，並重新啟動 Docker，容器會中斷一下。裝好後可能要重新開機。' : '驅動程式已在 Ubuntu 核心裡，這裡會補上韌體和影片加速元件。', '安裝', () => { jobBox(api('gpu/' + v + '/install', {})).catch(e => toast(e.message, true)); return true; }))))];

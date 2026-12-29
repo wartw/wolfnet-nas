@@ -755,20 +755,28 @@ func stopVMs(vol string, wait time.Duration) error {
 // ---- create, change, delete ----
 
 func installVMs() (*Job, error) {
-	return startOnce("安裝虛擬機功能", func(log func(string)) error {
+	return startOnce("安裝虛擬機功能", prepareVMs), nil
+}
+
+// prepareVMs gets what virtual machines need, if it is not there yet.
+func prepareVMs(log func(string)) error {
+	if !vmReady() {
+		if err := online("http://archive.ubuntu.com/ubuntu/"); err != nil {
+			return err
+		}
 		if err := aptInstall(log, vmPkgs...); err != nil {
 			return err
 		}
-		// nasd starts the machines itself, once their volume is there.
-		if err := steps(log, []string{"systemctl", "enable", "--now", "libvirtd"}); err != nil {
-			return err
-		}
-		if err := writeFile("/etc/default/libvirt-guests", "# Written by nasd\nON_BOOT=ignore\nON_SHUTDOWN=shutdown\nPARALLEL_SHUTDOWN=10\nSHUTDOWN_TIMEOUT=120\n", 0o644); err != nil {
-			return err
-		}
-		run("systemctl", "enable", "--now", "libvirt-guests")
-		return vmNets()
-	}), nil
+	}
+	// nasd starts the machines itself, once their volume is there.
+	if err := steps(log, []string{"systemctl", "enable", "--now", "libvirtd"}); err != nil {
+		return err
+	}
+	if err := writeFile("/etc/default/libvirt-guests", "# Written by nasd\nON_BOOT=ignore\nON_SHUTDOWN=shutdown\nPARALLEL_SHUTDOWN=10\nSHUTDOWN_TIMEOUT=120\n", 0o644); err != nil {
+		return err
+	}
+	run("systemctl", "enable", "--now", "libvirt-guests")
+	return vmNets()
 }
 
 func aptInstall(log func(string), pkgs ...string) error {
@@ -1339,7 +1347,7 @@ func revertVM(id, name string) error {
 // vmLoop starts machines after boot and makes the planned snapshots.
 func vmLoop() {
 	time.Sleep(20 * time.Second)
-	if vmReady() {
+	if s := view(); vmReady() && s.has("vms") {
 		b, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 		mark := vmRun + "/started-" + strings.TrimSpace(string(b))
 		if _, err := os.Stat(mark); err != nil {
@@ -1356,8 +1364,9 @@ func vmLoop() {
 		}
 	}
 	for {
-		for _, v := range view().VMs {
-			if v.Every == 0 || !isMounted("/"+v.Volume) {
+		s := view()
+		for _, v := range s.VMs {
+			if !s.has("vms") || v.Every == 0 || !isMounted("/"+v.Volume) {
 				continue
 			}
 			var last time.Time

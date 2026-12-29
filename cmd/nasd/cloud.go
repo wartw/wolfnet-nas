@@ -87,6 +87,10 @@ func (c CloudDir) unitFile(s State, gid string) string {
 	if c.RO {
 		ro = " --read-only"
 	}
+	// Documents of Google are no files: they have no size and open empty.
+	if r := s.remote(c.Remote); r != nil && r.Type == "drive" {
+		ro += " --drive-skip-gdocs --drive-skip-dangling-shortcuts"
+	}
 	return fmt.Sprintf(cloudUnit, c.ID, unitWord(c.Remote+":"+c.Path), unitWord(c.dir(s)), rcloneConf, gid, max(1, c.Cache), unitWord("/"+h.Volume+"/.cloudcache/"+c.ID), ro)
 }
 
@@ -114,7 +118,7 @@ func saveCloud(c CloudDir) error {
 	case h == nil || shareLocked(*h):
 		return errors.New("請選擇一個可用的共享資料夾")
 	case h.Lock.On:
-		return errors.New("啟用檔案上鎖的資料夾不能放外部儲存")
+		return errors.New("啟用檔案上鎖的資料夾不能放雲端硬碟或外部 S3")
 	case s.S3.Enabled && s.S3.Share == h.Name:
 		return errors.New("這個資料夾正由 S3 伺服器使用，請選別的")
 	case r.Type == "s3" && c.Path == "":
@@ -322,13 +326,14 @@ type CloudState struct {
 	Up      bool   `json:"up"`
 	Waiting int    `json:"waiting"`
 	Error   string `json:"error"`
+	Login   bool   `json:"login"` // the login has ended
 }
 
 func listClouds() []CloudState {
 	s := view()
 	l := []CloudState{}
 	for _, c := range s.Clouds {
-		x := CloudState{CloudDir: c, Up: isMounted(c.dir(s)), Waiting: c.waiting(s)}
+		x := CloudState{CloudDir: c, Up: isMounted(c.dir(s)), Waiting: c.waiting(s), Login: needsLogin(c.Remote)}
 		if h := s.share(c.Share); h == nil || shareLocked(*h) {
 			x.Error = "「" + c.Share + "」已上鎖或尚未掛載，解鎖後會自動連上"
 		} else if !x.Up {

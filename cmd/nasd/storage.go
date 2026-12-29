@@ -1002,7 +1002,7 @@ func deleteVolume(name string) (*Job, error) {
 	}
 	for _, l := range s.SAN.LUNs {
 		if l.Volume == name {
-			return nil, fmt.Errorf("請先刪除 LUN「%s」", l.Name)
+			return nil, fmt.Errorf("請先刪除 LUN「%s」%s", l.Name, s.hint("san"))
 		}
 	}
 	for _, a := range s.Apps {
@@ -1012,7 +1012,7 @@ func deleteVolume(name string) (*Job, error) {
 	}
 	for _, v := range s.VMs {
 		if slices.Contains(v.vols(), name) {
-			return nil, fmt.Errorf("請先刪除虛擬機「%s」", v.Name)
+			return nil, fmt.Errorf("請先刪除虛擬機「%s」%s", v.Name, s.hint("vms"))
 		}
 	}
 	for _, h := range s.PCs {

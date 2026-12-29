@@ -11,6 +11,9 @@ import { releaseBox } from './release.js';
 import { fromSource, newsCard } from './news.js';
 import { logs } from './logs.js';
 import { editS3, testS3, s3Name } from './s3remote.js';
+import { store } from './store.js';
+import { docker } from './docker.js';
+import { clouds, drives, signIn } from './drives.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
@@ -74,7 +77,7 @@ export function menu(body, want, items) {
 const health = { healthy: ['正常', 'ok'], degraded: ['已降級', 'bad'], rebuilding: ['重建中', 'warn'], changing: ['變更中', 'warn'], failed: ['無法使用', 'bad'] };
 const useName = d => ({ free: '未使用', foreign: '有舊資料', system: '系統碟', volume: d.volume }[d.use]);
 
-function storage(body, ctx) { menu(body, [['儲存空間', b => volumes(b, ctx)], ['檢查與最佳化', b => care(b, ctx)], ['更換硬體', b => recovery(b)]]); }
+function storage(body, ctx) { menu(body, [['儲存空間', b => { volumes(b, ctx); clouds(b, ctx); }], ['檢查與最佳化', b => care(b, ctx)], ['更換硬體', b => recovery(b)]]); }
 function systemDisks(y, free, again) {
   const swap = () => {
     if (!free.length) return dialog('更換系統硬碟', [h('p', {}, '沒有可用的硬碟。請先裝上新的硬碟，至少 ' + bytes(y.need) + '。')], { cancel: '知道了' });
@@ -290,28 +293,6 @@ function services(body) {
 }
 
 // ---- S3 ----
-function s3(body, ctx) { menu(body, [['外部儲存', b => clouds(b, ctx)], ['S3 伺服器', b => s3Server(b, ctx)]]); }
-// Folders whose files are at another S3 service.
-function clouds(body, ctx) {
-  ctx.every(10000, live(body, async () => { const [c, r, s] = await Promise.all([api('clouds'), api('remotes'), api('shares')]); return { c, r, s }; }, ({ c, r, s }, again) => {
-    const link = async () => { await editRemote({ type: 's3', name: '', params: {} }, r); again(); };
-    const edit = x => {
-      const isNew = !x; x ||= { cache: 10 };
-      const from = select('from', r.remotes.map(y => [y.id, y.name]), x.remote), path = input('path', '', { list: 'cloud-buckets', placeholder: '儲存桶或儲存桶/資料夾', autocapitalize: 'off' }), list = h('datalist', { id: 'cloud-buckets' });
-      const load = async () => { list.replaceChildren(); const id = from.value; try { const l = await api('remotes/' + id + '/ls?path='); if (id === from.value) list.replaceChildren(...l.map(b => h('option', { value: b.Name }))); } catch { /* a key may not be allowed to list them */ } };
-      from.onchange = load; if (isNew) load();
-      return dialog(isNew ? '連接外部儲存' : '編輯「' + x.name + '」', [isNew && field('連線', from), isNew && field('儲存桶', path, 'S3 一定要選儲存桶，其他類型可以留空'), list, isNew && field('放在哪個共享資料夾', select('share', s.filter(y => !y.locked).map(y => [y.name, y.name])), '能用這個共享資料夾的人，就能用裡面的外部檔案'), isNew && field('顯示的資料夾名稱', input('nm', '', { required: true }), '請用新的名稱，或一個空的資料夾'),
-        field('本機快取上限（GB）', input('cache', x.cache, { type: 'number', min: 1, max: 10000, required: true }), '用過的檔案先留在 NAS，再次開啟比較快'), check('ro', '唯讀，不能從 NAS 修改或刪除', x.ro)],
-      { ok: isNew ? '連接' : '儲存', onok: f => api('clouds', isNew ? { remote: from.value, path: path.value, share: f.share.value, name: f.nm.value, cache: +f.cache.value, ro: f.ro.checked } : { id: x.id, cache: +f.cache.value, ro: f.ro.checked }) }).then(again);
-    };
-    return [head('外部儲存', r.remotes.length > 0 && s.length > 0 && btn('連接成資料夾', () => edit(), 'main'), btn('新增 S3 連線', link, r.remotes.length ? '' : 'main')),
-      !r.remotes.length ? empty('連到 Amazon S3、Cloudflare R2、MinIO 等服務後，儲存桶會變成 NAS 上的一個資料夾，也可以用來存放備份。')
-        : !s.length ? empty('請先新增一個共享資料夾，外部的檔案會顯示在裡面。')
-        : c.length ? h('div', { class: 'cards' }, c.map(x => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, x.name), tag(x.up ? '已連線' : '沒有連上', x.up ? 'ok' : 'bad')), h('div', { class: 'small break' }, (r.remotes.find(y => y.id === x.remote)?.name || '') + ' ' + x.path), h('div', { class: 'small dim break' }, '在「' + x.share + '」裡' + (x.ro ? '，唯讀' : '')), x.waiting > 0 && h('div', { class: 'small' }, x.waiting + ' 個檔案等待上傳'), !x.up && x.error && h('div', { class: 'small break' }, x.error.slice(-300)),
-          h('div', { class: 'row' }, btn('編輯', () => edit(x), 'sm'), btn('移除', () => confirmBox('移除「' + x.name + '」？', '只會移除 NAS 上的資料夾，外部的檔案不受影響。', '移除', () => del('clouds/' + x.id)).then(again), 'sm bad'))))) : empty('還沒有連接成資料夾的儲存桶。'),
-      r.remotes.length > 0 && h('p', { class: 'small dim' }, '要把 NAS 的快照備份到外部 S3，請到「備份與排程」新增「版本備份」，並選這裡的連線。')];
-  }));
-}
 function s3Server(body, ctx) {
   const again = live(body, async () => { const [s, sh, u] = await Promise.all([api('s3'), api('shares'), api('users')]); return { s, sh, u }; }, ({ s, sh, u }, again) => {
     const c = s.conf, url = (c.tls ? 'https' : 'http') + '://' + location.hostname + ':' + c.port;
@@ -404,10 +385,10 @@ function backup(body) {
     d.t.length ? h('div', { class: 'cards' }, d.t.map(t => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { class: 'break' }, t.name), !t.enabled && tag('已停用')), h('div', { class: 'small' }, taskTypes[t.type] + '，' + plan(t.schedule)), h('div', { class: 'small dim break' }, [t.shares?.join('、'), t.remote && (d.r.remotes.find(r => r.id === t.remote)?.name + ' ' + t.path), t.volume].filter(Boolean).join('；')),
       when(t.lastRun) ? h('div', { class: 'small break' }, tag(t.lastOK ? '成功' : '失敗', t.lastOK ? 'ok' : 'bad'), ' ' + when(t.lastRun), !t.lastOK && h('div', {}, t.lastMsg.slice(0, 300))) : h('div', { class: 'small dim' }, '還沒執行過'),
       h('div', { class: 'row' }, btn('立即執行', () => job(api('tasks/' + t.id + '/run', {})), 'sm'), btn('編輯', () => editTask(t, d).then(again), 'sm'), t.type === 'backup' && btn('還原', () => restore(t, d.s), 'sm'), btn('刪除', () => confirmBox('刪除「' + t.name + '」？', '已備份的資料不會刪除。' + (t.type === 'backup' ? '請先記下備份密碼，沒有密碼就無法打開那些備份。' : ''), '刪除', () => del('tasks/' + t.id)).then(again), 'sm bad'))))) : empty('還沒有工作。建議先為重要的資料夾新增每天的快照，再加一份雲端備份。')])],
-  ['遠端連線', b => live(b, () => api('remotes'), (d, again) => [head('遠端連線', btn('新增', () => dialog('選擇類型', h('div', { class: 'stack' }, d.types.map(t => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); editRemote({ type: t.id, name: '', params: {} }, d).then(again); } }, t.name)))), 'main')),
-    d.remotes.length ? table(['名稱', '類型', ''], d.remotes.map(r => tr(r.name, d.types.find(t => t.id === r.type).name + (r.type === 's3' ? '：' + s3Name(r, d) : ''), { act: [btn('測試', async () => { if (r.type === 's3') return testS3(r); await api('remotes/' + r.id + '/ls?path='); toast('連線正常'); }, 'sm'), ' ', btn('編輯', () => editRemote(r, d).then(again), 'sm'), ' ', btn('刪除', () => confirmBox('刪除「' + r.name + '」？', '遠端的資料不受影響。', '刪除', () => del('remotes/' + r.id)).then(again), 'sm bad')] }))) : empty('還沒有連線。支援 ' + d.providers.length + ' 種 S3 服務，以及 WebDAV、SFTP、SMB、Google 雲端硬碟等。')])]]);
+  ['遠端連線', b => live(b, () => api('remotes'), (d, again) => [head('遠端連線', btn('新增', () => dialog('選擇類型', h('div', { class: 'stack' }, d.types.map(t => h('button', { class: 'btn', type: 'button', style: 'text-align:left', onclick: e => { e.target.closest('dialog').close(); (drives[t.id] ? signIn(t.id) : editRemote({ type: t.id, name: '', params: {} }, d)).then(again); } }, t.name)))), 'main')),
+    d.remotes.length ? table(['名稱', '類型', ''], d.remotes.map(r => tr([r.name, d.gone.includes(r.id) && [' ', tag('要重新登入', 'bad')], r.account && h('div', { class: 'small dim break' }, r.account)], d.types.find(t => t.id === r.type).name + (r.type === 's3' ? '：' + s3Name(r, d) : ''), { act: [btn('測試', async () => { if (r.type === 's3') return testS3(r); await api('remotes/' + r.id + '/ls?path='); toast('連線正常'); }, 'sm'), ' ', drives[r.type] && [btn('重新登入', () => signIn(r.type, r).then(again), d.gone.includes(r.id) ? 'sm main' : 'sm'), ' '], btn('編輯', () => editRemote(r, d).then(again), 'sm'), ' ', btn('刪除', () => confirmBox('刪除「' + r.name + '」？', '遠端的資料不受影響。', '刪除', () => del('remotes/' + r.id)).then(again), 'sm bad')] }))) : empty('還沒有連線。支援 Google 雲端硬碟、OneDrive、Dropbox、S3、WebDAV、SFTP 和 SMB 等。')])]]);
 }
-const editRemote = (r, d) => { if (r.type === 's3') return editS3(r, d); const t = d.types.find(x => x.id === r.type); return dialog(t.name, [field('名稱', input('name_', r.name, { required: true })), t.fields.map(f => field(f.label, input('k_' + f.key, r.params[f.key] || '', { type: f.secret ? 'password' : 'text', autocomplete: f.secret ? 'new-password' : 'off', required: f.need && !(f.secret && r.id), autocapitalize: 'off' }), f.secret && r.id ? '不改請留空' : f.hint))], { ok: '儲存', onok: f => api('remotes', { id: r.id || '', type: r.type, name: f.name_.value, params: Object.fromEntries(t.fields.map(x => [x.key, f['k_' + x.key].value])) }) }); };
+const editRemote = (r, d) => { if (r.type === 's3') return editS3(r, d); if (drives[r.type]) return dialog('編輯「' + r.name + '」', field('名稱', input('name_', r.name, { required: true })), { ok: '儲存', onok: f => api('remotes', { id: r.id, type: r.type, name: f.name_.value, params: r.params }) }); const t = d.types.find(x => x.id === r.type); return dialog(t.name, [field('名稱', input('name_', r.name, { required: true })), t.fields.map(f => field(f.label, input('k_' + f.key, r.params[f.key] || '', { type: f.secret ? 'password' : 'text', autocomplete: f.secret ? 'new-password' : 'off', required: f.need && !(f.secret && r.id), autocapitalize: 'off' }), f.secret && r.id ? '不改請留空' : f.hint))], { ok: '儲存', onok: f => api('remotes', { id: r.id || '', type: r.type, name: f.name_.value, params: Object.fromEntries(t.fields.map(x => [x.key, f['k_' + x.key].value])) }) }); };
 // The fields for how often something runs, and how to read them.
 export function scheduleFields(s) {
   const time = h('div', { class: 'grid2' });
@@ -436,47 +417,6 @@ async function restore(t, sh) {
 }
 
 // ---- app center ----
-function appCenter(body, ctx) {
-  menu(body, [['應用程式', b => live(b, async () => { const [a, v, s] = await Promise.all(['apps', 'volumes', 'shares'].map(p => api(p))); return { a, v, s }; }, ({ a, v, s }, again) => [!a.docker && h('p', { class: 'note bad' }, 'Docker 沒有執行，目前不能安裝。'), head('應用程式', btn('自訂 Compose', () => dialog('自訂 Docker Compose', [field('名稱', input('n', '', { required: true, autocapitalize: 'off' })), field('儲存空間', select('v', v.map(x => [x.name, x.name]))), field('網頁連接埠（可不填）', input('port', '', { type: 'number' })), field('compose.yml', h('textarea', { name: 'c', required: true }))], { wide: true, ok: '安裝', onok: f => job(api('apps', { id: f.n.value.trim(), volume: f.v.value, port: +f.port.value || 0, compose: f.c.value })) }).then(again))),
-    h('div', { class: 'cards' }, a.apps.map(x => h('div', { class: 'card', style: 'align-content:space-between' }, h('div', { class: 'stack', style: 'gap:4px' }, h('div', { class: 'row between' }, h('h3', {}, x.name), x.installed && tag(x.running ? '執行中' : '已停止', x.running ? 'ok' : 'warn')), h('div', { class: 'small' }, x.desc), x.like && h('div', { class: 'small dim' }, '對應 ' + x.like)),
-      x.id === 'wireguard' && h('div', {}, btn('沒有對外 IP？', () => ctx.open('settings', '從外面連線'), 'sm')),
-      h('div', { class: 'row' }, !x.installed ? btn('安裝', () => { const need = a.shares[x.id] || []; if (!v.length) return dialog('還不能安裝', h('p', {}, '請先建立儲存空間。')); const names = { media: '媒體資料夾', downloads: '下載資料夾', sync: '同步資料夾', recordings: '錄影資料夾' }; return dialog('安裝 ' + x.name, [field('設定存放在', select('v', v.map(y => [y.name, y.name]))), field('連接埠', input('port', x.port, { type: 'number', required: true })), need.map(k => field(names[k] || k, select('s_' + k, s.filter(y => !y.locked).map(y => [y.name, y.name])))), need.length > 0 && !s.length && h('p', { class: 'note warn' }, '請先新增共享資料夾。')], { ok: '安裝', onok: f => job(api('apps', { id: x.id, volume: f.v.value, port: +f.port.value, shares: Object.fromEntries(need.map(k => [k, f['s_' + k].value])) })) }); }, 'main sm') : [
-        x.running && x.urlPort > 0 && h('a', { class: 'btn sm main', style: 'text-decoration:none', target: '_blank', rel: 'noopener', href: x.scheme + '://' + location.hostname + ':' + x.urlPort }, '開啟'), btn(x.running ? '停止' : '啟動', () => job(api('apps/' + x.id + '/' + (x.running ? 'stop' : 'start'), {})), 'sm'), btn('更新', () => job(api('apps/' + x.id + '/update', {})), 'sm'), btn('編輯部署', () => editCompose(x.id), 'sm'), btn(x.gpu ? '停用顯示卡' : '使用顯示卡', () => confirmBox(x.gpu ? '停用顯示卡？' : '讓 ' + x.name + ' 使用顯示卡？', '應用程式會重新啟動。' + (x.gpu ? '' : '轉檔或 AI 辨識也要在應用程式自己的設定裡開啟硬體加速。'), x.gpu ? '停用' : '使用', () => job(api('apps/' + x.id + '/gpu', { on: !x.gpu }))), 'sm'), btn('移除', () => confirmBox('移除 ' + x.name + '？', '程式會移除，設定和資料會留在儲存空間的 .apps 資料夾。', '移除', () => job(api('apps/' + x.id + '/remove', {}))), 'sm bad')]))))])],
-  ['容器', containers], ['映像檔', images]]);
-}
-async function containers(b) {
-  const vols = () => api('volumes'), stats = {};
-  const again = live(b, () => api('containers'), (l, again) => [head('容器', btn('新增容器', async () => newContainer(await vols(), await api('shares')).then(again), 'main')), l.length ? table(['名稱', '狀態', '處理器／記憶體', ''], l.map(c => { const p = /com\.docker\.compose\.project=nas-([a-z0-9_-]+)/.exec(c.labels || '')?.[1], run = c.state === 'running', s = h('span', { class: 'small num' }, stats[c.id] || ''); s.dataset.id = c.id;
-    return tr([h('b', { class: 'break' }, c.name), h('div', { class: 'small dim break' }, c.image)], [tag(run ? '執行中' : c.state === 'exited' ? '已停止' : c.state, run ? 'ok' : c.state === 'restarting' ? 'bad' : ''), h('div', { class: 'small dim' }, c.ports)], s, { act: [p && btn('編輯部署', () => editCompose(p), 'sm'), ' ', btn('記錄', async () => { const r = await api('containers/' + c.id + '/logs', {}); dialog(c.name, h('pre', {}, r.text || '沒有記錄'), { wide: true }); }, 'sm'), ' ', run && btn('執行指令', () => execIn(c), 'sm'), ' ', btn(run ? '停止' : '啟動', async () => { await api('containers/' + c.id + '/' + (run ? 'stop' : 'start'), {}); again(); }, 'sm'), ' ', run && btn('重新啟動', async () => { await api('containers/' + c.id + '/restart', {}); again(); }, 'sm'), !run && !p && btn('刪除', () => confirmBox('刪除容器 ' + c.name + '？', '容器內沒有存到資料夾的內容會消失。', '刪除', () => api('containers/' + c.id + '/remove', {})).then(again), 'sm bad')] }); })) : empty('沒有容器。')]);
-  const load = async () => { try { for (const x of await api('containers/stats')) { stats[x.ID] = x.CPUPerc + '／' + x.MemUsage.split(' / ')[0]; const e = b.querySelector('[data-id="' + x.ID + '"]'); if (e) e.textContent = stats[x.ID]; } } catch {} if (b.isConnected && b.contains(box)) setTimeout(load, 8000); }, box = b.firstChild;
-  setTimeout(load, 500);
-}
-async function editCompose(id) {
-  const r = await api('apps/' + id + '/compose');
-  return dialog('編輯部署：' + id, [h('p', { class: 'small dim' }, '儲存後會重新部署。新設定無法啟動時，會自動改回原本的設定。'), h('textarea', { name: 'c', style: 'min-height:46vh', spellcheck: 'false', 'aria-label': 'compose.yml' }, r.text)], { wide: true, ok: '儲存並部署', onok: f => job(api('apps/' + id + '/compose', { text: f.c.value }, 'PUT')) });
-}
-function newContainer(vols, sh) {
-  if (!vols.length) return dialog('還不能部署', h('p', {}, '請先建立儲存空間。'));
-  const rows = (add, cells) => { const box = h('div', { class: 'stack' }); return [box, btn(add, () => { const e = h('div', { class: 'row it' }, cells(), btn('移除', () => e.remove(), 'sm')); box.append(e); }, 'sm')]; };
-  const n = (name, ph, st, a = {}) => input(name, '', { placeholder: ph, 'aria-label': ph, style: 'flex:' + (st || 1) + ';min-width:90px;width:auto', ...a });
-  const ports = rows('加入連接埠', () => [n('ph', 'NAS 埠', 1, { type: 'number', required: true }), n('pc', '容器埠', 1, { type: 'number', required: true }), select('pp', [['tcp', 'TCP'], ['udp', 'UDP']], 'tcp', { style: 'width:auto', 'aria-label': '協定' })]);
-  const mounts = rows('加入資料夾', () => [select('ms', [['', '新的私人資料夾'], ...sh.filter(x => !x.locked).map(x => [x.name, x.name])], '', { style: 'flex:1;width:auto', 'aria-label': 'NAS 資料夾' }), n('mp', '容器內路徑，例如 /data', 1.4, { required: true }), h('label', { class: 'c' }, h('input', { type: 'checkbox', name: 'mr' }), '唯讀')]);
-  const env = rows('加入環境變數', () => [n('ek', '名稱', 1, { required: true }), n('ev', '值', 1.5)]);
-  const get = (box, fn) => [...box.querySelectorAll('.it')].map(e => fn(k => e.querySelector('[name=' + k + ']')));
-  return dialog('新增容器', [h('div', { class: 'grid2' }, field('名稱', input('nm', '', { required: true, autocapitalize: 'off' })), field('映像檔', input('im', '', { required: true, autocapitalize: 'off', placeholder: 'nginx:latest' }))), h('div', { class: 'grid2' }, field('設定存放在', select('v', vols.map(x => [x.name, x.name]))), field('重新啟動', select('re', [['unless-stopped', '除非手動停止'], ['always', '一律'], ['on-failure', '失敗時'], ['no', '不要']], 'unless-stopped'))),
-    h('span', { class: 'lab' }, '連接埠'), ports, h('span', { class: 'lab' }, '資料夾'), mounts, h('span', { class: 'lab' }, '環境變數'), env, h('details', {}, h('summary', {}, '進階'), h('div', { class: 'stack', style: 'margin-top:10px' }, check('hn', '直接使用 NAS 的網路（不用設定連接埠）', false), h('div', { class: 'grid2' }, field('記憶體上限（MB）', input('mm', '', { type: 'number', min: 6 })), field('處理器上限（核心）', input('cp', '', { placeholder: '1.5' }))), field('啟動指令', input('cm', ''))))],
-  { wide: true, ok: '部署', onok: f => job(api('containers', { name: f.nm.value.trim(), image: f.im.value.trim(), volume: f.v.value, restart: f.re.value, hostNet: f.hn.checked, memMB: +f.mm.value || 0, cpus: f.cp.value.trim(), command: f.cm.value, ports: get(ports[0], q => ({ host: +q('ph').value, container: +q('pc').value, proto: q('pp').value })), mounts: get(mounts[0], q => ({ share: q('ms').value, path: q('mp').value.trim(), ro: q('mr').checked })), env: get(env[0], q => ({ key: q('ek').value.trim(), val: q('ev').value })) })) });
-}
-// Commands run inside the container only, one at a time.
-function execIn(c) {
-  const out = h('pre', { style: 'min-height:8em' }, ''), i = input('cmd', '', { autocapitalize: 'off', autocomplete: 'off', placeholder: 'ls /', 'aria-label': '指令' });
-  const go = act(async () => { const q = i.value; if (!q.trim()) return; out.textContent += '$ ' + q + '\n'; i.value = ''; const r = await api('containers/' + c.id + '/exec', { cmd: q }); out.textContent += r.text + (r.text && !r.text.endsWith('\n') ? '\n' : ''); out.scrollTop = 1e9; });
-  i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
-  return dialog('在 ' + c.name + ' 執行指令', [h('p', { class: 'small dim' }, '只在容器內執行，影響不到 NAS 系統。每個指令最多 2 分鐘，不能執行需要互動的程式。'), out, h('div', { class: 'row' }, i, btn('執行', go, 'main'))], { wide: true });
-}
-const images = b => live(b, () => api('images'), (l, again) => [head('映像檔', btn('下載', () => dialog('下載映像檔', field('名稱', input('i', '', { required: true, autocapitalize: 'off', placeholder: 'nginx:latest' })), { ok: '下載', onok: f => job(api('images', { image: f.i.value })) }), 'main'), btn('清除沒用到的', () => confirmBox('清除沒用到的映像檔？', '沒有任何容器使用的映像檔會刪除，需要時會再下載。', '清除', async () => { const r = await api('images/prune', {}); toast(r.text || '已清除'); }).then(again))),
-  l.length ? table(['名稱', '大小', ''], l.map(i => tr([h('b', { class: 'break' }, i.Repository), ' ', h('span', { class: 'dim' }, i.Tag), h('div', { class: 'small dim' }, i.CreatedSince)], i.Size, { act: btn('刪除', async () => { await del('images/' + i.ID); again(); }, 'sm bad') }))) : empty('沒有映像檔。')]);
-
 // ---- monitor ----
 function chart(title, l, series, fmt, top, foot) {
   const mx = top || Math.max(1, ...series.flatMap(s => l.map(x => x[s.k]))) * 1.1, n = Math.max(2, l.length), ns = 'http://www.w3.org/2000/svg';
@@ -593,12 +533,14 @@ export const apps = [
   { id: 'shares', name: '共享資料夾', icon: 'share', color: '#94521a', admin: true, area: 'shares', render: shares },
   { id: 'users', name: '使用者', icon: 'users', color: '#3a5a99', admin: true, area: 'users', render: users },
   { id: 'services', name: '檔案服務', icon: 'net', color: '#4b6b2f', admin: true, width: 720, render: services },
-  { id: 's3', name: 'S3 儲存', icon: 'bucket', color: '#a8432b', admin: true, render: s3 },
-  { id: 'san', name: '區塊儲存', icon: 'san', color: '#7a5c12', admin: true, render: san },
+  { id: 's3', mod: true, name: 'S3 伺服器', icon: 'bucket', color: '#a8432b', admin: true, render: s3Server },
+  { id: 'san', mod: true, name: '區塊儲存', icon: 'san', color: '#7a5c12', admin: true, render: san },
   { id: 'backup', name: '備份與排程', icon: 'backup', color: '#6a4a94', admin: true, render: backup },
-  { id: 'apps', name: '應用中心', icon: 'apps', color: '#9a3b63', admin: true, width: 980, render: appCenter },
-  { id: 'vms', name: '虛擬機', icon: 'vm', color: '#2f6b6f', admin: true, width: 980, render: machines },
-  { id: 'fns', name: '無伺服器', icon: 'fn', color: '#5a4fa3', admin: true, width: 980, render: functions },
+  { id: 'apps', name: '應用商店', icon: 'store', color: '#b03a6b', admin: true, width: 980, render: store },
+  { id: 'docker', mod: true, name: 'Docker 容器', icon: 'box', color: '#2b62a8', admin: true, width: 980, render: docker },
+  { id: 'tail', mod: true, name: 'Tailscale', icon: 'route', color: '#3d4a5c', admin: true, width: 760, render: remote },
+  { id: 'vms', mod: true, name: '虛擬機', icon: 'vm', color: '#2f6b6f', admin: true, width: 980, render: machines },
+  { id: 'fns', mod: true, name: '無伺服器', icon: 'fn', color: '#5a4fa3', admin: true, width: 980, render: functions },
   { id: 'monitor', name: '系統監控', icon: 'chart', color: '#1f6f8b', admin: true, area: 'monitor', render: monitor },
   { id: 'logs', name: '記錄', icon: 'log', color: '#5c6166', admin: true, area: 'monitor', render: logs },
   { id: 'power', name: '定時開關機', icon: 'power', color: '#8a3b3b', admin: true, width: 640, render: schedule },

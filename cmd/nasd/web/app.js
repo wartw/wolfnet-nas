@@ -2,9 +2,12 @@ import { menuAt, dialog, confirmBox, h, api, act, icon, input, field, check, toa
 import { apps } from './views.js';
 import { files } from './files.js';
 import { guide } from './guide.js';
-import { liveCard } from './live.js';
-import { dock } from './widget.js';
-import { arrange, merge, sender, sortable } from './icons.js';
+import { merge, sender, sortable } from './icons.js';
+import { launch, programs } from './programs.js';
+import { before, board, kindsFor } from './widgets.js';
+import { latest, volsOf } from './feed.js';
+import { appURL, remove } from './store.js';
+import { look } from './catalog.js';
 import { releaseChip } from './release.js';
 import { allNews, newsWatch } from './news.js';
 import { signedIn, cancelAll, left } from './uploads.js';
@@ -16,7 +19,7 @@ let me = null, host = 'NAS';
 async function boot() {
   let r;
   try { r = await api('hello'); } catch (e) { root.replaceChildren(h('div', { class: 'gate' }, h('form', {}, h('h1', {}, '連不上 NAS'), h('p', {}, e.message), h('button', { class: 'btn main' }, '再試一次')))); return; }
-  host = r.host; document.title = host; me = r.user; if (me) { me.manage = r.manage; me.files = r.files; me.guide = r.guide; me.icons = r.icons || []; }
+  host = r.host; document.title = host; me = r.user; if (me) { me.manage = r.manage; me.files = r.files; me.guide = r.guide; me.desk = r.desk; me.mods = r.mods || []; me.apps = r.apps || []; }
   if (r.setup) setup(); else if (!me) login(); else { desk(); ear?.abort(); if (!hearing) { hearing = true; hear().finally(() => { hearing = false; }); } if (me.guide) guide(me); }
 }
 document.addEventListener('signed-out', () => { if (me) { me = null; wins.clear(); login('登入已過期，請重新登入' + (left() ? '。上傳會在登入後自動接著傳' : '')); } });
@@ -57,7 +60,7 @@ function login(text) {
 
 // ---- windows ----
 const wins = new Map();
-let z = 1, area, tabs, sorted, bar, ear = null, hearing = false;
+let z = 1, passing = 0, area, tabs, bar, ear = null, hearing = false;
 
 // Tells every open window at once when something on the NAS changed.
 async function hear() {
@@ -79,22 +82,110 @@ async function hear() {
   }
 }
 
-const icons = () => [...(me.files ? [files] : []), ...apps].filter(a => me.admin || !a.admin || me.manage.includes(a.area) || a.id === 'vms' && me.vms);
-const keepOrder = sender(ids => api('me/icons', { icons: ids }), e => toast('圖示的順序沒有存起來：' + e.message, true));
+// ---- the home page ----
+const phone = () => matchMedia('(max-width:720px)').matches;
+const failed = what => e => toast(what + '沒有存起來：' + e.message, true);
+const keepHome = sender(home => api('me/desk', { home }), failed('首頁的圖示')), keepWidgets = sender(widgets => api('me/desk', { widgets }), failed('小工具'));
+const HOME = ['files', 'storage', 'shares', 'apps', 'settings'];
+let home, wid, drawer = null, shop = [];
+
+// Every program that this person may use and that is there.
+const icons = () => [...(me.files ? [files] : []), ...apps.filter(a => !a.mod || me.mods.includes(a.id)).filter(a => me.admin || !a.admin || me.manage.includes(a.area) || a.id === 'vms' && me.vms),
+  ...me.apps.map(a => ({ ...look(a.id), ...a, docker: true }))];
+const stopped = id => shop.some(x => x.id === id && !x.module && x.installed && !x.running);
+const pinned = id => me.desk.home.includes(id);
+function pin(id, on) { me.desk.home = on ? [...me.desk.home.filter(x => x !== id), id] : me.desk.home.filter(x => x !== id); keepHome(me.desk.home); place(); }
+// Puts the icons that were chosen on the home page.
+function place() {
+  const l = icons(), said = home.querySelector('.said');
+  home.querySelectorAll('.launch:not(.fixed)').forEach(e => e.remove());
+  for (const id of me.desk.home) { const a = l.find(x => x.id === id); if (a) said.before(launch(a, () => start(a.id), '拖動換位置（觸控要先按住），按右鍵或長按看選項')); }
+  wid.layout();
+}
+// A program in Docker has its own page; the others open a window here.
+function start(id) {
+  const a = icons().find(x => x.id === id);
+  if (!a) return;
+  if (!a.docker) return open(a);
+  if (stopped(id)) { toast(a.name + ' 已停止，請先啟動', true); return show('apps', 'mine'); }
+  if (!a.port) return show('docker', '自訂 Compose');
+  window.open(appURL(a), '_blank', 'noopener');
+}
+function show(id, page) {
+  const a = icons().find(x => x.id === id);
+  if (!a) { if (me.admin) show('apps'); return; }
+  if (a.docker) return start(id);
+  if (page) close(id);
+  open(a, page);
+}
+function iconMenu(id, x, y) {
+  const a = icons().find(v => v.id === id), it = shop.find(v => v.id === id && v.installed);
+  if (!a) return;
+  menuAt(x, y, [['開啟', () => { drawer?.close('open'); start(id); }], pinned(id) ? ['從首頁移除', () => { pin(id, false); drawer?.draw(); toast('已從首頁移除，在「全部程式」裡還找得到'); }] : ['加到首頁', () => { pin(id, true); drawer?.draw(); }],
+    me.admin && it && null, me.admin && it && ['解除安裝', () => remove(it), 'bad']].filter(v => v !== false && v !== undefined), a.name);
+}
+const kinds = () => kindsFor(me, volsOf(latest() || {}).map(v => v.name));
+function all(tab, edit) {
+  drawer?.close('open');
+  if (phone() && !history.state?.drawer) history.pushState({ drawer: true }, '');
+  drawer = programs(area, { all: icons, pinned, pin, stopped, menu: iconMenu, open: a => start(a.id), store: me.admin && (() => show('apps')), more: () => shop.filter(x => !x.installed).map(x => ({ ...look(x.id), ...x })), wid, kinds,
+    closed: why => { drawer = null; if (!why && history.state?.drawer) { passing++; history.back(); } } }, tab, edit);
+  if (me.admin) stock();
+}
+// What the store knows about each program: whether it runs, and what else there is.
+async function stock() { try { shop = await api('store'); drawer?.draw(); } catch { /* the store says why */ } }
+// Something was installed or removed, here or by somebody else.
+async function refresh() {
+  if (!me) return;
+  try {
+    const r = await api('hello'), was = JSON.stringify([me.mods, me.apps, me.vms, me.files, me.manage, me.desk.home]);
+    if (!r.user || !me) return;
+    Object.assign(me, r.user, { manage: r.manage, files: r.files, vms: r.vms, mods: r.mods || [], apps: r.apps || [] });
+    if (!document.querySelector('.home.sorting')) me.desk.home = r.desk.home;
+    if (was === JSON.stringify([me.mods, me.apps, me.vms, me.files, me.manage, me.desk.home])) return;
+    const l = icons();
+    for (const id of [...wins.keys()]) if (!l.some(a => a.id === id)) close(id);
+    place(); drawer?.draw();
+  } catch { /* next time */ }
+}
+document.addEventListener('nas-changed', refresh);
+document.addEventListener('job-done', () => { refresh(); if (me?.admin) stock(); });
 
 function desk() {
   tabs = h('div', { class: 'tabs' });
-  const home = h('div', { class: 'home' }, arrange(icons(), me.icons).map(a =>
-    h('button', { class: 'launch', 'data-id': a.id, title: '拖動可以換位置（觸控要先按住），或按 Shift 加方向鍵', onclick: () => open(a) }, h('span', { class: 'tile', style: 'background:' + a.color }, icon(a.icon)), a.name)));
-  if (me.admin || me.manage.includes('monitor')) home.prepend(dock(liveCard(() => open(app('monitor'))), home, me.name));
-  sorted = sortable(home, ids => { me.icons = merge(me.icons, ids); keepOrder(me.icons); });
+  home = h('div', { class: 'home' });
+  drawer = null;
+  if (!me.desk.widgets) {
+    const w = before(me.name), monitor = me.admin || me.manage.includes('monitor');
+    me.desk.widgets = monitor ? [w] : [];
+    if (monitor && localStorage.getItem('nas-live:' + me.name)) keepWidgets([w]); // its place in this browser now holds everywhere
+  }
+  sortable(home, ids => { me.desk.home = merge(me.desk.home, ids); keepHome(me.desk.home); });
+  home.append(h('button', { class: 'launch fixed', type: 'button', onclick: () => all() }, h('span', { class: 'tile ghosty' }, icon('grid')), h('span', { class: 'lname' }, '全部程式'))); // after everything that can be sorted
+  wid = board(home, { me, kinds, save: keepWidgets, open: id => show(id), gallery: () => all('widgets') });
+  home.addEventListener('held', e => iconMenu(e.detail.el.dataset.id, e.detail.x, e.detail.y));
+  home.addEventListener('contextmenu', e => {
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    const el = e.target.closest('.launch'), r = el?.getBoundingClientRect(), x = e.clientX || r?.left || 0, y = e.clientY || r?.bottom || 0;
+    if (!el) menuAt(x, y, [['加入小工具', () => all('widgets')], ['加入程式', () => all('apps', true)]]); else if (!el.matches('.fixed')) iconMenu(el.dataset.id, x, y);
+  });
   area = h('div', { class: 'area' }, home);
   bar = uploadBar({ go: dir => { close('files'); open(files, dir); }, resized: () => makeRoom() });
   root.replaceChildren(h('div', { class: 'desk' },
-    h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), tabs, bar.chip, me.admin && releaseChip(() => { close('settings'); open(app('settings'), '更新'); }), h('span', { class: 'small' }, me.name)), area, bar.strip));
+    h('div', { class: 'top' }, h('button', { class: 'nasmenu', 'aria-haspopup': 'menu', title: '主選單', onclick: e => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.left, b.bottom + 4, mainMenu()); } }, h('img', { src: 'icon.svg', alt: '' }), h('b', {}, host)), h('button', { class: 'gridb', title: '全部程式', 'aria-label': '全部程式', onclick: () => drawer ? drawer.close() : all() }, icon('grid')), tabs, bar.chip, me.admin && releaseChip(() => { close('settings'); open(app('settings'), '更新'); }), h('span', { class: 'small' }, me.name)), area, bar.strip));
+  place();
+  if (me.admin) stock();
+  if (!me.desk.told) { const x = h('div', { class: 'hint' }, h('span', {}, '首頁只放常用的。其他都在「全部程式」，可以自己加到首頁。'), h('button', { type: 'button', onclick: () => { me.desk.told = true; x.remove(); api('me/desk', { told: true }).catch(() => {}); } }, '知道了')); area.append(x); }
   newsWatch(home, () => { close('settings'); open(app('settings'), '更新'); });
   signedIn(me.name);
 }
+const reset = () => confirmBox('首頁恢復預設？', '首頁只留下最常用的圖示和系統總覽。程式和資料都不會改變。', '恢復', () => {
+  me.desk.home = me.admin ? [...HOME] : icons().map(a => a.id); keepHome(me.desk.home); place();
+  for (const w of [...me.desk.widgets]) wid.drop(w.id);
+  if (kinds().some(k => k.id === 'live')) wid.add('live');
+  drawer?.draw();
+});
 
 const app = id => apps.find(a => a.id === id);
 const logout = async () => {
@@ -109,7 +200,7 @@ function mainMenu() {
     bar.entry(), null,
     me.admin && ['關於這台 NAS', about], me.admin && ['設定引導', () => guide(me)], null,
     ['我的帳號', to('我的帳號')], me.admin && ['設定', () => open(app('settings'))], me.admin && ['檢查更新', to('更新')], ['版本更新說明', allNews], me.admin && ['定時開關機', () => open(app('power'))], null,
-    me.icons.length > 0 && ['桌面圖示恢復預設順序', () => { me.icons = []; sorted(icons().map(a => a.id)); keepOrder([]); }], null,
+    ['全部程式', () => all()], ['小工具', () => all('widgets')], ['首頁恢復預設', reset], null,
     wins.size > 0 && ['縮小所有視窗', () => { for (const w of wins.values()) { w.el.hidden = true; w.el.style.display = 'none'; } mark(); }], wins.size > 0 && ['關閉所有視窗', () => [...wins.keys()].forEach(id => close(id, true))], null,
     me.admin && ['重新開機', () => confirmBox('重新開機？', cut + '所有連線會中斷幾分鐘，執行中的虛擬機和應用程式也會重新啟動。', '重新開機', async () => { await api('power', { action: 'reboot' }); away('NAS 正在重新開機', true); })],
     me.admin && ['關機', () => confirmBox('關機？', cut + '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', async () => { await api('power', { action: 'poweroff' }); away('NAS 正在關機'); }), 'bad'],
@@ -131,6 +222,7 @@ async function away(text, back) {
 }
 
 export function open(a, arg) {
+  drawer?.close('open');
   let w = wins.get(a.id);
   if (!w) {
     const body = h('div', { class: 'body' });
@@ -149,17 +241,17 @@ export function open(a, arg) {
     w.tab = h('button', { onclick: () => front(w) }, a.name);
     tabs.append(w.tab);
     wins.set(a.id, w);
-    if (matchMedia('(max-width:720px)').matches) history.pushState({ app: a.id }, '');
-    a.render(body, { me, arg, guide: () => guide(me), open: (id, page) => { if (page) close(id); open(app(id), page); }, every: (ms, fn) => w.timers.push(setInterval(() => { if (!el.hidden && !document.hidden) fn('quiet'); }, ms)), alive: () => w.alive });
+    if (phone()) history[history.state?.drawer ? 'replaceState' : 'pushState']({ app: a.id }, '');
+    a.render(body, { me, arg, guide: () => guide(me), open: show, every: (ms, fn) => w.timers.push(setInterval(() => { if (!el.hidden && !document.hidden) fn('quiet'); }, ms)), alive: () => w.alive });
   }
   front(w);
 }
-function front(w) { w.el.hidden = false; w.el.style.display = ''; w.el.style.zIndex = ++z; mark(w); }
+function front(w) { drawer?.close('open'); w.el.hidden = false; w.el.style.display = ''; w.el.style.zIndex = ++z; mark(w); }
 // The strip with the uploads takes some room at the bottom. The windows that
 // reach into it make way, and go back when it is gone.
 function makeRoom() {
   const H = area.clientHeight, room = bar.strip.offsetHeight;
-  if (!H || matchMedia('(max-width:720px)').matches) return;
+  if (!H || phone()) return;
   for (const w of wins.values()) {
     const s = w.el.style, top = parseFloat(s.top), height = parseFloat(s.height);
     if (!room) { if (w.was && s.top === w.now[0] && s.height === w.now[1]) [s.top, s.height] = w.was; w.was = null; continue; }
@@ -174,9 +266,14 @@ function mark(on) { for (const w of wins.values()) w.tab.classList.toggle('on', 
 function close(id, viaBack) {
   const w = wins.get(id); if (!w) return;
   w.alive = false; w.timers.forEach(clearInterval); w.el.remove(); w.tab.remove(); wins.delete(id);
-  if (!viaBack && history.state?.app === id) history.back();
+  if (!viaBack && history.state?.app === id) { passing++; history.back(); }
 }
-addEventListener('popstate', () => { const top = [...wins.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0]; if (top && matchMedia('(max-width:720px)').matches) close(top.app.id, true); });
+addEventListener('popstate', () => {
+  if (passing) { passing--; return; } // our own step back, after something was closed
+  if (drawer) return drawer.close('back');
+  const top = [...wins.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+  if (top && phone()) close(top.app.id, true);
+});
 
 function drag(bar, el) {
   bar.addEventListener('pointerdown', e => {

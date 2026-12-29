@@ -305,7 +305,7 @@ func TestAppTemplates(t *testing.T) {
 			t.Errorf("%s: header incomplete", e.Name())
 		}
 	}
-	if _, err := renderApp("{{share:media}}", AppReq{}, State{}, "1", "1"); err == nil {
+	if _, err := renderApp("{{share:media}}", AppReq{}, State{}, "1", "1", ""); err == nil {
 		t.Error("missing folder accepted")
 	}
 }
@@ -454,29 +454,29 @@ func TestIconOrder(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w.Code, w.Body.String()
 	}
-	if c, b := ask("amy", "POST", "/api/me/icons", `{"icons":["settings","s3","files"]}`); c != 200 {
+	if c, b := ask("amy", "POST", "/api/me/desk", `{"home":["settings","s3","files"],"widgets":[{"id":"cpu","x":2,"y":0,"w":2,"h":1}]}`); c != 200 {
+		t.Fatal(c, b)
+	}
+	if c, b := ask("amy", "POST", "/api/me/desk", `{"told":true}`); c != 200 { // leaves the rest alone
 		t.Fatal(c, b)
 	}
 	loadState() // as after a restart
-	if _, b := ask("amy", "GET", "/api/hello", ""); !strings.Contains(b, `"icons":["settings","s3","files"]`) {
-		t.Error("the order is gone: " + b)
+	if _, b := ask("amy", "GET", "/api/hello", ""); !strings.Contains(b, `"desk":{"home":["settings","s3","files"],"widgets":[{"id":"cpu","x":2,"y":0,"w":2,"h":1,"p":0}],"told":true}`) {
+		t.Error("the home page is gone: " + b)
 	}
-	if _, b := ask("bob", "GET", "/api/hello", ""); !strings.Contains(b, `"icons":null`) {
-		t.Error("the order of someone else: " + b)
+	if _, b := ask("bob", "GET", "/api/hello", ""); !strings.Contains(b, `"widgets":null,"told":false`) {
+		t.Error("the home page of someone else: " + b)
 	}
 	many := `"a0"`
 	for i := 1; i <= 100; i++ {
 		many += fmt.Sprintf(`,"a%d"`, i)
 	}
 	for _, x := range []string{`"a","a"`, `"<b>"`, `""`, many} {
-		if c, _ := ask("amy", "POST", "/api/me/icons", `{"icons":[`+x+`]}`); c != 400 {
+		if c, _ := ask("amy", "POST", "/api/me/desk", `{"home":[`+x+`]}`); c != 400 {
 			t.Errorf("accepted %.40s", x)
 		}
 	}
-	if u := publicUser(view().Users[0]); u.Icons != nil {
-		t.Error("the list of users shows the order")
-	}
-	if c, _ := ask("amy", "POST", "/api/me/icons", `{"icons":[]}`); c != 200 || len(view().Users[0].Icons) > 0 {
-		t.Error("not back to the usual order")
+	if c, _ := ask("amy", "GET", "/api/store", ""); c != 403 {
+		t.Error("the store is for administrators, but it answered ", c)
 	}
 }

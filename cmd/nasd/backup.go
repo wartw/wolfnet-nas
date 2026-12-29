@@ -30,8 +30,6 @@ type remoteType struct {
 	Fields []field `json:"fields"`
 }
 
-var oauthHint = "在有瀏覽器的電腦上執行 rclone authorize，再把得到的整段 JSON 貼上"
-
 var remoteTypes = []remoteType{
 	{"s3", "S3 相容儲存", []field{
 		{"provider", "服務商", "", false, true}, {"endpoint", "端點網址", "AWS 可留空", false, false}, {"region", "區域", "例如 ap-northeast-1", false, false},
@@ -42,9 +40,9 @@ var remoteTypes = []remoteType{
 	{"ftp", "FTP", []field{{"host", "主機", "", false, true}, {"user", "帳號", "", false, true}, {"pass", "密碼", "", true, true}}},
 	{"b2", "Backblaze B2（原生）", []field{{"account", "Key ID", "", false, true}, {"key", "Application Key", "", true, true}}},
 	{"azureblob", "Azure Blob", []field{{"account", "帳戶名稱", "", false, true}, {"key", "金鑰", "", true, true}}},
-	{"drive", "Google 雲端硬碟", []field{{"token", "授權碼", oauthHint + "（rclone authorize drive）", true, true}}},
-	{"onedrive", "OneDrive", []field{{"token", "授權碼", oauthHint + "（rclone authorize onedrive）", true, true}, {"drive_id", "Drive ID", "", false, true}, {"drive_type", "Drive 類型", "personal 或 business", false, true}}},
-	{"dropbox", "Dropbox", []field{{"token", "授權碼", oauthHint + "（rclone authorize dropbox）", true, true}}},
+	{"drive", "Google 雲端硬碟", []field{{"client_id", "用戶端 ID", "", false, false}, {"client_secret", "用戶端密鑰", "", true, false}, {"token", "授權碼", "", true, true}}},
+	{"onedrive", "OneDrive", []field{{"token", "授權碼", "", true, true}, {"drive_id", "Drive ID", "", false, true}, {"drive_type", "Drive 類型", "personal 或 business", false, true}}},
+	{"dropbox", "Dropbox", []field{{"token", "授權碼", "", true, true}}},
 }
 
 func findRemoteType(id string) *remoteType {
@@ -92,7 +90,7 @@ func providers() []map[string]string {
 	return r
 }
 
-const rcloneConf = "/var/lib/nasd/rclone.conf"
+var rcloneConf = "/var/lib/nasd/rclone.conf"
 
 func saveRemote(r Remote) error {
 	t := findRemoteType(r.Type)
@@ -111,7 +109,10 @@ func saveRemote(r Remote) error {
 	if err != nil {
 		return err
 	}
-	r.Params = p
+	r.Params, r.Account = p, ""
+	if old != nil {
+		r.Account = old.Account
+	}
 	if old == nil {
 		r.ID = "r" + randID(6)
 	}

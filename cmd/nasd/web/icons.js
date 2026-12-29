@@ -5,11 +5,6 @@ import { h } from './core.js';
 
 const HOLD = 400, EDGE = 44;
 
-// Icons that were never sorted, such as those of a new version, come last.
-export function arrange(list, saved) {
-  const at = a => { const i = saved.indexOf(a.id); return i < 0 ? saved.length : i; };
-  return [...list].sort((a, b) => at(a) - at(b));
-}
 // Icons that this person cannot see at the moment keep their place.
 export function merge(saved, shown) {
   const next = [...shown];
@@ -17,7 +12,7 @@ export function merge(saved, shown) {
 }
 
 export function sortable(home, changed) {
-  const all = () => [...home.querySelectorAll('.launch')], ids = () => all().map(e => e.dataset.id);
+  const all = () => [...home.querySelectorAll('.launch:not(.fixed)')], ids = () => all().map(e => e.dataset.id);
   const calm = matchMedia('(prefers-reduced-motion:reduce)');
   const said = h('span', { class: 'said', 'aria-live': 'polite' });
   let press = null, skip = false;
@@ -81,6 +76,8 @@ export function sortable(home, changed) {
     p.el.style.transform = '';
     if (!keep) shift(() => order(p.before));
     else if (!calm.matches) p.el.animate?.([{ transform: from }, { transform: 'none' }], { duration: 120, easing: 'ease-out' });
+    // A finger that held an icon and let go in place asks for its menu.
+    if (keep && p.touch && Math.hypot(p.x - p.x0, p.y - p.y0) < 10) home.dispatchEvent(new CustomEvent('held', { detail: p }));
     if (keep && p.before.some((e, i) => e !== all()[i])) changed(ids());
   }
   const mine = f => e => { if (press && e.pointerId === press.id) f(e); };
@@ -99,7 +96,7 @@ export function sortable(home, changed) {
   home.addEventListener('pointerdown', e => {
     if (press) return;
     skip = false;
-    const el = e.target.closest('.launch');
+    const el = e.target.closest('.launch:not(.fixed)');
     if (!el || e.button) return;
     const r = home.getBoundingClientRect(), touch = e.pointerType !== 'mouse';
     press = { el, touch, id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, dx: e.clientX - r.left + home.scrollLeft - el.offsetLeft, dy: e.clientY - r.top + home.scrollTop - el.offsetTop };
@@ -114,7 +111,7 @@ export function sortable(home, changed) {
 
   // ---- keyboard ----
   home.addEventListener('keydown', e => {
-    const el = e.target.closest('.launch'), way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    const el = e.target.closest('.launch:not(.fixed)'), way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (!el || !way || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || press) return;
     e.preventDefault();
     const a = all(), i = a.indexOf(el);

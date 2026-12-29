@@ -342,7 +342,7 @@ func deleteShare(name string) error {
 		return errors.New("裡面有外部資料夾「" + l[0].Name + "」，請先移除它")
 	}
 	if n := s.fnUsing(name); n != "" {
-		return errors.New("函式「" + n + "」正在使用這個資料夾，請先刪除它或改用別的資料夾")
+		return errors.New("函式「" + n + "」正在使用這個資料夾，請先刪除它或改用別的資料夾" + s.hint("fns"))
 	}
 	if err := liveShare(*h); err != nil {
 		return err

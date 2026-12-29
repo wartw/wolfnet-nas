@@ -265,6 +265,7 @@ func (s *State) renameUser(from, to string) {
 	for i := range s.VMs {
 		renameIn(s.VMs[i].Users, from, to)
 	}
+	renameDesk(s, from, to)
 	if t, ok := s.Guard.Blocked[from]; ok {
 		delete(s.Guard.Blocked, from)
 		s.Guard.Blocked[to] = t

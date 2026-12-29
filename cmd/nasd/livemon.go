@@ -23,6 +23,7 @@ var liveViewers atomic.Int32
 type liveSample struct {
 	T      int64      `json:"t"` // milliseconds
 	CPU    float64    `json:"cpu"`
+	Cores  []int      `json:"cores"` // each in percent
 	Mem    int64      `json:"mem"`
 	Of     int64      `json:"of"`
 	Swap   int64      `json:"swap"`
@@ -45,6 +46,13 @@ func between(p, c counters) liveSample {
 	}
 	if d := c.total - p.total; d > 0 {
 		s.CPU = min(100, max(0, (c.busy-p.busy)/d*100))
+	}
+	for i, x := range c.cores {
+		v := 0
+		if i < len(p.cores) && x[1] > p.cores[i][1] {
+			v = int(min(100, max(0, (x[0]-p.cores[i][0])/(x[1]-p.cores[i][1])*100)))
+		}
+		s.Cores = append(s.Cores, v)
 	}
 	return s
 }

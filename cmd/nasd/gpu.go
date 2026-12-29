@@ -273,7 +273,7 @@ func installNvidia(log func(string)) error {
 	if err := aptInstall(log, "nvidia-container-toolkit"); err != nil {
 		return err
 	}
-	if err := steps(log, []string{"nvidia-ctk", "runtime", "configure", "--runtime=docker"}, []string{"systemctl", "restart", "docker"}); err != nil {
+	if err := steps(log, []string{"nvidia-ctk", "runtime", "configure", "--runtime=docker"}, []string{"systemctl", "try-restart", "docker"}); err != nil {
 		return err
 	}
 	if _, err := runOpt(cmdOpt{Timeout: time.Minute, Log: log}, "nvidia-smi"); err != nil {

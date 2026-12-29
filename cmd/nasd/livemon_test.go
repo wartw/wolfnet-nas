@@ -72,3 +72,16 @@ func TestNasPkgs(t *testing.T) {
 		t.Error("nasPkgs and install/packages differ")
 	}
 }
+
+func TestCores(t *testing.T) {
+	a, b := "cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 5 0 5 40 0 0 0 0 0 0\ncpu1 5 0 5 40 0 0 0 0 0 0\nintr 5\n", "cpu  30 0 10 160 0 0 0 0 0 0\ncpu0 25 0 5 60 0 0 0 0 0 0\ncpu1 5 0 5 100 0 0 0 0 0 0\nintr 5\n"
+	var p, c counters
+	p.busy, p.total, p.cores = cpuTimes(a)
+	c.busy, c.total, c.cores = cpuTimes(b)
+	if s := between(p, c); s.CPU != 20 || len(s.Cores) != 2 || s.Cores[0] != 50 || s.Cores[1] != 0 {
+		t.Errorf("%+v", s)
+	}
+	if s := between(counters{}, c); len(s.Cores) != 2 || s.Cores[0] != 0 {
+		t.Errorf("the first reading: %+v", s)
+	}
+}

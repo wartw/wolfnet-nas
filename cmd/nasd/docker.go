@@ -130,7 +130,7 @@ var reAppShare = regexp.MustCompile(`\{\{share:([a-z]+)(:ro)?\}\}`)
 
 // renderApp fills in a template. Shares are bound by path; the container runs
 // with the ids of the person who installs it where the image supports that.
-func renderApp(text string, r AppReq, s State, uid, gid string) (string, error) {
+func renderApp(text string, r AppReq, s State, uid, gid, secret string) (string, error) {
 	var bad error
 	text = reAppShare.ReplaceAllStringFunc(text, func(m string) string {
 		k := reAppShare.FindStringSubmatch(m)[1]
@@ -153,7 +153,7 @@ func renderApp(text string, r AppReq, s State, uid, gid string) (string, error) 
 	if tz == "" {
 		tz = "Asia/Taipei"
 	}
-	return strings.NewReplacer("{{port}}", fmt.Sprint(r.Port), "{{secret}}", randID(20), "{{uid}}", uid, "{{gid}}", gid, "{{tz}}", tz, "{{ip}}", mainIP()).Replace(text), nil
+	return strings.NewReplacer("{{port}}", fmt.Sprint(r.Port), "{{secret}}", firstOf(secret, randID(20)), "{{uid}}", uid, "{{gid}}", gid, "{{tz}}", tz, "{{ip}}", mainIP()).Replace(text), nil
 }
 
 // mainIP is the address used for the default route. Binding port 53 to it
@@ -177,7 +177,7 @@ func appShares(text string) []string {
 	return out
 }
 
-func installApp(r AppReq, by string) (*Job, error) {
+func installApp(r AppReq, by string, pin bool) (*Job, error) {
 	s := view()
 	if !reUser.MatchString(r.ID) {
 		return nil, errors.New("名稱只能用小寫英文、數字、_ 和 -")
@@ -210,16 +210,21 @@ func installApp(r AppReq, by string) (*Job, error) {
 		} else {
 			l.Close()
 		}
+		b, _ := os.ReadFile(appDir(App{ID: r.ID, Volume: r.Volume}) + "/compose.yml")
+		had := string(b)
 		uid, gid, err := ids(by)
 		if err != nil {
 			return nil, err
 		}
-		if text, err = renderApp(text, r, s, uid, gid); err != nil {
+		if text, err = renderApp(text, r, s, uid, gid, oldSecret(text, had)); err != nil {
 			return nil, err
 		}
 	}
 	a := App{ID: r.ID, Volume: r.Volume, Port: r.Port}
 	return startOnce("安裝 "+r.ID, func(log func(string)) error {
+		if err := turnOn("docker", log); err != nil {
+			return err
+		}
 		if err := os.MkdirAll(appDir(a), 0o750); err != nil {
 			return err
 		}
@@ -238,22 +243,28 @@ func installApp(r AppReq, by string) (*Job, error) {
 			compose(a, log, "down")
 			return err
 		}
-		return update(func(s *State) error { s.Apps = append(s.Apps, a); return nil })
+		if err := update(func(s *State) error { s.Apps = append(s.Apps, a); return nil }); err != nil || !pin {
+			return err
+		}
+		return pinIcon(by, a.ID)
 	}), nil
 }
 
 func appAction(id, act string) (*Job, error) {
+	if act == "remove" { // the data folder stays, so that a reinstall finds it again
+		return dropApp(id, false)
+	}
 	s := view()
 	i := slices.IndexFunc(s.Apps, func(a App) bool { return a.ID == id })
 	if i < 0 {
 		return nil, errors.New("尚未安裝")
 	}
 	a := s.Apps[i]
-	args := map[string][]string{"start": {"up", "-d"}, "stop": {"stop"}, "restart": {"restart"}, "remove": {"down"}}[act]
+	args := map[string][]string{"start": {"up", "-d"}, "stop": {"stop"}, "restart": {"restart"}}[act]
 	if act != "update" && args == nil {
 		return nil, errors.New("不支援的操作")
 	}
-	title := map[string]string{"start": "啟動", "stop": "停止", "restart": "重新啟動", "remove": "移除", "update": "更新"}[act]
+	title := map[string]string{"start": "啟動", "stop": "停止", "restart": "重新啟動", "update": "更新"}[act]
 	return startJob(title+" "+id, func(log func(string)) error {
 		if act == "update" {
 			if err := compose(a, log, "pull"); err != nil {
@@ -263,13 +274,6 @@ func appAction(id, act string) (*Job, error) {
 		}
 		if err := compose(a, log, args...); err != nil {
 			return err
-		}
-		if act == "remove" {
-			// The data folder stays, so that a reinstall finds it again.
-			return update(func(s *State) error {
-				s.Apps = slices.DeleteFunc(s.Apps, func(x App) bool { return x.ID == id })
-				return nil
-			})
 		}
 		return nil
 	}), nil
@@ -469,9 +473,9 @@ func deployContainer(r RunReq, by string) (*Job, error) {
 		return nil, err
 	}
 	if _, err := appFS.ReadFile("apps/" + r.Name + ".yml"); err == nil {
-		return nil, errors.New("這個名稱保留給應用中心，請換一個")
+		return nil, errors.New("這個名稱保留給應用商店，請換一個")
 	}
-	return installApp(AppReq{ID: r.Name, Volume: r.Volume, Port: web, Compose: text}, by)
+	return installApp(AppReq{ID: r.Name, Volume: r.Volume, Port: web, Compose: text}, by, false)
 }
 
 func dockerLines(args ...string) ([]map[string]any, error) {

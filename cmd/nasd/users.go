@@ -243,16 +243,17 @@ func deleteUser(name string) error {
 	}
 	for _, k := range s.S3.Keys {
 		if k.User == name {
-			return errors.New("請先刪除此帳號的 S3 金鑰")
+			return errors.New("請先刪除此帳號的 S3 金鑰" + s.hint("s3"))
 		}
 	}
 	for _, f := range s.Fns {
 		if f.Owner == name && f.needStore() {
-			return errors.New("函式「" + f.Name + "」用這個帳號開啟檔案，請先由別的管理員重新儲存它")
+			return errors.New("函式「" + f.Name + "」用這個帳號開啟檔案，請先由別的管理員重新儲存它" + s.hint("fns"))
 		}
 	}
 	err := update(func(s *State) error {
 		s.Users = slices.DeleteFunc(s.Users, func(u User) bool { return u.Name == name })
+		delete(s.Desks, name)
 		s.Links = slices.DeleteFunc(s.Links, func(l Link) bool { return l.User == name })
 		for i := range s.Shares {
 			delete(s.Shares[i].Perms, "u:"+name)

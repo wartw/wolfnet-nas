@@ -179,6 +179,9 @@ func goBackMain(now string) error {
 	err := swapPrevious(now)
 	run("systemctl", "daemon-reload")
 	run("systemctl", "reset-failed", "nasd")
+	if err == nil {
+		wakeForOlder(to)
+	}
 	i := UpdateItem{Name: selfName, From: now, To: to, Time: time.Now()}
 	if err == nil {
 		run("systemctl", "start", "nasd")
