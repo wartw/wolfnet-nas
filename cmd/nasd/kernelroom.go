@@ -264,8 +264,8 @@ func dropKernel(k kernel, log func(string)) error {
 // has: only the running, the newest and the last good kernel stay.
 func tidyKernels(log func(string)) {
 	noteKernel(runningName())
-	// A person never chose these. Marked like that, they would also keep the
-	// kernel that they belong to for ever.
+	// kernelExtras asked for these, not a person. Marked like that, Ubuntu's own
+	// clean-up would keep them and the modules of their kernel for ever.
 	if out, err := run("apt-mark", "showmanual"); err == nil {
 		l := slices.DeleteFunc(strings.Fields(out), func(p string) bool { return !strings.HasPrefix(p, extraPkg) })
 		if len(l) > 0 {

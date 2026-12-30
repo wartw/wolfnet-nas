@@ -17,7 +17,7 @@ import (
 var nasPkgs = strings.Fields(`mdadm lvm2 gdisk parted xfsprogs btrfs-progs zfsutils-linux zfs-zed smartmontools hdparm util-linux-extra pciutils
 samba samba-vfs-modules smbclient wsdd-server avahi-daemon nfs-kernel-server vsftpd openssh-server acl attr rsync restic openssl curl ca-certificates
 docker.io docker-compose-v2 targetcli-fb nut-server nut-client nut-snmp
-nftables libarchive-tools fuse3 dosfstools fdisk initramfs-tools grub-common grub2-common grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed`)
+nftables libarchive-tools fuse3 dosfstools fdisk initramfs-tools grub2-common grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed`)
 
 var ubuntuArchive = "http://archive.ubuntu.com/ubuntu"
 
