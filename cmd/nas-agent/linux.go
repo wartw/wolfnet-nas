@@ -145,12 +145,13 @@ func ails() string {
 	return "沒有在執行"
 }
 
-func checkService(r *report) {
+func checkService(r *report) bool {
 	if a := ails(); a != "" {
 		r.add(wrong, "備份服務", "%s。%s。", a, doRepair)
-		return
+		return false
 	}
 	r.add(fine, "備份服務", "執行中，開機時會自動啟動。")
+	return true
 }
 
 func mendService(r *report, again bool) {

@@ -169,10 +169,23 @@ func (l *live) text(h uintptr) string {
 	o, err := power(context.Background(), `[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; `+
 		`$w=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]`+itoa(h)+`); $w.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.ControlType.ProgrammaticName + ': ' + $_.Current.Name }`)
 	if err != nil {
-		l.t.Error(err)
+		return "" // it closed just now
 	}
-	l.t.Log("window:\n" + o)
 	return o
+}
+
+// fits: a task dialog has no scroll bar, so all of it has to be on the screen.
+func (l *live) fits(h uintptr) {
+	l.t.Helper()
+	var r, a windows.Rect
+	user32.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&r)))
+	user32.NewProc("SystemParametersInfoW").Call(0x30, 0, uintptr(unsafe.Pointer(&a)), 0) // SPI_GETWORKAREA
+	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(h)
+	w, t := int(r.Right-r.Left), int(r.Bottom-r.Top)
+	l.t.Logf("%d x %d on %d x %d, %d dpi", w, t, a.Right-a.Left, a.Bottom-a.Top, dpi)
+	if w < 200 || r.Left < a.Left || r.Top < a.Top || r.Right > a.Right || r.Bottom > a.Bottom {
+		l.t.Error("the window is not whole on the screen")
+	}
 }
 
 func itoa(h uintptr) string { return strconv.FormatUint(uint64(h), 10) }
@@ -192,7 +205,7 @@ func (l *live) next(name string, says ...string) uintptr {
 	l.t.Helper()
 	var h uintptr
 	var s string
-	for end := time.Now().Add(2 * time.Minute); ; time.Sleep(500 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); ; time.Sleep(500 * time.Millisecond) {
 		if h = findWindow(); h != 0 && visible(h) {
 			if s = l.text(h); strings.Contains(s, says[0]) {
 				break
@@ -203,7 +216,9 @@ func (l *live) next(name string, says ...string) uintptr {
 			l.t.Fatal("no window that says ", says[0])
 		}
 	}
+	l.t.Logf("---- %s\n%s", name, s)
 	l.has(s, says...)
+	l.fits(h)
 	l.shot(name)
 	return h
 }

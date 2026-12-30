@@ -154,10 +154,8 @@ func install(code string) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range []string{confDir, stateDir} {
-		if err := privateDir(d); err != nil {
-			return err
-		}
+	if err := admin(); err != nil {
+		return err
 	}
 	// Say so now if the NAS can't be reached, not in a log nobody reads.
 	n := &nas{code: c}
@@ -166,6 +164,11 @@ func install(code string) error {
 			return err
 		}
 		return &noAnswer{err}
+	}
+	for _, d := range []string{confDir, stateDir} {
+		if err := privateDir(d); err != nil {
+			return err
+		}
 	}
 	if err := writeCode(c); err != nil {
 		return err

@@ -211,8 +211,7 @@ func examine(extra string) *report {
 		r.add(note, "NAS 的版本", "NAS 是 0.7.12 以前的版本，這次沒辦法檢查它的可用空間和要備份的內容。")
 	}
 	if there || installed() {
-		checkService(r)
-		if known && err == nil {
+		if checkService(r) && known {
 			checkContact(r, h)
 		}
 		checkRestic(r, h)

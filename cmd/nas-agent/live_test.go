@@ -303,8 +303,8 @@ func (l *live) remove() {
 	if resticRuns() {
 		l.t.Error("restic still runs")
 	}
-	if !exists(own) {
-		l.t.Error("the command of the owner is gone")
+	if !exists(own) || installed() {
+		l.t.Error("the command of the owner is gone, or counts as an installation")
 	}
 	os.Remove(own)
 	os.Remove(confDir)

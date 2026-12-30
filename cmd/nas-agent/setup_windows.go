@@ -43,7 +43,7 @@ type look struct {
 func (l look) any() bool { return l.service || l.program || l.folder || l.entry }
 
 func lookHere() (l look) {
-	l.program, l.folder = exists(program), exists(confDir)
+	l.program, l.folder = exists(program), exists(stateDir) // the other folder may hold what the owner put there
 	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, appKey, registry.QUERY_VALUE); err == nil {
 		k.Close()
 		l.entry = true
@@ -246,7 +246,7 @@ func ails() string {
 	return "沒有在執行"
 }
 
-func checkService(r *report) {
+func checkService(r *report) bool {
 	if a := ails(); a != "" {
 		r.add(wrong, "備份服務", "%s。%s。", a, doRepair)
 	} else {
@@ -254,7 +254,9 @@ func checkService(r *report) {
 	}
 	if fileSum(program) == "" {
 		r.add(wrong, "程式檔", "%s 不見了，可能是防毒軟體刪除的。%s。", program, doRepair)
+		return false
 	}
+	return r.count(wrong) == 0
 }
 
 func mendService(r *report, again bool) {
