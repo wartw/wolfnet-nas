@@ -342,7 +342,7 @@ func TestCVESource(t *testing.T) {
 				ids[id] = append(ids[id], o.Pkg)
 			}
 		}
-		t.Logf("%s: %d critical without a fix in %d packages, published %s, %v, %d MB, ETag %s", code, len(ids), len(l.Open), l.Published, time.Since(start).Round(time.Second/10), top, l.Tag)
+		t.Logf("%s: %d critical without a fix in %d packages, %v, published %s, %v, %d MB, ETag %s", code, len(ids), len(l.Open), l.Status, l.Published, time.Since(start).Round(time.Second/10), top, l.Tag)
 		for _, o := range l.Open {
 			t.Logf("  %s %s", o.Pkg, strings.Join(o.IDs, " "))
 		}

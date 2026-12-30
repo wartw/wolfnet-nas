@@ -48,6 +48,7 @@ type cveList struct {
 	Published time.Time
 	Tag       string
 	Open      []OpenCVE
+	Status    map[string]int // what Ubuntu says about the critical ones without a fix
 }
 
 var errCVESame = errors.New("the file is the one with this tag")
@@ -143,7 +144,8 @@ func (f cveFix) open() bool { return f.Fixed == nil && f.Status != "not-vulnerab
 func readCVEs(r io.Reader, have func(pkg string) bool) (*cveList, error) {
 	d := json.NewDecoder(r)
 	published := ""
-	critical, left := map[string]bool{}, map[string][]string{} // left: CVE to packages
+	type fix struct{ pkg, status string }
+	critical, left := map[string]bool{}, map[string][]fix{}
 	flaws, pkgs := 0, 0
 	skip := func() error { return d.Decode(new(json.RawMessage)) }
 	err := eachKey(d, func(k string) error {
@@ -183,7 +185,7 @@ func readCVEs(r io.Reader, have func(pkg string) bool) (*cveList, error) {
 				}
 				for id, f := range p.CVEs {
 					if f.open() {
-						left[id] = append(left[id], name)
+						left[id] = append(left[id], fix{name, f.Status})
 					}
 				}
 				return nil
@@ -198,7 +200,7 @@ func readCVEs(r io.Reader, have func(pkg string) bool) (*cveList, error) {
 	if _, err := d.Token(); err != io.EOF {
 		return nil, fmt.Errorf("something after the end: %v", err)
 	}
-	l := &cveList{Published: cveTime(published)}
+	l := &cveList{Published: cveTime(published), Status: map[string]int{}}
 	if flaws == 0 || pkgs == 0 || l.Published.IsZero() {
 		return nil, fmt.Errorf("%d flaws, %d packages, published %q", flaws, pkgs, published)
 	}
@@ -206,7 +208,8 @@ func readCVEs(r io.Reader, have func(pkg string) bool) (*cveList, error) {
 	for id, ps := range left {
 		if critical[id] {
 			for _, p := range ps {
-				by[p] = append(by[p], id)
+				l.Status[p.status]++
+				by[p.pkg] = append(by[p.pkg], id)
 			}
 		}
 	}
