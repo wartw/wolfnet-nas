@@ -87,6 +87,7 @@ type UpdateStatus struct {
 	Running  bool         `json:"running"`
 	Release  ReleaseState `json:"release"`
 	Next     *NextSelf    `json:"next,omitempty"` // the newest NAS software, not installed
+	Room     RoomState    `json:"room"`           // for the next kernel
 }
 
 var updates = struct {
@@ -287,8 +288,14 @@ func parseApt(out string) []aptPkg {
 var aptOpts = []string{"-y", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
 
 func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
+	ownKernels()
 	aptHeal(log)
+	tidyKernels(log)
+	listRoom()
 	if _, err := runOpt(cmdOpt{Timeout: 20 * time.Minute, Log: log}, "apt-get", "update", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "APT::Update::Error-Mode=any"); err != nil {
+		if len(updateStatus().Room.Held) == 0 { // otherwise that is still the state
+			checkRoom(nil, "")
+		}
 		return nil, err
 	}
 	if err := fixPkgs(log); err != nil {
@@ -307,13 +314,21 @@ func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
 			wait = append(wait, p.Name+" "+p.To)
 		}
 	}
+	var held []string
+	why := ""
 	if len(do) > 0 {
 		names := []string{}
 		for _, p := range do {
 			names = append(names, p.Name)
 		}
-		err = aptRun(log, append([]string{"install", "--only-upgrade"}, names...)...)
+		held, why, err = installParts(names, log)
+		if why != "" {
+			log("空間不足，先不安裝 " + strings.Join(held, "、") + "。" + why + "\n")
+		}
 		for _, p := range do {
+			if slices.Contains(held, p.Name) {
+				continue
+			}
 			v, _ := run("dpkg-query", "-W", "-f", "${Version}", p.Name)
 			if v == p.To {
 				record(UpdateItem{Name: p.Name, From: p.From, To: p.To, CVE: changelogCVEs(p.Name, p.From)})
@@ -325,6 +340,10 @@ func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
 	if e := kernelExtras(log); err == nil {
 		err = e
 	}
+	if err == nil {
+		run("apt-get", "clean") // the files of installed packages would pile up
+	}
+	checkRoom(held, why)
 	return wait, err
 }
 
@@ -361,6 +380,7 @@ func aptHeal(log func(string)) {
 		return
 	}
 	log("上次的套件安裝被中斷，先把它完成\n")
+	healRoom(log)
 	if err := pkgRun(log, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
 		log(err.Error() + "\n")
 	}
@@ -373,14 +393,27 @@ func aptHeal(log func(string)) {
 // Fibre Channel and RAID, which small server images leave out. Since 7.0 they
 // are in linux-modules, and there is no package with this name any more.
 func kernelExtras(log func(string)) error {
-	ds, _ := filepath.Glob("/boot/vmlinuz-*")
-	for _, d := range ds {
-		pkg := "linux-modules-extra-" + strings.TrimPrefix(d, "/boot/vmlinuz-")
+	ks, err := listKernels()
+	if err != nil {
+		return err
+	}
+	for i, k := range ks {
+		if k.Rel != runningName() && i != len(ks)-1 {
+			continue // an old one, which goes some day
+		}
+		pkg := extraPkg + k.Rel
 		if s, _ := run("dpkg-query", "-W", "-f", "${db:Status-Abbrev}", pkg); strings.HasPrefix(s, "ii") {
 			continue
 		}
-		if s, err := run("apt-cache", "policy", pkg); err != nil || !strings.Contains(s, "Candidate:") || strings.Contains(s, "Candidate: (none)") {
+		if !hasCandidate(pkg) {
 			continue
+		}
+		ns, err := pkgNeed([]simPkg{{Name: pkg}}, k.Files)
+		if err != nil {
+			return err
+		}
+		if short := makeRoom(ks, append(ns, initrdNeed(ks, 1, true)...), false, log); len(short) > 0 {
+			return errors.New("空間不足，沒有安裝 " + pkg + "。" + lackText(short, ks))
 		}
 		if err := aptRun(log, "install", pkg); err != nil {
 			return err

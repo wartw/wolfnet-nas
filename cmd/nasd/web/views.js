@@ -462,6 +462,12 @@ function openHoles(s) {
   if (!some) return from && h('p', { class: 'small dim break' }, from);
   return h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、')))), h('p', { class: 'small break' }, from));
 }
+// Whether the next kernel fits. Without a check yet there is nothing to say.
+function kernelRoom(r) {
+  if (r?.error) return h('div', { class: 'note warn break' }, h('p', {}, h('b', {}, r.held?.length > 0 ? '核心更新暫停，因為空間不足。' : '核心更新的空間不足。'), r.error), r.held?.length > 0 && h('p', { class: 'small' }, '等空間足夠就會自動安裝：' + r.held.join('、')));
+  const part = (n, x) => x && n + '可用 ' + bytes(x.free) + '，需要 ' + bytes(x.need);
+  return r?.root && h('p', { class: 'small dim' }, '安裝下一個核心的空間足夠（' + [part('開機分割區', r.boot), part('系統碟', r.root)].filter(Boolean).join('；') + '）。空間不夠時，會先移除不再使用的舊核心。');
+}
 function updatesView(b, ctx) {
   const up = releaseBox();
   ctx.every(15000, live(b, () => api('updates'), ({ conf: c, status: s, versions: v, now, previous: pv }, again) => {
@@ -471,6 +477,7 @@ function updatesView(b, ctx) {
     return [head('更新', s.running ? tag('檢查中', 'warn') : s.reboot ? tag('等待重新開機', 'warn') : s.error ? tag('有項目沒檢查成功', 'warn') : tag(when(s.checked) ? '已是最新' : '尚未檢查', when(s.checked) ? 'ok' : ''), btn('立即檢查', () => job(api('updates/check', {})), 'main')),
       h('p', { class: 'small' }, '系統、NAS 主程式、內建元件和應用程式都是每小時檢查一次。' + (when(s.checked) ? '上次檢查：' + when(s.checked) + '。' : '') + 'Ubuntu 的安全修補一律自動安裝，不能關閉。元件或應用程式的新版無法執行時，會自動改回舊版。'),
       s.error && s.error.split('\n').map(e => h('p', { class: 'note bad break' }, e)), s.waiting?.length > 0 && h('p', { class: 'note warn break' }, '有新版但沒有自動安裝：' + s.waiting.join('、')),
+      kernelRoom(s.room),
       newsCard(v.nasd, s.next),
       openHoles(s),
       up, !s.release.from && s.release.found && h('div', { class: 'card' }, h('h3', {}, 'Ubuntu ' + s.release.name), h('p', { class: 'small' }, s.release.error ? !s.release.last ? s.release.error : '上次沒有升級成功，處理好原因後可以再試一次。' : '有新的 Ubuntu 大版本。升級約需 1 小時，完成後會重新開機，期間服務會中斷。'), h('div', {}, btn('檢查並升級', () => upgradeRelease(s.release).then(again)))),
