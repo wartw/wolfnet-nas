@@ -147,7 +147,10 @@ func gb(n int64) string {
 	if n < 1<<30 {
 		return fmt.Sprintf("%d MB", n>>20)
 	}
-	return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	if n < 1<<40 {
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	}
+	return fmt.Sprintf("%.1f TB", float64(n)/(1<<40))
 }
 
 // lastly names the end of the last backup.
@@ -181,12 +184,13 @@ func examine(extra string) *report {
 	c, err := readCode()
 	there := err == nil
 	if !there {
-		if c, err = link.Parse(extra); err != nil {
+		if c, err = readSpare(); err == nil {
+			r.add(wrong, "設定", "不見了或已經損壞，可以用備用的一份補回。%s。", doRepair)
+		} else if c, err = link.Parse(extra); err != nil {
 			r.add(wrong, "設定", "%s", noCode())
 			return r
-		}
-		if installed() {
-			r.add(wrong, "設定", "安裝在這台電腦的設定不見了或已經損壞。請用這個檔案選「修復」。")
+		} else if installed() {
+			r.add(wrong, "設定", "不見了或已經損壞，可以用這個檔案補回。%s。", doRepair)
 		} else {
 			r.add(note, "安裝", "這台電腦還沒安裝，以下是用這個檔案裡的設定測試的結果。")
 		}
@@ -237,12 +241,12 @@ func checkContact(r *report, h link.Hello) {
 	case h.Seen < 0:
 		r.add(note, "背景連線", "NAS 還沒收到這台電腦背景服務的連線。剛安裝的話，請過一分鐘再測試一次。")
 	case h.Seen > 180:
-		r.add(wrong, "背景連線", "背景服務已經 %s沒有連上 NAS，但現在的測試連得到。請選「修復」。還是一樣的話，請檢查防毒軟體或防火牆有沒有擋住 %s。", ago(h.Seen), program)
+		r.add(wrong, "背景連線", "背景服務已經 %s沒有連上 NAS，但現在的測試連得到。%s。還是一樣的話，請檢查防毒軟體或防火牆有沒有擋住 %s。", ago(h.Seen), doRepair, program)
 	default:
 		r.add(fine, "背景連線", "背景服務有在和 NAS 連線。")
 	}
 	if want := h.Agent; want != "" && fileSum(program) != want {
-		r.add(note, "程式版本", "和 NAS 上的不同，平常會自動更新。過了一天還是這樣的話，請選「修復」。")
+		r.add(note, "程式版本", "和 NAS 上的不同，平常會自動更新。過了一天還是這樣的話，%s。", doRepair)
 	}
 	if !h.Enabled {
 		r.add(note, "排程", "NAS 上的排程已停用，不會自動備份。")
@@ -326,15 +330,6 @@ func checkFolders(r *report, p link.Plan) {
 		r.add(note, "要備份的資料夾", "找不到 %s，其他的會照常備份。", strings.Join(gone, "、"))
 	default:
 		r.add(fine, "要備份的資料夾", "%d 個都找得到。", len(p.Paths))
-	}
-}
-
-// checkHook: the commands of the owner are named, not run.
-func checkHook(r *report) {
-	for _, x := range []string{"before", "after"} {
-		if f := filepath.Join(confDir, x+hookExt); exists(f) {
-			r.add(fine, "自訂指令", "備份時會執行 %s，這次測試沒有執行。", f)
-		}
 	}
 }
 

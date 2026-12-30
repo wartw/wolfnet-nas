@@ -96,6 +96,7 @@ const install = r => dialog('在電腦上安裝備份程式', [h('p', {}, '裝�
   h('h3', {}, 'Windows'), h('div', {}, btn('下載安裝程式', () => setupExe(r), 'main')), h('ol', { class: 'small' }, ['在要備份的電腦上打開 NAS-Backup-Setup.exe。', '出現藍色的「Windows 已保護您的電腦」時，按「其他資訊」，再按「仍要執行」。這是因為程式沒有購買微軟認可的簽章。', '詢問是否允許變更時，按「是」。'].map(x => h('li', {}, x))),
   h('h3', {}, 'Linux'), secretRow('在終端機執行', r.command),
   h('details', {}, h('summary', {}, '用指令安裝 Windows'), h('div', { style: 'margin-top:10px' }, secretRow('用系統管理員身分開啟 PowerShell 執行', r.windows))),
+  h('details', {}, h('summary', {}, '以後要測試、修復或解除安裝'), h('ul', { class: 'small' }, h('li', {}, 'Windows：再打開一次安裝程式，或在設定的「已安裝的應用程式」找到「NAS 備份」，按「修改」。'), h('li', {}, 'Linux：執行 sudo nas-agent 加上 test、repair 或 uninstall。'))),
   h('p', { class: 'small dim' }, '關閉後就不能再下載同一個安裝程式，需要時可以重新產生。電腦要連得到 NAS 的 5510 連接埠。')], { cancel: '關閉', wide: true });
 
 // What the program on the computer reports, in words for the person.

@@ -111,7 +111,7 @@ func repair(extra string) *report {
 	case t != "":
 		showRefused(badKey(err))
 		if mine.ID != "" && mine.ID != c.ID {
-			t += "這個檔案是給另一筆電腦用的，要改用它的話，請選「重新安裝」。"
+			t += "這個檔案是給另一台電腦用的，要改用它的話，請選「重新安裝」。"
 		}
 		r.add(wrong, "備份金鑰", "%s", t)
 	case err != nil:

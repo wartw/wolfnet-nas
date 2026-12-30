@@ -165,7 +165,7 @@ func TestLive(t *testing.T) {
 		exec.Command(l.app, "uninstall").Run()
 	}()
 	part := func(name string, fn func(*live)) {
-		t.Run(name, func(t *testing.T) { x := *l; x.t = t; fn(&x) })
+		t.Run(name, func(t *testing.T) { l.t = t; fn(l) })
 	}
 	if f := os.Getenv("NAS_OLD_AGENT"); f != "" {
 		part("update from the released version", func(l *live) { l.update(f) })

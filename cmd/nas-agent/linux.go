@@ -84,6 +84,9 @@ func installed() bool {
 	return exists(program) || exists(unitFile) || exists(codeFile()) || exists(spareFile())
 }
 
+// doRepair is what a person does about it.
+const doRepair = "請執行 sudo nas-agent repair"
+
 func systemctl(a ...string) error {
 	if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
 		return errors.New(tail(string(out), err))
@@ -144,7 +147,7 @@ func ails() string {
 
 func checkService(r *report) {
 	if a := ails(); a != "" {
-		r.add(wrong, "備份服務", "%s。請執行 sudo nas-agent repair。", a)
+		r.add(wrong, "備份服務", "%s。%s。", a, doRepair)
 		return
 	}
 	r.add(fine, "備份服務", "執行中，開機時會自動啟動。")
@@ -172,15 +175,23 @@ func mendService(r *report, again bool) {
 
 func mendEntry(*report) {} // there is no list of installed apps
 
+// checkHook: the commands of the owner are named, not run.
+func checkHook(r *report) {
+	for _, x := range []string{"before", "after"} {
+		f := filepath.Join(confDir, x+hookExt)
+		if fi, err := os.Stat(f); err != nil {
+			continue
+		} else if !onlyRoot(fi) {
+			r.add(wrong, "自訂指令", "%s 只能由 root 擁有和修改，否則不會執行。", f)
+		} else {
+			r.add(fine, "自訂指令", "備份時會執行 %s，這次測試沒有執行。", f)
+		}
+	}
+}
+
 // checkSources looks at what the plan of the NAS reads, and says how much of it is in use.
 func checkSources(r *report, p link.Plan) (used int64) {
 	checkHook(r)
-	for _, x := range []string{"before", "after"} {
-		f := filepath.Join(confDir, x)
-		if fi, err := os.Stat(f); err == nil && !onlyRoot(fi) {
-			r.add(wrong, "自訂指令", "%s 只能由 root 擁有和修改，否則備份不會執行它。", f)
-		}
-	}
 	if p.What == "paths" {
 		checkFolders(r, p)
 		return -1

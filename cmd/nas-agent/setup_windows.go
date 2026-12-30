@@ -20,6 +20,9 @@ import (
 
 // ---- installing, mending and removing ----
 
+// doRepair is what a person does about it.
+const doRepair = "請選「修復」"
+
 func command() string { return `"` + program + `" run` }
 
 func admin() error {
@@ -245,12 +248,12 @@ func ails() string {
 
 func checkService(r *report) {
 	if a := ails(); a != "" {
-		r.add(wrong, "備份服務", "%s。請選「修復」。", a)
+		r.add(wrong, "備份服務", "%s。%s。", a, doRepair)
 	} else {
 		r.add(fine, "備份服務", "執行中，開機時會自動啟動。")
 	}
 	if fileSum(program) == "" {
-		r.add(wrong, "程式檔", "%s 不見了，可能是防毒軟體刪除的。請選「修復」。", program)
+		r.add(wrong, "程式檔", "%s 不見了，可能是防毒軟體刪除的。%s。", program, doRepair)
 	}
 }
 
@@ -421,6 +424,16 @@ const (
 	shadowRoom = 320 << 20
 	shadowEasy = 2 << 30
 )
+
+// checkHook: the commands of the owner are named, not run.
+func checkHook(r *report) {
+	for _, x := range []string{"before", "after"} {
+		f := filepath.Join(confDir, x+hookExt)
+		if exists(f) {
+			r.add(fine, "自訂指令", "備份時會執行 %s，這次測試沒有執行。", f)
+		}
+	}
+}
 
 // checkSources looks at the drives that the plan of the NAS reads, without a
 // snapshot, and says how much of them is in use.
