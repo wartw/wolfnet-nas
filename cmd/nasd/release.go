@@ -144,7 +144,11 @@ func releaseBlocks() []string {
 	}
 	for p, need := range map[string]int64{"/": 8e9, "/boot": 400e6} {
 		if _, _, free := statfs(p); free < need {
-			l = append(l, fmt.Sprintf("系統碟的 %s 至少要有 %s 可用空間", p, gb(need)))
+			t := fmt.Sprintf("系統碟的 %s 至少要有 %s 可用空間", p, gb(need))
+			if n := swapOnDisk(); p == "/" && n > 0 {
+				t += "。在「設定」的「系統」關閉 SWAP 可以多出 " + gb(n)
+			}
+			l = append(l, t)
 		}
 	}
 	if out, _ := run("apt-mark", "showhold"); strings.TrimSpace(out) != "" {

@@ -12,6 +12,10 @@ ExecStart=/opt/nas/bin/nasd
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65536
+# 加密資料夾的密碼會經過這裡，不能寫到系統碟的 SWAP
+MemorySwapMax=0
+# 記憶體不夠時，被結束的可能只是備份或 apt 這類子程式。預設會連 nasd 一起停掉，連續幾次就進救援模式
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

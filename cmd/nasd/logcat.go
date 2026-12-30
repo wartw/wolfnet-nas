@@ -45,7 +45,7 @@ var catStarts = startsOf(map[string]string{
 	catNet: "變更網路設定|確認網路設定|套用網路設定|調整網路設定|新的網路設定|網路埠|把網路改回|在 NAS 的螢幕前把網路改回|在救援模式把網路改回|變更代理|儲存代理|刪除代理|儲存連接埠轉發|刪除連接埠轉發|" +
 		"儲存 DDNS|刪除 DDNS|DDNS |開啟 Tailscale|關閉 Tailscale|重新登入 Tailscale|登出 Tailscale|Tailscale|NAS 已連上 Tailscale|申請憑證|上傳憑證|更新憑證|變更預設憑證|刪除憑證|憑證 ",
 	catSystem: "重新開機|關機|系統啟動|變更定時開關機|定時|到了設定的|無法記下|還在「」|變更系統設定|套用系統設定|變更時間設定|變更 UPS |UPS |讀不到 UPS|停電|電力已恢復|製作救援 USB|" +
-		"救援模式沒有設定完成|無法把記錄送到|診斷報告",
+		"救援模式沒有設定完成|無法把記錄送到|診斷報告|SWAP |開啟 SWAP|關閉 SWAP",
 })
 
 // What else tells, for texts that begin with a name. The first match counts.
@@ -67,7 +67,7 @@ var alertCats = startsOf(map[string]string{
 	catUpdate:   "update|selfupdate|release|cve|pkgs",
 	catApp:      "fn-|fnwatch-|vmsnap:",
 	catNet:      "gateway|cert:|tail",
-	catSystem:   "rtc|off|syslog",
+	catSystem:   "rtc|off|syslog|swap",
 })
 
 type catStart struct{ text, cat string }

@@ -1123,7 +1123,15 @@ func routes() http.Handler {
 	get("system", true, func(*call) (any, error) {
 		s := view().Sys
 		total, _ := memInfo()
-		return map[string]any{"conf": s, "suite": osRelease("VERSION_CODENAME"), "memMB": total >> 20}, nil
+		return map[string]any{"conf": s, "suite": osRelease("VERSION_CODENAME"), "memMB": total >> 20, "swap": swapStatus()}, nil
+	})
+	post("system/swap", true, func(c *call) (any, error) {
+		var q struct{ On bool }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, map[bool]string{true: "開啟 SWAP", false: "關閉 SWAP"}[q.On])
+		return setSwap(q.On), nil
 	})
 	post("system", true, func(c *call) (any, error) {
 		var q SysConf
@@ -2279,6 +2287,7 @@ func serve() error {
 	go cloudLoop()
 	go cloudLoginLoop()
 	go tailLoop()
+	go swapLoop()
 	go s3Loop()
 	go fnLoop()
 	go func() {
