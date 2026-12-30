@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.11"
+var version = "0.7.12"
 
 //go:embed web
 var webFS embed.FS
@@ -625,6 +625,7 @@ func routes() http.Handler {
 			return nil, errors.New("正在檢查更新")
 		}
 		return startJob("檢查更新", func(log func(string)) error {
+			defer func() { go listCVEs(true) }()
 			return errors.Join(checkUpdates(true, log), selfRound(log, false), checkRelease())
 		}), nil
 	})
