@@ -11,8 +11,11 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -48,7 +51,6 @@ type cveList struct {
 	Published time.Time
 	Tag       string
 	Open      []OpenCVE
-	Status    map[string]int // what Ubuntu says about the critical ones without a fix
 }
 
 var errCVESame = errors.New("the file is the one with this tag")
@@ -144,8 +146,7 @@ func (f cveFix) open() bool { return f.Fixed == nil && f.Status != "not-vulnerab
 func readCVEs(r io.Reader, have func(pkg string) bool) (*cveList, error) {
 	d := json.NewDecoder(r)
 	published := ""
-	type fix struct{ pkg, status string }
-	critical, left := map[string]bool{}, map[string][]fix{}
+	critical, left := map[string]bool{}, map[string][]string{} // left: CVE to packages
 	flaws, pkgs := 0, 0
 	skip := func() error { return d.Decode(new(json.RawMessage)) }
 	err := eachKey(d, func(k string) error {
@@ -185,7 +186,7 @@ func readCVEs(r io.Reader, have func(pkg string) bool) (*cveList, error) {
 				}
 				for id, f := range p.CVEs {
 					if f.open() {
-						left[id] = append(left[id], fix{name, f.Status})
+						left[id] = append(left[id], name)
 					}
 				}
 				return nil
@@ -200,7 +201,7 @@ func readCVEs(r io.Reader, have func(pkg string) bool) (*cveList, error) {
 	if _, err := d.Token(); err != io.EOF {
 		return nil, fmt.Errorf("something after the end: %v", err)
 	}
-	l := &cveList{Published: cveTime(published), Status: map[string]int{}}
+	l := &cveList{Published: cveTime(published)}
 	if flaws == 0 || pkgs == 0 || l.Published.IsZero() {
 		return nil, fmt.Errorf("%d flaws, %d packages, published %q", flaws, pkgs, published)
 	}
@@ -208,8 +209,7 @@ func readCVEs(r io.Reader, have func(pkg string) bool) (*cveList, error) {
 	for id, ps := range left {
 		if critical[id] {
 			for _, p := range ps {
-				l.Status[p.status]++
-				by[p.pkg] = append(by[p.pkg], id)
+				by[p] = append(by[p], id)
 			}
 		}
 	}
@@ -263,17 +263,51 @@ func listCVEs(now bool) {
 		return
 	}
 	defer cveBusy.Unlock()
-	out, err := run("dpkg-query", "-W", "-f", "${source:Package}\n")
+	out, err := run("dpkg-query", "-W", "-f", "${db:Status-Abbrev}|${Package}|${source:Package}\n")
 	if err != nil {
 		log.Print("Ubuntu 漏洞資料：", err)
 		return
 	}
-	have := map[string]bool{}
-	for _, l := range strings.Fields(out) {
-		have[l] = true
-		have[strings.TrimSuffix(l, "-signed")] = true
+	kernel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	lookCVEs(osField("VERSION_CODENAME"), usedPkgs(out, string(kernel)), now)
+}
+
+var reKernelPkg = regexp.MustCompile(`^linux-.*?(\d+)\.(\d+)\.(\d+)-(\d+)(-|$)`)
+
+// usedPkgs lists the source packages of what is installed. Of the kernels only
+// the running and the newest one count: older ones stay on the disk as a spare,
+// and the file lists every flaw since Ubuntu stopped to maintain them.
+func usedPkgs(dpkg, running string) map[string]bool {
+	abi := func(pkg string) (v []int) {
+		if m := reKernelPkg.FindStringSubmatch(pkg); m != nil {
+			for _, x := range m[1:5] {
+				n, _ := strconv.Atoi(x)
+				v = append(v, n)
+			}
+		}
+		return
 	}
-	lookCVEs(osField("VERSION_CODENAME"), have, now)
+	now := abi("linux-image-" + strings.TrimSpace(running))
+	var last []int
+	var l [][]string
+	for _, s := range strings.Split(dpkg, "\n") {
+		// The second letter is the state; removed packages can be listed too.
+		if f := strings.Split(s, "|"); len(f) == 3 && len(f[0]) > 1 && f[0][1] == 'i' {
+			l = append(l, f[1:])
+			if v := abi(f[1]); strings.HasPrefix(f[1], "linux-image-") && slices.Compare(v, last) > 0 {
+				last = v
+			}
+		}
+	}
+	have := map[string]bool{}
+	for _, f := range l {
+		if v := abi(f[0]); v != nil && last != nil && !slices.Equal(v, now) && !slices.Equal(v, last) {
+			continue
+		}
+		have[f[1]] = true
+		have[strings.TrimSuffix(f[1], "-signed")] = true
+	}
+	return have
 }
 
 // pkgKey changes with the packages, because the list is only about those.

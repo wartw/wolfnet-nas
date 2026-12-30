@@ -6,6 +6,7 @@
 
 - **重大漏洞清單**：不再逐頁向 ubuntu.com 查詢，改成讀 Ubuntu 官方每個版本現成的一個檔案，不會再因為 504 查不完。24.04 和 26.04 都一樣。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
 - **清單的日期**：「更新」頁寫明 Ubuntu 是什麼時候發布這份資料、NAS 什麼時候確認過是最新的。一時連不上時保留上次的清單，連續兩天都讀不到才會顯示原因。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
+- **舊核心**：清單只算正在使用和最新的核心，留在硬碟上備用的舊核心不再列入。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
 
 ## 0.7.11
 

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -175,6 +176,36 @@ func TestCVERead(t *testing.T) {
 	}
 }
 
+func TestCVEPackages(t *testing.T) {
+	const dpkg = `ii |bash|bash
+ii |linux-generic-hwe-24.04|linux-meta-hwe-7.0
+ii |linux-libc-dev|linux
+ii |linux-image-7.0.0-20-generic|linux-signed-hwe-7.0
+ii |linux-modules-7.0.0-20-generic|linux-hwe-7.0
+ii |linux-image-7.0.0-9-generic|linux-signed-hwe-7.0
+ii |linux-image-6.17.0-40-generic|linux-signed-hwe-6.17
+ii |linux-modules-6.17.0-40-generic|linux-hwe-6.17
+ii |linux-hwe-6.17-headers-6.17.0-40|linux-hwe-6.17
+rc |linux-modules-6.14.0-37-generic|linux-hwe-6.14
+rc |samba|samba
+hi |grub-efi-amd64-signed|grub2-signed
+`
+	list := func(dpkg, kernel string) string { return fmt.Sprint(slices.Sorted(maps.Keys(usedPkgs(dpkg, kernel)))) }
+	const rest = "[bash grub2 grub2-signed linux linux-hwe-7.0 linux-meta-hwe-7.0 linux-signed-hwe-7.0]"
+	if l := list(dpkg, "7.0.0-20-generic\n"); l != rest {
+		t.Error("a spare kernel counts:", l)
+	}
+	if l := list(dpkg, "6.17.0-40-generic\n"); !strings.Contains(l, " linux-hwe-6.17 ") || !strings.Contains(l, " linux-hwe-7.0 ") {
+		t.Error("before the restart:", l)
+	}
+	if l := list(dpkg, "6.12-custom"); l != rest {
+		t.Error("another kernel:", l)
+	}
+	if l := list("ii |linux-tools-7.0.0-9|linux\n", ""); l != "[linux]" {
+		t.Error("in a container:", l)
+	}
+}
+
 func TestCVEStatus(t *testing.T) {
 	st := func() *UpdateStatus {
 		return &UpdateStatus{Open: []OpenCVE{{"linux", []string{"CVE-2026-0001"}}}, OpenAt: time.Now().Add(-time.Hour), OpenPkgs: "a", OpenTag: "b"}
@@ -342,7 +373,7 @@ func TestCVESource(t *testing.T) {
 				ids[id] = append(ids[id], o.Pkg)
 			}
 		}
-		t.Logf("%s: %d critical without a fix in %d packages, %v, published %s, %v, %d MB, ETag %s", code, len(ids), len(l.Open), l.Status, l.Published, time.Since(start).Round(time.Second/10), top, l.Tag)
+		t.Logf("%s: %d critical without a fix in %d packages, published %s, %v, %d MB, ETag %s", code, len(ids), len(l.Open), l.Published, time.Since(start).Round(time.Second/10), top, l.Tag)
 		for _, o := range l.Open {
 			t.Logf("  %s %s", o.Pkg, strings.Join(o.IDs, " "))
 		}
