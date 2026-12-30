@@ -36,7 +36,27 @@ const from = x => (x.claim ? '主機名稱 ' + x.claim + '，' : '') + (x.lan &&
 const stranger = x => h('div', { class: 'note warn break' }, h('div', {}, x.why === 'gone' ? '「' + x.name + '」已經從 NAS 刪除，但電腦上的備份程式還在連線。' : '有一台 NAS 不認得的電腦，用失效的金鑰連接備份。多半是以前刪除的電腦。'),
   h('div', { class: 'small' }, '不備份了：到那台電腦移除「NAS 備份」，Linux 執行 sudo nas-agent uninstall。要繼續備份：按「新增」，再安裝一次。'), h('div', { class: 'small dim' }, from(x)), h('div', { class: 'small dim' }, about(x.said)), old(x) && h('div', { class: 'small' }, old(x)));
 const stale = x => h('div', { class: 'note warn small break' }, x.why === 'hook' ? '有程式用失效的網址要求備份。請按「更多」的「用網址啟動備份」，產生新的網址再換上。'
-  : (x.why === 'old' ? '有備份程式還在用這台電腦的舊金鑰，連不上 NAS。' : '有備份程式用這台電腦的代號連線，但金鑰不對。') + '請在那台電腦安裝新下載的程式；沒有的話，按「更多」的「重新安裝備份程式」。', h('div', { class: 'dim' }, from(x)));
+  : (x.why === 'old' ? '有備份程式還在用這台電腦的舊金鑰，連不上 NAS。' : '有備份程式用這台電腦的代號連線，但金鑰不對。') + '請在那台電腦安裝新下載的程式；沒有的話，按「更多」的「重新安裝備份程式」。', h('div', { class: 'dim' }, from(x)), x.why !== 'hook' && h('div', { class: 'dim' }, about(x.said) + (about(x.said) ? '。' : '') + keys(x)), old(x) && h('div', {}, old(x)));
+
+// Reports of computers in trouble, see pcdiag.go. All of it is text from the other side.
+const proofs = { ok: ['已確認是這台電腦', 'ok'], old: ['以前的金鑰', 'warn'], gone: ['已刪除的電腦', 'warn'], wrong: ['沒有證實', 'bad'] };
+function diagnoses(c, l, again) {
+  const close = e => e.currentTarget.closest('dialog').close();
+  const one = x => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('b', {}, when(x.at)), tag(...proofs[x.proof])),
+    h('div', { class: 'small break' }, (c ? '' : x.name + '，') + x.why + '，來自 ' + x.from + (x.said.name ? '，主機名稱 ' + x.said.name : '') + (x.said.ip ? '，內網 IP ' + x.said.ip : '')),
+    h('div', { class: 'small break' }, about(x.said)),
+    Math.abs(x.skew) > 120 && h('div', { class: 'small' }, '電腦的時間' + (x.skew > 0 ? '快' : '慢') + '了 ' + Math.round(Math.abs(x.skew) / 60) + ' 分鐘。'),
+    x.proof !== 'gone' && h('div', { class: 'small' }, x.same ? '用的是有效的金鑰。' : '用的不是有效的金鑰，要重新安裝備份程式。'),
+    x.proof === 'wrong' && h('div', { class: 'note warn small' }, 'NAS 沒有見過這把金鑰，沒辦法確定是哪台電腦傳來的。檔案的內容可能是假的，請不要照裡面的指示操作。'),
+    (x.checks || []).filter(k => k.state !== '正常').map(k => h('div', { class: 'small break' }, h('b', {}, k.name + '：'), k.text)),
+    x.errors?.length > 0 && h('div', { class: 'small dim break' }, '錯誤：' + x.errors[x.errors.length - 1]),
+    h('div', { class: 'row' }, h('a', { class: 'btn sm main', style: 'text-decoration:none', href: '/api/pcdiag/' + x.id, download: '' }, '下載完整資料'), btn('刪除', async e => { const d = e.currentTarget.closest('dialog'); await del('pcdiag/' + x.id); d.close(); again(); }, 'sm')));
+  return dialog((c ? '「' + c.name + '」' : '已刪除電腦') + '的診斷資料', h('div', { class: 'stack' },
+    h('p', { class: 'small' }, '備份失敗、金鑰失效或斷線後，電腦會自動傳來，保留 30 天。內容有系統、磁碟、網路和備份程式的記錄，不含金鑰、密碼和你的檔案名稱。'),
+    l.length ? l.map(one) : empty('還沒有診斷資料。'),
+    c && h('div', {}, c.live.report?.diag ? btn('現在取得一份', async e => { const d = e.currentTarget.closest('dialog'); await api('pcs/' + c.id + '/diag', {}); d.close(); toast('已要求，電腦連上後約一分鐘會收到'); again(); }, 'sm')
+      : h('p', { class: 'small dim' }, '這台電腦的備份程式還不會傳診斷資料。連得上 NAS 的話會自己更新；金鑰失效的話，請重新安裝一次。也可以在電腦上打開新的安裝程式，按「測試」，再把結果存成檔案。'))), { cancel: '關閉', wide: true });
+}
 
 function card(c, v, again, bad, diag) {
   const l = c.live, r = l.report?.run, on = !c.site && Date.now() - new Date(l.seen) < 180000, busy = l.want || r?.state === 'running', res = l.last && results[l.last.state];
