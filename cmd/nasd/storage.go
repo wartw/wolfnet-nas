@@ -71,6 +71,7 @@ type blockDev struct {
 	Rota     bool       `json:"rota"`
 	Tran     string     `json:"tran"`
 	Label    string     `json:"label"`
+	PartName string     `json:"partlabel"`
 	FSType   string     `json:"fstype"`
 	Mounts   []string   `json:"mountpoints"`
 	RO       bool       `json:"ro"`
@@ -114,7 +115,7 @@ type Disk struct {
 }
 
 func lsblk() ([]blockDev, error) {
-	out, err := run("lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,LABEL,MOUNTPOINTS,RO,RM")
+	out, err := run("lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,LABEL,PARTLABEL,MOUNTPOINTS,RO,RM")
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +147,13 @@ func listDisks() ([]Disk, error) {
 		}
 	}
 	out := []Disk{}
+	sys := []string{}
+	for _, b := range devs {
+		if slices.ContainsFunc(b.Children, func(c blockDev) bool { return c.PartName == dataName }) {
+			sys = systemDisks()
+			break
+		}
+	}
 	for _, b := range devs {
 		if b.Type != "disk" || b.Size < 64<<20 || strings.HasPrefix(b.Name, "zd") || strings.HasPrefix(b.Name, "zram") || strings.HasPrefix(b.Name, "nbd") {
 			continue
@@ -186,11 +194,11 @@ func listDisks() ([]Disk, error) {
 		if v := zfsOwner[b.Name]; v != "" {
 			d.Use, d.Volume = "volume", v
 		}
-		if b.RO && d.Use != "system" {
-			d.Use = "system"
+		if b.RO && d.Use != "system" || slices.Contains(sys, b.Name) {
+			d.Use = "system" // also with a volume on it
 		}
 		d.Smart = smartInfo(d)
-		d.Health = judge(d.Smart, smartPast(d.ID), s.Health.orDefault())
+		d.Health = d.judge(smartPast(d.ID), s.Health.orDefault())
 		out = append(out, d)
 	}
 	return out, nil
@@ -351,6 +359,7 @@ type VolumeInfo struct {
 	Progress  float64  `json:"progress"`
 	Members   []Member `json:"members"`
 	Actions   []string `json:"actions"`
+	OnSystem  string   `json:"onSystem"` // see placeOf
 }
 
 func volumeInfo(v Volume) VolumeInfo {
@@ -359,7 +368,9 @@ func volumeInfo(v Volume) VolumeInfo {
 		i.LevelName = l.Name
 	}
 	i.Mounted = isMounted("/" + v.Name)
+	parts := []string{}
 	if v.Kind == "zfs" {
+		parts = volumeParts(v)
 		z := zpoolStatus(v.Name)
 		i.Health, i.Detail, i.Progress = z.Health, z.Scan, z.Progress
 		for _, d := range z.Devs {
@@ -385,6 +396,7 @@ func volumeInfo(v Volume) VolumeInfo {
 		}
 		for _, a := range arrays {
 			for _, m := range a.Members {
+				parts = append(parts, m.Part)
 				i.Members = append(i.Members, Member{m.Disk, m.State, a.Dev + " " + a.Level})
 			}
 			if a.Action != "" && a.Action != "idle" && a.Action != "frozen" {
@@ -417,6 +429,9 @@ func volumeInfo(v Volume) VolumeInfo {
 	}
 	if v.Kind == "md" {
 		i.Actions = append(i.Actions, "change")
+	}
+	if i.OnSystem = placeOf(parts); i.OnSystem != "" {
+		i.Actions = []string{"scrub"} // its disks come and go with the system
 	}
 	if v.Goal != nil && i.Detail == "" {
 		i.Detail = "正在變更成 " + findLevel(v.Kind, v.Goal.Level).Name
@@ -835,20 +850,12 @@ func createVolume(r VolumeReq) (*Job, error) {
 		if err != nil {
 			return err
 		}
-		name := ""
-		s := view()
-		for i := 1; name == ""; i++ {
-			n := fmt.Sprintf("volume%d", i)
-			if s.volume(n) == nil && !isMounted("/"+n) && dirEmpty("/"+n) {
-				name = n
-			}
-		}
 		for _, d := range disks {
 			if err := cleanDisk(log, d); err != nil {
 				return err
 			}
 		}
-		v := Volume{Name: name, Kind: r.Kind, Level: r.Level, FS: r.FS}
+		v := Volume{Name: freeVolumeName(), Kind: r.Kind, Level: r.Level, FS: r.FS}
 		if r.Kind == "zfs" {
 			v.FS = "zfs"
 			err = createZFS(log, v, disks)
@@ -858,9 +865,23 @@ func createVolume(r VolumeReq) (*Job, error) {
 		if err != nil {
 			return err
 		}
-		os.MkdirAll("/"+name+"/.apps", 0o755)
-		return update(func(s *State) error { s.Volumes = append(s.Volumes, v); return nil })
+		return addVolume(v)
 	}), nil
+}
+
+func freeVolumeName() string {
+	s := view()
+	for i := 1; ; i++ {
+		n := fmt.Sprintf("volume%d", i)
+		if s.volume(n) == nil && !isMounted("/"+n) && dirEmpty("/"+n) {
+			return n
+		}
+	}
+}
+
+func addVolume(v Volume) error {
+	os.MkdirAll("/"+v.Name+"/.apps", 0o755)
+	return update(func(s *State) error { s.Volumes = append(s.Volumes, v); return nil })
 }
 
 func dirEmpty(p string) bool {
@@ -884,11 +905,15 @@ func zfsSpec(lv string, paths []string) []string {
 }
 
 func createZFS(log func(string), v Volume, disks []Disk) error {
-	run("modprobe", "zfs")
 	var paths []string
 	for _, d := range disks {
 		paths = append(paths, byID(d))
 	}
+	return createPool(log, v, paths)
+}
+
+func createPool(log func(string), v Volume, paths []string) error {
+	run("modprobe", "zfs")
 	prepareMountpoint("/" + v.Name)
 	a := []string{"zpool", "create", "-f", "-o", "ashift=12", "-O", "acltype=posixacl", "-O", "xattr=sa",
 		"-O", "compression=lz4", "-O", "atime=off", "-m", "/" + v.Name, v.Name}
@@ -924,7 +949,6 @@ func createMD(log func(string), v *Volume, disks []Disk) error {
 		return err
 	}
 	v.Tag = randHex(2)
-	vg := v.vg()
 	var pvs []string
 	next := make([]int, len(disks))
 	for i, l := range plan {
@@ -937,11 +961,21 @@ func createMD(log func(string), v *Volume, disks []Disk) error {
 			parts = append(parts, partPath(disks[k].Path, next[k]))
 		}
 		md := fmt.Sprintf("%s%d", v.md(), i)
-		if err := steps(log, mdCreateArgs(md, l.Level, parts), []string{"udevadm", "settle"}, []string{"wipefs", "-a", "/dev/md/" + md}, []string{"pvcreate", "-ff", "-y", "/dev/md/" + md}); err != nil {
+		if err := makeArray(log, md, l.Level, parts); err != nil {
 			return err
 		}
 		pvs = append(pvs, "/dev/md/"+md)
 	}
+	return finishMD(log, v, pvs)
+}
+
+func makeArray(log func(string), md, level string, parts []string) error {
+	return steps(log, mdCreateArgs(md, level, parts), []string{"udevadm", "settle"}, []string{"wipefs", "-a", "/dev/md/" + md}, []string{"pvcreate", "-ff", "-y", "/dev/md/" + md})
+}
+
+// finishMD puts the volume group, the file system and the mount on the arrays.
+func finishMD(log func(string), v *Volume, pvs []string) error {
+	vg := v.vg()
 	dev := "/dev/" + vg + "/data"
 	mkfs := map[string][]string{
 		"btrfs": {"mkfs.btrfs", "-f", "-L", v.Name, dev},
@@ -1047,6 +1081,8 @@ func deleteVolume(name string) (*Job, error) {
 		if err != nil {
 			return err
 		}
+		// On the disks of a system only one part belongs to the volume.
+		parts := slices.DeleteFunc(volumeParts(*v), func(p string) bool { return partName(p) != dataName })
 		if v.Kind == "zfs" {
 			if err := steps(log, []string{"zpool", "destroy", name}); err != nil {
 				return err
@@ -1075,8 +1111,13 @@ func deleteVolume(name string) (*Job, error) {
 		careForget(name) // the name can be used again
 		run("chattr", "-i", "/"+name)
 		os.Remove("/" + name)
+		for _, p := range parts {
+			if err := cleanPart(log, p); err != nil {
+				return err
+			}
+		}
 		for _, d := range all {
-			if d.Volume == name {
+			if d.Volume == name && d.Use != "system" && !slices.ContainsFunc(parts, func(p string) bool { return baseDisk(p) == d.Name }) {
 				if err := cleanDisk(log, d); err != nil {
 					return err
 				}

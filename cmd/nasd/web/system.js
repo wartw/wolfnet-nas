@@ -228,11 +228,12 @@ export function recovery(b) {
     const pass = (x, change) => dialog(change ? '更改「' + x.name + '」的加密密碼' : '把「' + x.name + '」納入復原金鑰', [field('目前的加密密碼', input('o', '', { type: 'password', required: true, autocomplete: 'off' })), change && field('新的加密密碼', input('n', '', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }))], { ok: '儲存', onok: f => api('shares/' + encodeURIComponent(x.name) + '/passphrase', { old: f.o.value, new: change ? f.n.value : '' }) }).then(again);
     return [head('更換硬體', btn(r.on ? '建立新的復原金鑰' : '建立復原金鑰', make, r.on ? '' : 'main')),
       h('p', {}, '主機板、系統硬碟或整台主機壞掉時，把資料硬碟接到新的 NAS 就能接回。資料沒有綁定這台主機，加密資料夾用原本的密碼就能解鎖。'),
+      vols.some(x => x.system) && h('p', { class: 'note warn' }, vols.filter(x => x.system).map(x => x.name).join('、') + ' 和系統放在同一組硬碟，系統硬碟全部壞掉時會一起消失，不能用這個方法接回。' + (vols.every(x => x.system) ? '帳號和設定的備份也只存在那裡，請另外備份重要資料。' : '')),
       !r.on && h('p', { class: 'note' }, '還沒有復原金鑰。現在換主機的話，檔案可以接回，但帳號、權限和設定要重新設定。忘記加密密碼時，加密資料夾也救不回來。'),
       h('div', { class: 'cards' },
         h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, '復原金鑰'), tag(r.on ? '已建立' : '還沒建立', r.on ? 'ok' : 'warn')), h('p', { class: 'small' }, '帳號、權限、設定、憑證和加密資料夾的密碼，會加密後存在每個儲存空間裡，只有復原金鑰能解開。'), r.on && h('div', { class: 'small dim' }, '建立時間：' + when(r.made)),
           r.on && vols.map(x => h('div', { class: 'small' }, x.name + '：' + (when(x.at) ? '設定備份於 ' + when(x.at) : '還沒備份'))), r.on && !vols.length && h('div', { class: 'small' }, '建立儲存空間後，會自動開始備份設定。')),
         sh.length > 0 && h('div', { class: 'card' }, h('h3', {}, '加密資料夾'), sh.map(x => h('div', { class: 'row between' }, h('span', { class: 'break' }, x.name + ' ', r.on && tag(x.kept ? '復原金鑰可解鎖' : '只能用密碼解鎖', x.kept ? 'ok' : 'warn')), h('div', { class: 'row' }, r.on && !x.kept && btn('納入', () => pass(x, false), 'sm'), btn('更改密碼', () => pass(x, true), 'sm'))))),
-        h('div', { class: 'card' }, h('h3', {}, '壞掉的是什麼？'), h('ul', { class: 'small' }, ['資料硬碟：換上新的，到「儲存空間」修復。加密的儲存空間也一樣，不用密碼。', '其中一顆系統硬碟：到「儲存空間」下方的「系統硬碟」更換。', '主機板、電源、記憶體或網路卡：換好後直接開機，不用重新安裝。', '系統硬碟全部壞掉，或換整台主機：在新硬碟安裝 NAS，接上所有資料硬碟，再到「儲存空間」選「整台接回」。'].map(x => h('li', {}, x))), h('p', { class: 'small dim' }, '換硬體不會縮短檔案上鎖的期限。硬碟同時壞掉的數量超過 RAID 能承受的範圍時，只能從備份還原。')))];
+        h('div', { class: 'card' }, h('h3', {}, '壞掉的是什麼？'), h('ul', { class: 'small' }, ['資料硬碟：換上新的，到「儲存空間」修復。加密的儲存空間也一樣，不用密碼。', '其中一顆系統硬碟（鏡像）：到「儲存空間」下方的「系統硬碟」更換。放在系統碟上的資料會一起複製過去。', '主機板、電源、記憶體或網路卡：換好後直接開機，不用重新安裝。', '系統硬碟全部壞掉，或換整台主機：在新硬碟安裝 NAS，接上所有資料硬碟，再到「儲存空間」選「整台接回」。放在系統碟上的資料無法這樣接回。'].map(x => h('li', {}, x))), h('p', { class: 'small dim' }, '換硬體不會縮短檔案上鎖的期限。硬碟同時壞掉的數量超過 RAID 能承受的範圍時，只能從備份還原。')))];
   });
 }

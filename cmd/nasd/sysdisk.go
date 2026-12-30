@@ -22,14 +22,26 @@ tell when a disk is gone and put a new one in.
 
 // sysLayout is for a new system. It had 2 GiB for /boot up to 0.7.11, so a disk
 // that joins a system later gets the parts that this one has, see sameLayout.
-func sysLayout(boot int64) string {
-	return fmt.Sprintf(`label: gpt
-size=1MiB, type=21686148-6449-6E6F-744E-656564454649
-size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
-size=%dKiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
-type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
-`, boot>>10)
+// With sys 0 the system gets the rest; otherwise a part for data follows, and
+// data 0 gives that one the rest. See sysdata.go.
+func sysLayout(boot, sys, data int64) string {
+	const linux = "type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n"
+	size := func(n int64) string {
+		if n == 0 {
+			return ""
+		}
+		return fmt.Sprintf("size=%dKiB, ", n>>10)
+	}
+	s := "label: gpt\nsize=1MiB, type=21686148-6449-6E6F-744E-656564454649\nsize=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n" +
+		size(boot) + linux + size(sys) + linux
+	if sys > 0 {
+		s += size(data) + `name="` + dataName + `", ` + linux
+	}
+	return s
 }
+
+// sysFront is the number of bytes in front of the part with the system.
+func sysFront(boot int64) int64 { return boot + 514*mib }
 
 var (
 	rePartNum  = regexp.MustCompile(`(\d+)$`)
@@ -41,7 +53,7 @@ var (
 func sameLayout(dump, disk string) (string, error) {
 	type part struct {
 		num, start, size int64
-		kind             string
+		kind, name       string
 	}
 	l, sector := []part{}, int64(512)
 	for _, s := range strings.Split(dump, "\n") {
@@ -62,6 +74,8 @@ func sameLayout(dump, disk string) (string, error) {
 				p.size, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 			case "type":
 				p.kind = v
+			case "name":
+				p.name = strings.Trim(v, `"`)
 			}
 		}
 		l = append(l, p)
@@ -76,6 +90,9 @@ func sameLayout(dump, disk string) (string, error) {
 		out += partOf(disk, int(p.num)) + " : "
 		if i < len(l)-1 {
 			out += fmt.Sprintf("size=%dKiB, ", p.size*sector>>10)
+		}
+		if p.name == dataName {
+			out += `name="` + dataName + `", `
 		}
 		out += "type=" + p.kind + "\n"
 	}
@@ -135,6 +152,9 @@ func mirrorLeaves(out string) []zleaf {
 // needs lowers the size a new disk must have to that of the disk with this
 // part, so that one of the same size always fits.
 func (m *sysMirror) needs(part string) {
+	if d := baseDisk(part); partName(partOf(d, dataPart)) == dataName {
+		part = partOf(d, dataPart)
+	}
 	d := "/sys/class/block/" + part
 	if n := sectors(d + "/size"); n > 0 && (m.Need == 0 || n+sectors(d+"/start") < m.Need) {
 		m.Need = n + sectors(d+"/start")
@@ -290,6 +310,14 @@ func replaceSystemDisk(r sysReplace) (*Job, error) {
 		// It is the only good one: the new disk has to be added next to it.
 		return nil, errors.New("這是唯一正常的系統硬碟，請先補上缺少的那一顆")
 	}
+	if r.Old != "" && m.Disks[i].OK {
+		// The other disk may have the system already, but not yet the data.
+		for _, v := range systemVolumes() {
+			if x := volumeInfo(v); x.Health != "healthy" || x.Progress >= 0 {
+				return nil, errors.New(v.Name + " 還沒有複製完成，或正在檢查，請等它完成再更換")
+			}
+		}
+	}
 	ds, err := pickDisks([]string{r.Disk}, true)
 	if err != nil {
 		return nil, err
@@ -331,6 +359,20 @@ func (m sysMirror) replace(d Disk, old string, log func(string)) error {
 	if err != nil {
 		return err
 	}
+	vols := systemVolumes()
+	for i, v := range vols {
+		if !claim(v.Name) {
+			for _, x := range vols[:i] {
+				release(x.Name)
+			}
+			return errBusy
+		}
+	}
+	defer func() {
+		for _, v := range vols {
+			release(v.Name)
+		}
+	}()
 	if err := cleanDisk(log, d); err != nil {
 		return err
 	}
@@ -412,6 +454,16 @@ func (m sysMirror) replace(d Disk, old string, log func(string)) error {
 	}
 	if err := useEFI(d.Name); err != nil {
 		return err
+	}
+	// The data comes last: from here on the new disk can start the NAS alone.
+	for _, v := range vols {
+		log("複製 " + v.Name + " 的資料到新硬碟，時間依資料空間的大小而定\n")
+		if err := dataTo(log, v, d, old); err != nil {
+			return fmt.Errorf("系統已經複製完成，但 %s 沒有：%w", v.Name, err)
+		}
+		if err := waitData(log, v, old); err != nil {
+			return fmt.Errorf("系統已經複製完成，但 %w", err)
+		}
 	}
 	if old != "" {
 		log("舊硬碟 " + old + " 可以拔掉了\n")

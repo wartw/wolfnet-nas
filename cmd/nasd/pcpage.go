@@ -129,7 +129,7 @@ func (r *rescue) pcPage(w http.ResponseWriter, q *http.Request) {
 		if err != nil {
 			return nil
 		}
-		return slices.DeleteFunc(installDisks(devs, pvGroups()), func(d installDisk) bool { return d.Why == "volume" })
+		return slices.DeleteFunc(installDisks(devs, pvGroups()), func(d installDisk) bool { return d.Why == "volume" || d.Keep != "" })
 	}
 	if q.Method == "POST" {
 		switch q.URL.Path {

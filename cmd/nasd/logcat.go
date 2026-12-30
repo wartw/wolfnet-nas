@@ -31,7 +31,7 @@ var catStarts = startsOf(map[string]string{
 	catSecurity: "鎖定 root|沒有鎖定 root|把自己的帳號|把帳號|把群組|儲存帳號|刪除帳號|儲存群組|刪除群組|加入網域|離開網域|已加入網域|已離開網域|網域帳號|舊 NAS 有加入網域|" +
 		"變更所有人的服務權限|變更防火牆|防火牆|變更自動封鎖|封鎖 |解除封鎖|關閉勒索偵測|開啟勒索偵測|疑似勒索軟體|檔案內容的勒索偵測|建立第一個管理員|" +
 		"在 NAS 的螢幕前重設了管理員|在 NAS 的螢幕前關閉了防火牆|在救援模式重設了管理員|帳號 ",
-	catStorage: "建立儲存空間|刪除儲存空間|加回儲存空間|變更加密密碼|變更自動檢查|檢查資料|檢查所有資料|最佳化|定期檢查資料|定期最佳化|繼續檢查|更換系統硬碟|系統硬碟|" +
+	catStorage: "建立儲存空間|在系統碟建立儲存空間|把系統碟的剩餘空間|把剩餘空間交給系統|刪除儲存空間|加回儲存空間|變更加密密碼|變更自動檢查|檢查資料|檢查所有資料|最佳化|定期檢查資料|定期最佳化|繼續檢查|更換系統硬碟|系統硬碟|" +
 		"變更硬碟風險門檻|硬碟 |更換硬碟|加入熱備援|加入 SSD 快取|開機分割區|升級成|降級成|擴充成|新增副本|新增硬碟|新增一組|移除副本|移除硬碟|移除一組|搬到新硬碟|繼續變更",
 	catShare: "建立共享資料夾|修改共享資料夾|刪除共享資料夾|套用「」的權限|套用檔案服務設定|變更檔案服務設定|變更 S3 |S3 金鑰|變更儲存桶|外部資料夾|開始登入雲端硬碟|登入雲端硬碟|雲端連線|分享 |上鎖 |" +
 		"「」自動上鎖|「」無法保留檔案的先前版本|「」的操作記錄|變更 SAN |建立 LUN|刪除 LUN|儲存 SAN |查看 SAN |移除 SAN |啟動區塊儲存",
@@ -54,7 +54,7 @@ var catHints = []struct{ word, cat string }{
 	{"錯誤備份金鑰", catBackup}, {" 把 NAS 主程式改回上一版", catUpdate}, {" 下載了診斷報告", catSystem}, {" 建立 S3 金鑰", catShare},
 	{" 的顯示卡設定", catApp}, {" 的直通保留", catApp}, {" 的硬碟", catStorage}, {" 的磁碟陣列", catStorage},
 	{" 已恢復正常", catStorage}, {" 正在重建", catStorage}, {" 已降級", catStorage}, {" 已使用超過 ", catStorage}, {" 檢查完成：", catStorage}, {" 沒有完成檢查：", catStorage},
-	{" 少了硬碟", catStorage}, {" 缺少的硬碟", catStorage}, {"又少了硬碟", catStorage}, {" 沒有掛載成功", catStorage}, {" 變更完成", catStorage}, {" 的變更：", catStorage}, {" 的擴充：", catStorage}, {" 無法使用：", catStorage},
+	{" 少了硬碟", catStorage}, {"新的系統硬碟", catStorage}, {" 缺少的硬碟", catStorage}, {"又少了硬碟", catStorage}, {" 沒有掛載成功", catStorage}, {" 變更完成", catStorage}, {" 的變更：", catStorage}, {" 的擴充：", catStorage}, {" 無法使用：", catStorage},
 }
 
 // The conditions that alert reports. Some have a text that is only an error of

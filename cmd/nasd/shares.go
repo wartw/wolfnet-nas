@@ -314,6 +314,10 @@ func removeShareData(v Volume, h Share) error {
 	case "btrfs":
 		snaps, _ := filepath.Glob(snapDir(v, h) + "/*")
 		for _, p := range snaps {
+			if strings.HasPrefix(filepath.Base(p), ".") {
+				os.Remove(p) // a mark, see snapshot.go. Glob finds these as well
+				continue
+			}
 			if _, err := run("btrfs", "subvolume", "delete", p); err != nil {
 				return err
 			}

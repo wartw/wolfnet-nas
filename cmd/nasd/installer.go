@@ -22,8 +22,10 @@ may be wiped. The rest is a finished Ubuntu with the NAS software that is
 copied to the disk. Accounts are made on the first visit of the page.
 
 Disks that belong to a NAS volume cannot be chosen, so installing again never
-costs data. A system from the ISO has the root lock from the start: there is no
-account to log in with, only the page and rescue mode.
+costs data. When a volume lies next to the old system, only the parts of the
+system are written again and the part with the data is not touched. A system
+from the ISO has the root lock from the start: there is no account to log in
+with, only the page and rescue mode.
 */
 
 type installReq struct {
@@ -38,7 +40,54 @@ type installReq struct {
 type installDisk struct {
 	Path, Model, Serial, Why string
 	Size                     int64
-	Full                     bool // there is something on it
+	Full                     bool   // there is something on it
+	Keep                     string // the volume next to the system, which stays
+	boot, sys                int64  // sizes of its parts then
+}
+
+// probePart looks at a partition itself: is there anything known on it?
+var probePart = func(path string) string {
+	out, _ := run("blkid", "-p", "-o", "value", "-s", "TYPE", path)
+	return strings.TrimSpace(out)
+}
+
+// keeps finds a volume in the data part of an earlier system.
+func (x *installDisk) keeps(d blockDev, vgs map[string]string) {
+	at := func(n int) (p blockDev) {
+		for _, c := range d.Children {
+			if c.Path == partOf(d.Path, n) {
+				p = c
+			}
+		}
+		return
+	}
+	p := at(dataPart)
+	if p.PartName != dataName {
+		return
+	}
+	name := ""
+	p.walk(func(b blockDev) {
+		if n, ok := strings.CutPrefix(firstOf(vgs[b.Path], b.Name), "nas_"); ok {
+			name = n
+		} else if b.FSType != "" || len(b.Children) > 0 {
+			_, l, ok := strings.Cut(b.Label, ":")
+			if !ok {
+				l = b.Label
+			}
+			name = firstOf(name, l, "未知")
+		}
+	})
+	if name == "" && probePart(p.Path) != "" { // lsblk only knows what udev told it
+		name = "未知"
+	}
+	if name == "" {
+		return
+	}
+	x.Keep, _, _ = strings.Cut(name, "_")
+	x.boot, x.sys = at(3).Size, at(4).Size
+	if at(1).Size == 0 || at(2).Size < 100*mib || x.boot < gib || x.sys < 20*gib {
+		x.Why = "volume" // not one of our tables: leave it alone
+	}
 }
 
 func (d installDisk) GB() string { return fmt.Sprintf("%.0f GB", float64(d.Size)/1e9) }
@@ -74,6 +123,7 @@ func installDisks(devs []blockDev, vgs map[string]string) []installDisk {
 		}
 		x := installDisk{Path: d.Path, Model: strings.TrimSpace(d.Model), Serial: d.Serial, Size: d.Size}
 		vol, medium, sys := false, false, false
+		x.keeps(d, vgs)
 		d.walk(func(b blockDev) {
 			if b.FSType != "" || len(b.Children) > 0 {
 				x.Full = true
@@ -83,6 +133,9 @@ func installDisks(devs []blockDev, vgs map[string]string) []installDisk {
 			}
 			medium = medium || b.FSType == "iso9660" && b.Label == isoLabel || b.Label == "NASRESCUE"
 			sys = sys || strings.HasPrefix(b.Label, "nas-boot") || b.Label == sysPool || b.Label == "nas-root" || strings.HasSuffix(b.Label, ":nas-root") || strings.HasSuffix(b.Label, ":nas-boot")
+			if b.PartName == dataName {
+				return // see keeps
+			}
 			vol = vol || strings.HasPrefix(b.Name, "nas_") || strings.HasPrefix(vgs[b.Path], "nas_") || b.FSType == "zfs_member" && b.Label != sysPool || b.FSType == "linux_raid_member"
 		})
 		switch {
@@ -90,6 +143,7 @@ func installDisks(devs []blockDev, vgs map[string]string) []installDisk {
 			continue // the stick or disc we run from
 		case vol && !sys:
 			x.Why = "volume"
+		case x.Why != "":
 		case d.Size < minDisk:
 			x.Why = "small"
 		}
@@ -114,6 +168,7 @@ func (q *installReq) check(ds []installDisk) error {
 		return errors.New("請選擇系統硬碟")
 	}
 	seen := map[string]bool{}
+	used := []installDisk{}
 	for _, p := range q.Disks {
 		i := slices.IndexFunc(ds, func(d installDisk) bool { return d.Path == p })
 		if i < 0 || seen[p] {
@@ -123,6 +178,10 @@ func (q *installReq) check(ds []installDisk) error {
 			return errors.New(p + " " + whyZH[ds[i].Why])
 		}
 		seen[p] = true
+		used = append(used, ds[i])
+	}
+	if _, _, _, err := q.split(used); err != nil {
+		return err
 	}
 	switch q.Mode {
 	case "single":
@@ -143,6 +202,35 @@ func (q *installReq) check(ds []installDisk) error {
 	return checkNet(q.Addr, q.Gate, q.DNS)
 }
 
+// split gives the sizes for the disks that get a new table: those of a disk
+// that keeps its table, or else sizes that fit the smallest one.
+func (q installReq) split(ds []installDisk) (boot, sys, data int64, err error) {
+	boot = bootSize(q.Mode)
+	low := int64(0)
+	for _, d := range ds {
+		if low == 0 || d.Size < low {
+			low = d.Size
+		}
+	}
+	sys, data = sysSplit(low, boot, q.Mode == "zfs")
+	for _, d := range ds {
+		if d.Keep == "" {
+			continue
+		}
+		if d.boot < boot {
+			return 0, 0, 0, fmt.Errorf("%s 上有 %s 的資料，會保留原本的分割方式，但這個模式的開機分割區需要更大。請改選原本的模式", d.Path, d.Keep)
+		}
+		boot, sys, data = d.boot, d.sys, 0
+		break
+	}
+	for _, d := range ds {
+		if d.Keep == "" && sys > 0 && d.Size < sysFront(boot)+sys+gib {
+			return 0, 0, 0, fmt.Errorf("%s 太小，放不下和另一顆相同的分割方式", d.Path)
+		}
+	}
+	return
+}
+
 func partOf(disk string, n int) string {
 	if c := disk[len(disk)-1]; c >= '0' && c <= '9' {
 		return fmt.Sprintf("%sp%d", disk, n)
@@ -155,8 +243,21 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := q.check(installDisks(devs, pvGroups())); err != nil {
+	all := installDisks(devs, pvGroups())
+	if err := q.check(all); err != nil {
 		return err
+	}
+	all = slices.DeleteFunc(all, func(d installDisk) bool { return !slices.Contains(q.Disks, d.Path) })
+	bootLen, sysLen, dataLen, err := q.split(all)
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, d := range all {
+		keep[d.Path] = d.Keep != ""
+		if d.Keep != "" {
+			log("保留 " + d.Path + " 上 " + d.Keep + " 的資料\n")
+		}
 	}
 	image := medium + "/nas/system.squashfs"
 	if err := r.openMedium(); err != nil {
@@ -182,6 +283,9 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 			if b.Path != d {
 				continue
 			}
+			if keep[d] {
+				b.Children = slices.DeleteFunc(slices.Clone(b.Children), func(c blockDev) bool { return c.PartName == dataName })
+			}
 			b.walk(func(c blockDev) {
 				switch {
 				case c.Type == "lvm":
@@ -198,10 +302,13 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 				}
 			})
 		}
+		if keep[d] {
+			continue // the table stays, so nothing can happen to the data
+		}
 		if _, err := run("wipefs", "-a", d); err != nil {
 			return err
 		}
-		if _, err := runOpt(cmdOpt{Stdin: sysLayout(bootSize(q.Mode))}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d); err != nil {
+		if _, err := runOpt(cmdOpt{Stdin: sysLayout(bootLen, sysLen, dataLen)}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d); err != nil {
 			return err
 		}
 	}
@@ -541,11 +648,14 @@ func (r *rescue) installScreen(ask func(string) string) {
 	}
 	all := installDisks(devs, pvGroups())
 	ok := []installDisk{}
-	fmt.Print("\n  Disks for the system, at least 120 GB each. Everything on the chosen\n  ones will be erased.\n\n")
+	fmt.Print("\n  Disks for the system, at least 120 GB each. Everything on the chosen\n  ones will be erased, except data that is marked as kept.\n\n")
 	for _, d := range all {
 		if d.Why == "" {
 			ok = append(ok, d)
 			fmt.Printf("  %2d  %-12s %8s  %s\n", len(ok), d.Path, d.GB(), plainASCII(d.Model))
+			if d.Keep != "" {
+				fmt.Printf("      The data of %s next to the system is kept.\n", plainASCII(d.Keep))
+			}
 		} else {
 			fmt.Printf("   -  %-12s %8s  %s\n", d.Path, d.GB(), whyEN[d.Why])
 		}
@@ -631,12 +741,12 @@ var installPage = template.Must(template.New("").Parse(`<!doctype html><html lan
 {{else if .Done}}<div class="c"><b>安裝完成</b><p>先拔掉安裝用的 USB 隨身碟，再按重新開機。約 3 分鐘後，在瀏覽器開啟 {{if .Addr}}https://{{.Addr}}:5001{{else}}同一個網址{{end}}，建立管理員帳號。</p><form method="post" action="/reboot"><button>重新開機</button></form></div>{{end}}
 {{if .Log}}<div class="c"><pre>{{.Log}}</pre></div>{{end}}
 {{if not (or .Busy .Done)}}<form method="post" action="/install">
-<div class="c"><b>1. 系統硬碟</b><p>選一顆，或選兩顆做鏡像，壞一顆仍能開機。每顆至少要 120 GB，建議用 SSD。這些硬碟只放系統，不能再放資料。</p>
-{{range .Disks}}<label class="k"><input type="checkbox" name="d" value="{{.Path}}"{{if .Why}} disabled{{end}}><span>{{.Path}}　{{.GB}}　{{.Model}}{{if .Why}}<br><small>{{index $.Reason .Why}}</small>{{else if .Full}}<br><small>裡面有資料，安裝會清空</small>{{end}}</span></label>{{else}}<p>找不到硬碟。</p>{{end}}
+<div class="c"><b>1. 系統硬碟</b><p>選一顆，或選兩顆做鏡像，壞一顆仍能開機。每顆至少要 120 GB，建議用 SSD。系統只用一部分空間，剩下的會先留著，安裝後可以在「儲存空間」決定要不要用來存資料。</p>
+{{range .Disks}}<label class="k"><input type="checkbox" name="d" value="{{.Path}}"{{if .Why}} disabled{{end}}><span>{{.Path}}　{{.GB}}　{{.Model}}{{if .Why}}<br><small>{{index $.Reason .Why}}</small>{{else if .Keep}}<br><small>系統會清空重裝，旁邊 {{.Keep}} 的資料會保留，安裝後到「儲存空間」加回來</small>{{else if .Full}}<br><small>裡面有資料，安裝會清空</small>{{end}}</span></label>{{else}}<p>找不到硬碟。</p>{{end}}
 <label>選兩顆以上時<select name="m"><option value="raid1">RAID 1（建議）</option><option value="zfs">ZFS 鏡像</option></select></label></div>
 <div class="c"><b>2. 網路</b><label class="k"><input type="radio" name="n" value="auto"{{if not .Net.Port}} checked{{end}}><span>自動取得 IP</span></label><label class="k"><input type="radio" name="n" value="fixed"{{if .Net.Port}} checked{{end}}><span>自己設定</span></label>
 <div class="f"><label>IP 與子網路長度<input name="ip" value="{{.Net.Addr}}" placeholder="192.168.1.10/24"></label><label>閘道<input name="gw" value="{{.Net.Gate}}" placeholder="192.168.1.1"></label><label>DNS 伺服器，用空格分開<input name="dns" value="{{range .Net.DNS}}{{.}} {{end}}" placeholder="192.168.1.1 1.1.1.1"></label></div></div>
-<div class="c"><b>3. 開始安裝</b><label class="k"><input type="checkbox" name="ok" value="1" required><span>我知道選擇的硬碟會全部清空，無法復原</span></label><button>清空並安裝</button></div></form>
+<div class="c"><b>3. 開始安裝</b><label class="k"><input type="checkbox" name="ok" value="1" required><span>我知道選擇的硬碟會清空，無法復原。只有上面寫明會保留的資料不會清空</span></label><button>清空並安裝</button></div></form>
 <div class="c"><b>其他用途</b><p>這支隨身碟也可以修復 NAS，或把備份在 NAS 的電腦還原到這台主機。</p><form method="post" action="/rescue"><button class="s">救援模式</button></form> <form method="get" action="/pc"><button class="s">還原備份的電腦</button></form></div>{{end}}</html>`))
 
 func (r *rescue) installHandler(w http.ResponseWriter, q *http.Request) {

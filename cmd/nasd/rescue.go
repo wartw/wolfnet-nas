@@ -574,7 +574,7 @@ var rescuePage = template.Must(template.New("").Parse(`<!doctype html><html lang
 <style>` + rescueCSS + `</style>
 <h1>NAS 救援模式</h1>
 {{if .Msg}}<div class="c w" role="alert">{{.Msg}}</div>{{end}}
-{{if not .Ready}}<div class="c w">{{if .Dev}}系統硬碟 {{.Dev}} 損壞，讀不到設定，無法在網頁登入。請在 NAS 接上螢幕和鍵盤，先執行「Check and repair the system disk」。{{else}}找不到裝有 NAS 系統的硬碟。如果硬碟壞了，請換一顆新的，用安裝 ISO 重新安裝，再到「儲存空間」的「更換硬體」接回。儲存空間裡的資料會保留。{{end}}</div>
+{{if not .Ready}}<div class="c w">{{if .Dev}}系統硬碟 {{.Dev}} 損壞，讀不到設定，無法在網頁登入。請在 NAS 接上螢幕和鍵盤，先執行「Check and repair the system disk」。{{else}}找不到裝有 NAS 系統的硬碟。如果硬碟壞了，請換一顆新的，用安裝 ISO 重新安裝，再到「儲存空間」的「更換硬體」接回。資料硬碟上的資料會保留；放在系統硬碟上的資料，要那顆硬碟還能讀才救得回來。{{end}}</div>
 {{else if not .In}}<form class="c" method="post" action="/login"><p>請用管理員的帳號登入。</p><label>帳號<input name="u" autocomplete="username" required></label><label>密碼<input name="p" type="password" autocomplete="current-password" required></label><label>驗證碼（有開啟兩步驟驗證才需要）<input name="c" inputmode="numeric" autocomplete="one-time-code"></label><button>登入</button></form>
 {{else}}{{if .Busy}}<div class="c w">正在執行：{{.Busy}}。請不要關機，這個頁面會自動更新。</div><script>setTimeout(()=>location.reload(),3000)</script>{{else if .Last}}<div class="c w">{{.Last}}</div>{{end}}
 {{if .Log}}<div class="c"><pre>{{.Log}}</pre></div>{{end}}

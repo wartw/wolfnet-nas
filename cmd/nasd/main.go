@@ -446,6 +446,9 @@ func routes() http.Handler {
 		if v == nil {
 			return nil, errors.New("找不到儲存空間")
 		}
+		if placeOf(volumeParts(*v)) != "" {
+			return nil, errOnSystem
+		}
 		m := dataMembers(*v)
 		groups := [][]string{}
 		if v.Kind == "zfs" {
@@ -500,7 +503,28 @@ func routes() http.Handler {
 		audit(c, "變更自動檢查與最佳化的設定")
 		return done(update(func(s *State) error { s.Care = q; return nil }))
 	})
-	get("sysdisk", true, func(*call) (any, error) { return systemMirror(), nil })
+	get("sysdisk", true, func(*call) (any, error) {
+		return struct {
+			sysMirror
+			Data sysData `json:"data"`
+		}{systemMirror(), systemData()}, nil
+	})
+	post("sysdisk/volume", true, func(c *call) (any, error) {
+		var q sysVolumeReq
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "在系統碟建立儲存空間")
+		return createSysVolume(q)
+	})
+	post("sysdisk/grow", true, func(c *call) (any, error) {
+		var q struct{ Confirm string }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, "把系統碟的剩餘空間交給系統")
+		return growSystem(q.Confirm)
+	})
 	post("sysdisk/replace", true, func(c *call) (any, error) {
 		var q sysReplace
 		if err := c.body(&q); err != nil {

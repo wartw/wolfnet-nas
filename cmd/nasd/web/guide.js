@@ -1,7 +1,7 @@
 // The first steps after the account is made. Every step can be skipped, and
 // what is done already shows as done, so it can be opened again at any time.
 import { h, api, act, btn, bytes, field, input, select, toast } from './core.js';
-import { createVolume, editShare, editUser, tag } from './views.js';
+import { createVolume, editShare, editUser, sysVolume, tag } from './views.js';
 import { firewall } from './gateway.js';
 import { ddns } from './system.js';
 
@@ -24,11 +24,11 @@ export function guide(me, open) {
         next: async () => { if (n.value.trim() !== o.host) await api('hostname', { name: n.value.trim() }); if (zo.value !== t.zone) await api('time', { zone: zo.value, ntp: t.ntp, servers: t.servers, set: '' }); } };
     } },
     { name: '儲存空間', done: async () => (await api('volumes')).length > 0, draw: async () => {
-      const [v, l, k] = await Promise.all([api('volumes'), api('levels'), api('disks')]), free = k.filter(usable), jobs = (await api('jobs')).filter(j => j.state === 'running');
+      const [v, l, k, y] = await Promise.all([api('volumes'), api('levels'), api('disks'), api('sysdisk')]), free = k.filter(usable), jobs = (await api('jobs')).filter(j => j.state === 'running');
       return { body: [h('p', {}, '選幾顆硬碟組成儲存空間，檔案都放在這裡。兩顆以上可以在一顆硬碟壞掉時保住資料。'),
         v.map(x => h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, x.name), tag('已建立', 'ok')), h('div', { class: 'small dim' }, x.levelName + '，共 ' + bytes(x.size)))),
         jobs.map(j => h('p', { class: 'note' }, j.title + '…完成後會自動出現在這裡')),
-        !v.length && !free.length && !jobs.length && h('p', { class: 'note warn' }, '沒有可用的硬碟。接上硬碟後，這裡會自動出現。系統碟不能用來放檔案。'),
+        !v.length && !free.length && !jobs.length && [h('p', { class: 'note warn' }, '沒有可用的硬碟。接上硬碟後，這裡會自動出現。'), y.data.state === 'free' && h('p', { class: 'small' }, '只有這組硬碟的話，也可以用系統碟剩下的 ' + bytes(y.data.size) + '，但會加快硬碟老化，壞掉時系統和資料可能一起失效。'), y.data.state === 'free' && h('div', {}, btn('用系統碟存資料', () => sysVolume(y.data).then(draw)))],
         free.length > 0 && !jobs.length && h('div', {}, btn(v.length ? '再建立一個' : '建立儲存空間（可用硬碟 ' + free.length + ' 顆）', () => createVolume(free, l).then(draw), v.length ? '' : 'main'))], key: [v, k.length, jobs.map(j => j.title)] };
     } },
     { name: '共享資料夾', done: async () => (await api('shares')).length > 0, draw: async () => {

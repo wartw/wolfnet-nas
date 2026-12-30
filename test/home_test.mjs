@@ -30,7 +30,7 @@ const nas = {
   me: { name: 'amy', admin: true, groups: [] }, manage: [], vms: false, mods: ['s3', 'docker'], apps: [{ id: 'jellyfin', name: 'Jellyfin', port: 8096, scheme: 'http' }],
   desk: { home: ['files', 'storage', 'shares', 'apps', 'settings'], widgets: null, told: false },
   remotes: [{ id: 'r1', type: 's3', name: 'R2', params: { provider: 'Cloudflare' } }, { id: 'r2', type: 'drive', name: '我的 Google', params: { client_id: '123456-abc.apps.googleusercontent.com' }, account: 'amy@example.com' }],
-  clouds: [{ id: 'c1', remote: 'r2', path: '', share: 'data', name: 'Google', cache: 10, ro: false, up: false, login: true, waiting: 0, error: '' }], jobs: [], gone: ['r2'],
+  clouds: [{ id: 'c1', remote: 'r2', path: '', share: 'data', name: 'Google', cache: 10, ro: false, up: false, login: true, waiting: 0, error: '' }], jobs: [], gone: ['r2'], room: { state: 'none' },
 };
 const names = { s3: 'S3 伺服器', san: '區塊儲存', vms: '虛擬機', docker: 'Docker 容器', fns: '無伺服器', tail: 'Tailscale' };
 const storeList = () => [...Object.entries(names).map(([id, name]) => ({ id, name, desc: '', like: '', module: true, installed: nas.mods.includes(id), running: true, local: id !== 'vms', mb: id === 'vms' ? 500 : 0, kept: id === 'san' ? 'yes' : '' })),
@@ -39,8 +39,8 @@ const answers = {
   'GET hello': () => ({ host: 'nas', setup: false, user: nas.me, manage: nas.manage, files: true, vms: nas.vms, guide: false, mods: nas.mods, apps: nas.me.admin ? nas.apps : undefined, desk: nas.desk }),
   'POST me/desk': b => { for (const k of ['home', 'widgets']) if (b[k]) nas.desk[k] = b[k]; nas.desk.told ||= !!b.told; return { ok: true }; },
   'GET me/news': () => ({ version: 'dev', notes: [], next: null }), 'GET updates': () => ({ versions: {} }), 'GET updates/release': () => ({}), 'GET release': () => ({}),
-  'GET store': storeList, 'GET jobs': () => nas.jobs, 'GET volumes': () => [{ name: 'volume1', size: 4e12, used: 1e12, avail: 3e12, level: 'raid1', levelName: 'RAID 1', fs: 'btrfs', members: [], actions: [], detail: '', progress: -1, health: 'healthy' }],
-  'GET shares': () => [{ name: 'data' }], 'GET disks': () => [], 'GET levels': () => [], 'GET sysdisk': () => ({ kind: '', disks: [] }), 'GET foreign': () => [],
+  'GET store': storeList, 'GET jobs': () => nas.jobs, 'GET volumes': () => [{ name: 'volume1', size: 4e12, used: 1e12, avail: 3e12, level: 'raid1', levelName: 'RAID 1', fs: 'btrfs', members: [], actions: [], detail: '', progress: -1, health: 'healthy' }, ...(nas.more || [])],
+  'GET shares': () => [{ name: 'data' }], 'GET disks': () => nas.disks || [], 'GET levels': () => [], 'GET sysdisk': () => ({ kind: '', disks: [], data: nas.room }), 'GET foreign': () => [],
   'GET tasks': () => [{ id: 't', type: 'backup', enabled: true, name: '照片', lastRun: '2026-12-29T03:00:00Z', lastOK: false, lastMsg: '', schedule: { every: 'daily', hour: 3, min: 0 } }],
   'GET events': () => [{ t: new Date().toISOString(), level: 'warn', msg: '測試事件' }],
   'GET clouds': () => nas.clouds, 'GET remotes': () => ({ remotes: nas.remotes, types: [{ id: 's3', name: 'S3', fields: [] }, { id: 'drive', name: 'Google 雲端硬碟', fields: [] }, { id: 'onedrive', name: 'OneDrive', fields: [] }], providers: [{ id: 'Other', name: '其他' }], presets: [{ id: 'r2', name: 'Cloudflare R2', key: 'account', label: '帳號 ID', areas: [{ id: '', name: '自動' }] }], s3: { r1: { preset: 'other' } }, gone: nas.gone }),
@@ -170,6 +170,31 @@ await press(by('連接', win())); await press(by('OneDrive', dlg())); await wait
 ok(dlg()?.textContent.includes('放進 NAS'), 'no second step'); await submit({ nm: 'OneDrive' }); await wait(150);
 ok(nas.clouds.length === 2 && nas.clouds[1].remote === 'r3' && nas.clouds[1].cache === 10, 'not connected: ' + JSON.stringify(nas.clouds[1]));
 await press(by('連接', win())); await press(by('Cloudflare R2', dlg())); await wait(80); ok($('[name=preset]', dlg())?.value === 'r2', 'the preset is not chosen'); await press(by('取消', dlg())); await wait(50);
+await press($$('.win .back').at(-1));
+
+// data on the system disk: nothing without every risk and the name
+nas.room = { state: 'none', disks: ['sda'], risks: [] };
+await press($('.home [data-id=storage]')); await wait(250);
+ok(win().textContent.includes('不能安全地縮小') && !by('用來存資料', win()), 'an old system disk gets an offer');
+await press(by('可以怎麼做', win())); ok(dlg().textContent.includes('加一顆硬碟') && dlg().textContent.includes('整台接回'), 'no way out: ' + dlg()?.textContent); await press(by('關閉', dlg()));
+await press($$('.win .back').at(-1));
+nas.room = { state: 'free', disks: ['sda'], size: 22e9, system: 85e9, mirror: false, risks: [{ id: 'lost', text: '資料會一起消失' }, { id: 'wear', text: '壽命會更快用完' }] };
+await press($('.home [data-id=storage]')); await wait(250);
+ok(win().textContent.includes('未使用') && win().textContent.includes('加快硬碟老化'), 'the room is not shown');
+await press(by('用來存資料', win())); ok(dlg().textContent.includes('資料會一起消失') && dlg().textContent.includes('壽命會更快用完'), 'the risks are not shown');
+const before = sent.length;
+await submit({ cf: 'sda' }); ok(sent.length === before && !!dlg(), 'made without the risks');
+for (const e of $$('[name=risk]', dlg())) e.checked = true;
+await submit({ cf: 'sda', fs: 'zfs' }); await wait(100);
+ok(sent.at(-1)[0] === 'POST sysdisk/volume' && sent.at(-1)[1].accept.join() === 'lost,wear' && sent.at(-1)[1].fs === 'zfs' && sent.at(-1)[1].confirm === 'sda' && !sent.at(-1)[1].wipe, 'sent: ' + JSON.stringify(sent.at(-1)));
+await press(by('交給系統', win())); await submit({ w: 'sda' }); await wait(50); ok(sent.at(-1)[0] === 'POST sysdisk/grow' && sent.at(-1)[1].confirm === 'sda', 'grow: ' + JSON.stringify(sent.at(-1)));
+await press($$('.win .back').at(-1));
+nas.room = { state: 'used', volume: 'volume2', disks: ['sda'], risks: [] };
+nas.disks = [{ name: 'sda', size: 120e9, id: 'x', serial: 'x', model: 'm', ssd: true, use: 'system', volume: 'volume2', smart: { temp: 30, wear: 72 }, health: { level: 'watch', why: ['SSD 壽命已用 72%'] } }];
+nas.more = [{ name: 'volume2', size: 2e10, used: 1e9, avail: 1.9e10, level: 'basic', levelName: 'Basic（單碟）', fs: 'btrfs', members: [{ disk: 'sda', state: 'in_sync', role: 'md0' }], actions: ['scrub'], detail: '', progress: -1, health: 'healthy', onSystem: 'yes' }];
+await press($('.home [data-id=storage]')); await wait(250);
+ok(['和系統放在同一組硬碟', '壽命越快用完', '無法開機', 'SSD 壽命已用 72%', '系統碟，volume2'].every(x => win().textContent.includes(x)), 'the lasting note: ' + win().textContent.slice(0, 600));
+ok(!win().textContent.includes('系統碟的剩餘空間') && !by('變更硬碟或模式', win()), 'offers what cannot be done');
 await press($$('.win .back').at(-1));
 
 // Back on a phone closes the page with all programs

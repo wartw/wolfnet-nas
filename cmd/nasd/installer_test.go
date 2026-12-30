@@ -112,7 +112,7 @@ func TestInstallDiskSize(t *testing.T) {
 
 func TestSysLayout(t *testing.T) {
 	for mode, kib := range map[string]string{"single": "size=10485760KiB,", "raid1": "size=10485760KiB,", "zfs": "size=44040192KiB,"} {
-		if l := sysLayout(bootSize(mode)); !strings.Contains(l, kib) || strings.Count(l, "\n") != 5 {
+		if l := sysLayout(bootSize(mode), 0, 0); !strings.Contains(l, kib) || strings.Count(l, "\n") != 5 {
 			t.Error(mode, l)
 		}
 	}
