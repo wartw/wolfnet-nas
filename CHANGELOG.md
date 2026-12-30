@@ -7,6 +7,10 @@
 - **重大漏洞清單**：不再逐頁向 ubuntu.com 查詢，改成讀 Ubuntu 官方每個版本現成的一個檔案，不會再因為 504 查不完。24.04 和 26.04 都一樣。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
 - **清單的日期**：「更新」頁寫明 Ubuntu 是什麼時候發布這份資料、NAS 什麼時候確認過是最新的。一時連不上時保留上次的清單，連續兩天都讀不到才會顯示原因。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
 - **舊核心**：清單只算正在使用和最新的核心，留在硬碟上備用的舊核心不再列入。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
+- **SWAP 自動啟用**：新安裝和更新後的 NAS 都會自動建立，不用設定，重新開機後也在。至少 10 GB，用量持續偏高時自動加大，最多 30 GB，系統硬碟一定保留 10 GB 可用。到上限時會通知。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
+- **原本的 SWAP 設定**：已經有的保留不動，不足 10 GB 才補上。你自己關閉過的會維持關閉。系統硬碟放不下時，改用壓縮的記憶體。在「設定」的「系統」可以查看和開關。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
+- **全新安裝的系統硬碟**：至少要 120 GB，ISO 和安裝在現有 Ubuntu 上都一樣。更新、修復和改回上一版不受限制，較小的系統硬碟可以繼續用。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
+- **系統硬碟的分割**：全新安裝時，放核心的分割區從 2 GB 加大到 10 GB。更換系統鏡像的硬碟時，新硬碟照現有的分割方式，所以舊版安裝的 NAS 也能換。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
 
 ## 0.7.11
 

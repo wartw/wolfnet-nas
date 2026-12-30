@@ -45,7 +45,9 @@ func (d installDisk) GB() string { return fmt.Sprintf("%.0f GB", float64(d.Size)
 
 const (
 	sysPool = "nas-system"
-	minDisk = 14e9
+	// 120 GB as the label of a disk counts them; what GB shows as 120 is enough.
+	// Only for a new system: one that is there may be smaller, and stays usable.
+	minDisk = 119.5e9
 	target  = "/mnt/nas"
 	medium  = "/run/nas-medium"
 )
@@ -96,8 +98,8 @@ func installDisks(devs []blockDev, vgs map[string]string) []installDisk {
 	return l
 }
 
-var whyZH = map[string]string{"volume": "屬於儲存空間或 RAID，不能選", "small": "太小，至少要 16 GB"}
-var whyEN = map[string]string{"volume": "belongs to a volume or RAID, cannot be used", "small": "too small, 16 GB needed"}
+var whyZH = map[string]string{"volume": "屬於儲存空間或 RAID，不能選", "small": "太小，系統硬碟至少要 120 GB"}
+var whyEN = map[string]string{"volume": "belongs to a volume or RAID, cannot be used", "small": "too small, 120 GB needed"}
 
 var reNASHost = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,13}[a-zA-Z0-9])?$`)
 
@@ -199,7 +201,7 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 		if _, err := run("wipefs", "-a", d); err != nil {
 			return err
 		}
-		if _, err := runOpt(cmdOpt{Stdin: sysLayout}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d); err != nil {
+		if _, err := runOpt(cmdOpt{Stdin: sysLayout(bootSize(q.Mode))}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d); err != nil {
 			return err
 		}
 	}
@@ -253,7 +255,7 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 			return err
 		}
 	}
-	if err := steps(func(string) {}, []string{"mkfs.ext4", "-q", "-F", "-L", "nas-boot", boot}, []string{"mkdir", "-p", target + "/boot"}, []string{"mount", "-t", "ext4", boot, target + "/boot"},
+	if err := steps(func(string) {}, []string{"mkfs.ext4", "-q", "-F", "-m", "1", "-L", "nas-boot", boot}, []string{"mkdir", "-p", target + "/boot"}, []string{"mount", "-t", "ext4", boot, target + "/boot"},
 		[]string{"mkdir", "-p", target + "/boot/efi"}, []string{"mount", "-t", "vfat", parts(2)[0], target + "/boot/efi"}); err != nil {
 		return err
 	}
@@ -539,7 +541,7 @@ func (r *rescue) installScreen(ask func(string) string) {
 	}
 	all := installDisks(devs, pvGroups())
 	ok := []installDisk{}
-	fmt.Print("\n  Disks for the system. Everything on the chosen ones will be erased.\n\n")
+	fmt.Print("\n  Disks for the system, at least 120 GB each. Everything on the chosen\n  ones will be erased.\n\n")
 	for _, d := range all {
 		if d.Why == "" {
 			ok = append(ok, d)
@@ -629,7 +631,7 @@ var installPage = template.Must(template.New("").Parse(`<!doctype html><html lan
 {{else if .Done}}<div class="c"><b>安裝完成</b><p>先拔掉安裝用的 USB 隨身碟，再按重新開機。約 3 分鐘後，在瀏覽器開啟 {{if .Addr}}https://{{.Addr}}:5001{{else}}同一個網址{{end}}，建立管理員帳號。</p><form method="post" action="/reboot"><button>重新開機</button></form></div>{{end}}
 {{if .Log}}<div class="c"><pre>{{.Log}}</pre></div>{{end}}
 {{if not (or .Busy .Done)}}<form method="post" action="/install">
-<div class="c"><b>1. 系統硬碟</b><p>選一顆，或選兩顆做鏡像，壞一顆仍能開機。這些硬碟只放系統，不能再放資料，建議用小容量 SSD。</p>
+<div class="c"><b>1. 系統硬碟</b><p>選一顆，或選兩顆做鏡像，壞一顆仍能開機。每顆至少要 120 GB，建議用 SSD。這些硬碟只放系統，不能再放資料。</p>
 {{range .Disks}}<label class="k"><input type="checkbox" name="d" value="{{.Path}}"{{if .Why}} disabled{{end}}><span>{{.Path}}　{{.GB}}　{{.Model}}{{if .Why}}<br><small>{{index $.Reason .Why}}</small>{{else if .Full}}<br><small>裡面有資料，安裝會清空</small>{{end}}</span></label>{{else}}<p>找不到硬碟。</p>{{end}}
 <label>選兩顆以上時<select name="m"><option value="raid1">RAID 1（建議）</option><option value="zfs">ZFS 鏡像</option></select></label></div>
 <div class="c"><b>2. 網路</b><label class="k"><input type="radio" name="n" value="auto"{{if not .Net.Port}} checked{{end}}><span>自動取得 IP</span></label><label class="k"><input type="radio" name="n" value="fixed"{{if .Net.Port}} checked{{end}}><span>自己設定</span></label>
