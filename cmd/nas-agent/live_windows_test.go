@@ -262,6 +262,10 @@ func (l *live) windows() {
 	if s, err := power(context.Background(), `[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw`); err != nil || !strings.Contains(s, "[正常] 連線") || strings.Contains(s, l.n.code("t2")) {
 		t.Error("clipboard: ", s, err)
 	}
+	l.n.set(func() { l.n.diags = nil })
+	press(h, 203)
+	l.next("sent", "已經傳給 NAS")
+	l.told("asked")
 	press(h, 102)
 	h = l.next("repair", "沒有發現")
 	press(h, closeID)

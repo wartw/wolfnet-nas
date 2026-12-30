@@ -288,10 +288,13 @@ func loop() error {
 		refused
 	)
 	was, bad := unknown, 0
+	var tell teller
+	var lost time.Time // when the NAS went away, and with what
+	var lostBy error
 	for {
 		mu.Lock()
 		rep := describe()
-		rep.Run, rep.IP = mem.Last, n.myIP()
+		rep.Run, rep.IP, rep.Diag = mem.Last, n.myIP(), true
 		if cur != nil {
 			x := *cur
 			rep.Run = &x
@@ -309,8 +312,14 @@ func loop() error {
 			} else {
 				bad = 0
 			}
+			switch {
+			case is == refused:
+				tell.tell(n, "refused", err, 24*time.Hour)
+			case lost.IsZero():
+				lost, lostBy = time.Now(), err
+			}
 			if is != was {
-				fmt.Println("NAS:", err, trouble(err))
+				logln("NAS:", err, trouble(err))
 				if is == refused {
 					showRefused(true)
 				}
@@ -320,12 +329,19 @@ func loop() error {
 			continue
 		}
 		if was == away || was == refused {
-			fmt.Println("NAS: connected again")
+			logln("NAS: connected again")
 		}
 		if was == unknown || was == refused {
 			showRefused(false)
 		}
 		was, bad = good, 0
+		if !lost.IsZero() && time.Since(lost) > 10*time.Minute {
+			tell.tell(n, "away", fmt.Errorf("from %s to now: %w", lost.Format("2006-01-02 15:04:05"), lostBy), time.Hour)
+		}
+		lost = time.Time{}
+		if o.Diag {
+			tell.tell(n, "asked", nil, 90*time.Second)
+		}
 		if rep.Ask {
 			os.Remove(askFile())
 		}
@@ -339,9 +355,9 @@ func loop() error {
 		if idle && o.Agent != "" && o.Agent != sum && time.Since(tried[o.Agent]) > 6*time.Hour {
 			tried[o.Agent] = time.Now()
 			if err := n.update(self, o.Agent); err != nil {
-				fmt.Println("update:", err)
+				logln("update:", err)
 			} else {
-				fmt.Println("updated, starting again")
+				logln("updated, starting again")
 				return restart()
 			}
 		}
@@ -368,14 +384,17 @@ func loop() error {
 				if r.State == "stopped" && work.leaving() {
 					return // not written down, so it is made again after the next start
 				}
-				fmt.Println("backup:", r.State, r.Message)
+				logln("backup:", r.State, r.Message)
 				mu.Lock()
 				cancel()
 				mem.Last, cur = &r, nil
 				if err := mem.save(); err != nil {
-					fmt.Println(err)
+					logln(err)
 				}
 				mu.Unlock()
+				if r.State == "failed" {
+					tell.tell(n, "failed", errors.New(r.Message), 10*time.Minute)
+				}
 			}()
 			time.Sleep(2 * time.Second)
 			continue

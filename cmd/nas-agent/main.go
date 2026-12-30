@@ -4,6 +4,7 @@
 //	nas-agent status         says how it is going
 //	nas-agent backup         asks the NAS for a backup now
 //	nas-agent test           says whether a backup would work, and changes nothing
+//	nas-agent report [send]  shows all that helps to find a fault, or sends it to the NAS
 //	nas-agent repair         finds what is broken here and mends it
 //	nas-agent uninstall      removes it; the backups on the NAS stay
 //	nas-agent run            what the service runs
@@ -22,7 +23,7 @@ import (
 
 var version = "0.7.3"
 
-const usage = "usage: nas-agent install CODE | status | backup | test | repair | uninstall"
+const usage = "usage: nas-agent install CODE | status | backup | test | report [send] | repair | uninstall"
 
 func main() {
 	cmd := ""
@@ -56,6 +57,16 @@ func main() {
 		err = askNow()
 	case "test":
 		err = examine(ownCode()).print()
+	case "report":
+		d := diagnose("asked", nil, ownCode(), nil)
+		if len(os.Args) == 3 && os.Args[2] == "send" {
+			s, ok := handOver(d, ownCode())
+			if fmt.Println(s); !ok {
+				err = errReported
+			}
+		} else {
+			fmt.Print(d.Text())
+		}
 	case "repair":
 		err = repair(ownCode()).print()
 	case "uninstall":

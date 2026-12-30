@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,76 @@ import (
 
 // doRepair is what a person does about it.
 const doRepair = "請選「修復」"
+
+const stampLog = true
+
+var ourPlaces = []string{filepath.Dir(confDir), filepath.Dir(program), `C:\Windows\System32`}
+
+func serviceLog() []string {
+	f, err := os.Open(filepath.Join(stateDir, "agent.log"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.Size() > 128<<10 {
+		f.Seek(-128<<10, 2)
+	}
+	b, _ := io.ReadAll(f)
+	return strings.Split(strings.TrimSpace(strings.ToValidUTF8(string(b), "")), "\n")
+}
+
+// facts are what else may matter about the system.
+func facts() (r []string) {
+	add := func(n, f string, a ...any) { r = append(r, n+"："+fmt.Sprintf(f, a...)) }
+	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, registry.QUERY_VALUE); err == nil {
+		for _, n := range []string{"DisplayVersion", "EditionID", "InstallationType"} {
+			if s, _, err := k.GetStringValue(n); err == nil {
+				add(n, "%s", s)
+			}
+		}
+		if n, _, err := k.GetIntegerValue("UBR"); err == nil {
+			add("更新版次", "%d", n)
+		}
+		k.Close()
+	}
+	add("已開機", "%s", ago(int(windows.DurationSinceBoot().Seconds())))
+	var m struct {
+		size, load                                       uint32
+		total, free, pages, freePages, virt, freeVirt, x uint64
+	}
+	m.size = uint32(unsafe.Sizeof(m))
+	if ok, _, _ := kernel32.NewProc("GlobalMemoryStatusEx").Call(uintptr(unsafe.Pointer(&m))); ok != 0 {
+		add("記憶體", "%s，可用 %s", gb(int64(m.total)), gb(int64(m.free)))
+	}
+	add("系統管理員權限", "%v", admin() == nil)
+	l := lookHere()
+	add("安裝狀態", "服務 %v、執行中 %v、程式檔 %v、資料夾 %v、已安裝清單 %v", l.service, l.running, l.program, l.folder, l.entry)
+	if m, s, err := openService(); err == nil {
+		if s != nil {
+			if c, err := s.Config(); err == nil {
+				add("服務設定", "啟動類型 %d，帳號 %s，命令 %s", c.StartType, c.ServiceStartName, c.BinaryPathName)
+			}
+			if q, err := s.Query(); err == nil {
+				add("服務狀態", "%d，結束代碼 %d，服務代碼 %d", q.State, q.Win32ExitCode, q.ServiceSpecificExitCode)
+			}
+			s.Close()
+		}
+		m.Disconnect()
+	}
+	for _, s := range []string{"VSS", "swprv"} {
+		if k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+s, registry.QUERY_VALUE); err == nil {
+			v, _, _ := k.GetIntegerValue("Start")
+			k.Close()
+			add(s+" 的啟動類型", "%d", v)
+		}
+	}
+	if n, err := power(timeout(time.Minute), `(Get-CimInstance Win32_ShadowCopy | Measure-Object).Count`); err == nil {
+		add("現有的快照", "%s 個，備份程式留下 %d 個", n, len(readShadows()))
+	} else {
+		add("現有的快照", "讀不到：%s", err)
+	}
+	return r
+}
 
 func command() string { return `"` + program + `" run` }
 

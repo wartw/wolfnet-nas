@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,6 +34,8 @@ type fakeNAS struct {
 	seen   time.Time
 	report link.Report
 	last   *link.Run
+	want   bool // a diagnosis
+	diags  []link.Diag
 }
 
 func newFakeNAS() *fakeNAS {
@@ -63,8 +66,25 @@ func newFakeNAS() *fakeNAS {
 		if x := n.report.Run; x != nil && x.State != "running" {
 			n.last = x
 		}
-		json.NewEncoder(w).Encode(link.Orders{Agent: sum("nas-agent"), Restic: sum("restic"), Password: "x", Plan: n.plan, Run: n.run, Wait: 2})
+		json.NewEncoder(w).Encode(link.Orders{Agent: sum("nas-agent"), Restic: sum("restic"), Password: "x", Plan: n.plan, Run: n.run, Wait: 2, Diag: n.want})
 	}))
+	m.HandleFunc("POST /diag", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var d link.Diag
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if len(b) > link.DiagMax || json.Unmarshal(b, &d) != nil {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		if strings.Contains(string(b), "t1") && strings.Contains(string(b), n.code("t1")) {
+			d.Name = "THE CODE IS IN IT"
+		}
+		n.diags, n.want = append(n.diags, d), false
+		if _, tok, _ := r.BasicAuth(); tok != n.token {
+			http.Error(w, "the code is no longer valid", 401)
+		}
+	})
 	m.HandleFunc("GET /bin/{name}", func(w http.ResponseWriter, r *http.Request) {
 		n.mu.Lock()
 		f := n.files[r.PathValue("name")]
@@ -242,8 +262,35 @@ type breakage struct {
 	quiet bool // a backup works all the same, so the test passes
 }
 
+// told waits for a diagnosis.
+func (l *live) told(why string) {
+	l.t.Helper()
+	var d link.Diag
+	wait(l.t, "a diagnosis: "+why, 2*time.Minute, func() bool {
+		l.n.mu.Lock()
+		defer l.n.mu.Unlock()
+		for _, x := range l.n.diags {
+			if x.Why == why {
+				d, l.n.diags = x, nil
+				return true
+			}
+		}
+		return false
+	})
+	l.t.Logf("---- diagnosis\n%s", d.Text())
+	if d.Name != link.Plain(hostname(), 64) || d.ID != "h1" || d.System == "" || len(d.Paths) != 1 || len(d.Facts) < 5 || len(d.Checks) < 3 || d.Installed.IsZero() {
+		l.t.Error("something is missing")
+	}
+}
+
 func (l *live) key() {
+	l.n.set(func() { l.n.want = true })
+	l.told("asked")
+	l.has(l.do(true, program, "report"), "== 檢查結果", "== 備份程式的記錄")
+	l.has(l.do(true, program, "report", "send"), "已經傳給 NAS")
+	l.told("asked")
 	l.n.set(func() { l.n.token = "t2" })
+	l.told("refused")
 	l.has(l.do(false, program, "test"), "已經失效")
 	l.has(l.do(false, program, "repair"), "重新安裝備份程式")
 	l.has(l.do(false, l.setup, "repair"), "重新安裝備份程式")

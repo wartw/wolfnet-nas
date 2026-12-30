@@ -11,6 +11,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"nasos/internal/link"
 )
 
 const (
@@ -50,7 +52,7 @@ func window(cmd string) bool {
 	code := ownCode()
 	noConsole()
 	agreed := len(os.Args) > 2 && os.Args[2] == "yes" // in the window before the question of Windows
-	up := windows.GetCurrentProcessToken().IsElevated()
+	up := admin() == nil                              // what counts is what Windows lets us do
 	if cmd == "" {
 		if cmd = choose(code, up); cmd == "" {
 			return true
@@ -163,11 +165,13 @@ func do(cmd, code string) (next string) {
 		return result(iconInfo, "安裝完成，這台電腦已經連上 NAS", "會依照 NAS 上設定的時間自動備份。\n\n以後要測試、修復或移除，請打開 Windows 設定裡已安裝的應用程式，在「"+appName+"」按「修改」。這個下載的檔案可以刪除。", nil, button{id: 103, label: "測試"})
 	case "fix":
 		var r *report
-		during("正在檢查和修復", "通常不到一分鐘。正在進行的備份如果需要停止，之後會自動重新開始。", func() { r = repair(code) })
-		return result(iconOf(r), r.head(), r.lines(), r, button{id: 103, label: "測試"})
+		var d link.Diag
+		during("正在檢查和修復", "通常不到一分鐘。正在進行的備份如果需要停止，之後會自動重新開始。", func() { r = repair(code); d = diagnose("asked", nil, code, r) })
+		return result(iconOf(r), r.head(), r.lines(), &outcome{r, d, code}, button{id: 103, label: "測試"})
 	case "check":
 		var r *report
-		during("正在測試", "正在檢查連線、權限、磁碟和 NAS 的空間。不會更改資料。", func() { r = examine(code) })
+		var d link.Diag
+		during("正在測試", "正在檢查連線、權限、磁碟和 NAS 的空間。不會更改資料。", func() { r = examine(code); d = diagnose("asked", nil, code, r) })
 		more := button{id: 102, label: "修復"}
 		if !installed() {
 			more = button{}
@@ -175,7 +179,7 @@ func do(cmd, code string) (next string) {
 				more = button{id: 101, label: "安裝"}
 			}
 		}
-		return result(iconOf(r), r.head(), r.lines(), r, more)
+		return result(iconOf(r), r.head(), r.lines(), &outcome{r, d, code}, more)
 	case "remove":
 		var left []string
 		var err error
@@ -199,18 +203,34 @@ func iconOf(r *report) uintptr {
 	return iconInfo
 }
 
+// outcome is what a person can hand to somebody who helps.
+type outcome struct {
+	*report
+	diag link.Diag
+	code string
+}
+
 // result shows an end that a person may want to keep, or to go on from.
-func result(icon uintptr, head, text string, r *report, more button) (next string) {
-	const copyID, saveID = 201, 202
+func result(icon uintptr, head, text string, r *outcome, more button) (next string) {
+	const copyID, saveID, sendID = 201, 202, 203
 	d := dialog{icon: icon, head: head, text: strings.ReplaceAll(text, "\n[", "\n\n["), def: closeID}
 	if more.id != 0 {
 		d.buttons = append(d.buttons, more)
 	}
 	if r != nil {
-		d.buttons = append(d.buttons, button{id: copyID, label: "複製結果"}, button{id: saveID, label: "存成檔案"})
-		d.foot = "需要別人幫忙時，可以把結果傳給對方。裡面沒有備份金鑰。"
+		d.buttons = append(d.buttons, button{id: sendID, label: "傳給 NAS"}, button{id: saveID, label: "存成檔案"}, button{id: copyID, label: "複製結果"})
+		d.foot = "找不到原因時，可以把完整的診斷資料傳給 NAS，或存成檔案給幫忙的人。裡面有系統、磁碟、網路和備份程式的記錄，沒有金鑰和你的檔案名稱。"
 	}
 	d.buttons = append(d.buttons, button{id: closeID, label: "關閉"})
+	sent := make(chan string, 1)
+	d.tick = func(hwnd uintptr) {
+		select {
+		case s := <-sent:
+			setText(hwnd, 2, s)
+			enable(hwnd, sendID, true)
+		default:
+		}
+	}
 	d.press = func(hwnd uintptr, id int) bool {
 		switch id {
 		case copyID:
@@ -219,9 +239,13 @@ func result(icon uintptr, head, text string, r *report, more button) (next strin
 			} else {
 				setText(hwnd, 2, "沒有複製成功，請再按一次。")
 			}
+		case sendID:
+			setText(hwnd, 2, "正在傳送…")
+			enable(hwnd, sendID, false)
+			go func() { s, _ := handOver(r.diag, r.code); sent <- s }()
 		case saveID:
-			name := fmt.Sprintf("NAS備份%s結果-%s.txt", r.kind, r.at.Format("20060102-1504"))
-			if f, err := saveText(hwnd, name, r.text()); err != nil {
+			name := fmt.Sprintf("NAS備份診斷-%s.txt", r.at.Format("20060102-1504"))
+			if f, err := saveText(hwnd, name, r.diag.Text()); err != nil {
 				setText(hwnd, 2, "沒有存成功："+err.Error())
 			} else if f != "" {
 				setText(hwnd, 2, "已經存成 "+filepath.Base(f)+"。")

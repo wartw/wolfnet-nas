@@ -219,6 +219,8 @@ func examine(extra string) *report {
 	if known {
 		used := checkSources(r, h.Plan)
 		checkRoom(r, h, used)
+	} else if err != nil {
+		checkSources(r, link.Plan{What: "all"}) // at least the drive of the system
 	}
 	if there {
 		lastly(r)

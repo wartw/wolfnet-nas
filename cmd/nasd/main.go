@@ -789,6 +789,22 @@ func routes() http.Handler {
 		return out, nil
 	})
 	get("pcs/refused", true, func(*call) (any, error) { return refusedNow(time.Now()), nil })
+	get("pcdiag", true, func(*call) (any, error) { return diagViews(), nil })
+	m.HandleFunc("GET /api/pcdiag/{id}", guarded(true, func(w http.ResponseWriter, r *http.Request, _ *User) {
+		x, err := diagGet(r.PathValue("id"))
+		if err != nil {
+			fail(w, 404, err)
+			return
+		}
+		// Others wrote it: a browser must save it and never open it as a page.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		w.Header().Set("Content-Disposition", `attachment; filename="nas-diag-`+x.At.Format("20060102-150405")+`.txt"`)
+		io.WriteString(w, "\ufeff"+strings.ReplaceAll(x.text(), "\n", "\r\n"))
+	}))
+	del("pcdiag/{id}", func(c *call) (any, error) { return done(diagDelete(c.PathValue("id"))) })
+	post("pcs/{id}/diag", true, func(c *call) (any, error) { return done(wantDiag(c.PathValue("id"))) })
 	m.HandleFunc("GET /api/pcs/setup.exe", guarded(true, func(w http.ResponseWriter, r *http.Request, _ *User) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		http.ServeFile(w, r, agentFile("nas-agent-windows-amd64.exe"))

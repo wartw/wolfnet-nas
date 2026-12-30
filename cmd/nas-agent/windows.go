@@ -91,7 +91,7 @@ func (runner) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.St
 	for {
 		select {
 		case err := <-end:
-			fmt.Println(err)
+			logln(err)
 			return true, 1 // the service manager starts it again
 		case r := <-req:
 			switch r.Cmd {
@@ -127,6 +127,7 @@ func service() error {
 		}
 		os.Stdout, os.Stderr = f, f
 	}
+	stamped = true
 	listApp()                   // an update brings no installation that would do it
 	kill(0, stateDir)           // restic of a service that was cut off
 	go dropShadows(time.Minute) // Windows wants to hear from a service soon
@@ -481,7 +482,7 @@ func (j *job) work() error {
 		case frozen:
 			s, code, err := freeze(j.ctx, v)
 			if err != nil && readable(v.letter, v.size, code) {
-				fmt.Println(err, "- it is read as it is")
+				logln(err, "- it is read as it is")
 				continue
 			}
 			if err != nil {

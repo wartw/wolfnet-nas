@@ -64,7 +64,7 @@ var (
 			}
 			if d.busy {
 				send(hwnd, 0x400+107, 1, 0) // TDM_SET_PROGRESS_BAR_MARQUEE
-				send(hwnd, 0x400+111, uintptr(d.buttons[0].id), 0)
+				enable(hwnd, d.buttons[0].id, false)
 			}
 		case 2: // TDN_BUTTON_CLICKED
 			if d.press != nil && d.press(hwnd, int(int32(wp))) {
@@ -89,6 +89,14 @@ var (
 
 func send(hwnd uintptr, msg uint32, wp, lp uintptr) {
 	user32.NewProc("SendMessageW").Call(hwnd, uintptr(msg), wp, lp)
+}
+
+func enable(hwnd uintptr, id int, on bool) {
+	v := uintptr(0)
+	if on {
+		v = 1
+	}
+	send(hwnd, 0x400+111, uintptr(id), v) // TDM_ENABLE_BUTTON
 }
 
 func wide(s string) *uint16 {
@@ -193,7 +201,7 @@ func during(head, text string, work func()) {
 	d := dialog{head: head, text: text, busy: true, buttons: []button{{id: id, label: "請稍候"}}}
 	d.tick = func(hwnd uintptr) {
 		if over() {
-			send(hwnd, 0x400+111, id, 1) // TDM_ENABLE_BUTTON
+			enable(hwnd, id, true)
 			send(hwnd, 0x400+102, id, 0) // TDM_CLICK_BUTTON
 		}
 	}

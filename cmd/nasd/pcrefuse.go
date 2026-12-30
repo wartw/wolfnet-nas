@@ -86,6 +86,9 @@ type badKey struct {
 	Last  time.Time `json:"last"`
 	N     int       `json:"n"`
 	Told  time.Time `json:"told"`
+	Said  said      `json:"said"` // unproved
+	Used  string    `json:"used"` // print of the key it uses
+	Want  string    `json:"want"` // print of the good one
 }
 
 // proved: the key was once good.
@@ -174,7 +177,7 @@ func knownPC(id string) (h *PC, gone *GonePC) {
 // wait that long. why is one of badKey.Why.
 func refuseKey(ip, id, key string, says link.Report, hook bool, now time.Time) (why string, wait time.Duration) {
 	h, gone := knownPC(id)
-	n := badKey{Why: "unknown", Claim: claimName(says.Name), LAN: claimIP(says.IP), IP: ip, First: now}
+	n := badKey{Why: "unknown", Claim: claimName(says.Name), LAN: claimIP(says.IP), IP: ip, First: now, Said: saidOf(says), Used: link.KeyPrint(key)}
 	switch hash := tokenHash(key); {
 	case h != nil && hook:
 		n.Why, n.PC, n.Name = "hook", h.ID, h.Name
@@ -216,6 +219,9 @@ func refuseKey(ip, id, key string, says link.Report, hook bool, now time.Time) (
 		refused.m[k] = x
 	}
 	x.PC, x.Name, x.IP, x.Claim, x.LAN, x.Last = n.PC, n.Name, ip, cmp.Or(n.Claim, x.Claim), cmp.Or(n.LAN, x.LAN), now
+	if x.Used = n.Used; says.Version != "" { // a test of the agent says nothing about itself
+		x.Said = n.Said
+	}
 	x.N++
 	tell := x.Told.IsZero() && x.N >= 3 && now.Sub(x.First) >= refusedAfter
 	if tell && !x.proved() {
@@ -338,6 +344,8 @@ func refusedNow(now time.Time) []badKey {
 		if c.PC != "" {
 			if h, _ := knownPC(c.PC); h == nil {
 				continue // deleted since; its next call says so
+			} else if h.Token != "" {
+				c.Want = h.Token[:8]
 			}
 		}
 		r = append(r, c)

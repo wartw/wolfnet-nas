@@ -73,6 +73,47 @@ func hookCmd(ctx context.Context, f string) *exec.Cmd {
 	return exec.CommandContext(ctx, f)
 }
 
+const stampLog = false // the journal knows the time
+
+var ourPlaces = []string{confDir, stateDir, program, unitFile, "/dev/", "/proc/", "/sys/"}
+
+func serviceLog() []string {
+	s, _ := out("journalctl", "-u", "nas-agent", "-n", "200", "-o", "short-iso", "--no-pager", "-q")
+	return strings.Split(strings.TrimSpace(s), "\n")
+}
+
+// facts are what else may matter about the system.
+func facts() (r []string) {
+	add := func(n, v string) { r = append(r, n+"："+strings.TrimSpace(v)) }
+	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		add("核心", string(b))
+	}
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		s, _, _ := strings.Cut(string(b), ".")
+		n, _ := strconv.Atoi(s)
+		add("已開機", ago(n))
+	}
+	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if n, v, _ := strings.Cut(l, ":"); slices.Contains([]string{"MemTotal", "MemAvailable", "SwapTotal", "SwapFree"}, n) {
+				add(n, v)
+			}
+		}
+	}
+	var st syscall.Statfs_t
+	if syscall.Statfs(stateDir, &st) == nil {
+		add("備份程式所在磁碟的可用空間", gb(int64(st.Bavail)*int64(st.Bsize)))
+	}
+	if v, err := out("systemd-detect-virt"); err == nil {
+		add("虛擬機", v)
+	}
+	o, _ := out("systemctl", "show", "nas-agent", "-p", "LoadState,ActiveState,SubState,UnitFileState,Result,NRestarts,ExecMainStatus")
+	for _, l := range strings.Split(strings.TrimSpace(o), "\n") {
+		add("服務", l)
+	}
+	return r
+}
+
 func admin() error {
 	if os.Geteuid() != 0 {
 		return errors.New("請用 root 執行（指令前面加 sudo）。")
