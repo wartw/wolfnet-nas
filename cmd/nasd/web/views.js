@@ -456,14 +456,14 @@ function settings(body, ctx) {
     ['更新', b => updatesView(b, ctx)], ['UPS', b => ups(b, ctx)], ['網路', b => network(b, ctx)], ['從外面連線', b => remote(b, ctx)], ['系統', machine], ['時間', time], ['DDNS', ddns], ['憑證', certs], ['顯示卡', devices], ['root 鎖定', b => rootLock(b, ctx)], ['代理與轉發', gateway], ['防火牆', firewall], ['主機', b => live(b, () => api('overview'), (o, again) => [h('div', { class: 'card' }, h('h3', {}, '設定引導'), h('p', { class: 'small dim' }, '一步一步設定名稱、儲存空間、共享資料夾、使用者和防火牆。'), h('div', {}, btn('打開引導', () => ctx.guide()))),h('div', { class: 'card' }, h('h3', {}, '主機名稱'), h('div', {}, o.host), h('div', {}, btn('更改', () => dialog('主機名稱', field('名稱', input('n', o.host, { required: true, maxlength: 15 })), { ok: '儲存', onok: f => api('hostname', { name: f.n.value.trim() }) }).then(again)))),
       h('div', { class: 'card' }, h('h3', {}, '電源'), h('div', { class: 'row' }, btn('重新開機', () => confirmBox('重新開機？', '所有連線會中斷幾分鐘。', '重新開機', () => api('power', { action: 'reboot' }))), btn('關機', () => confirmBox('關機？', '關機後要到 NAS 旁按電源鍵才能再開啟。', '關機', () => api('power', { action: 'poweroff' })), 'bad')))])]]);
 }
-// Serious holes without a fix. ubuntu.com often does not answer, so this always
-// says from when the list is and whether the newest lookup worked.
+// Serious holes without a fix, and from when that list is. A lookup that fails
+// is tried again an hour later, so it only matters when that goes on for days.
 function openHoles(s) {
-  const at = when(s.openAt), some = s.open?.length > 0;
-  const from = !s.openError ? at && (some ? '這是 ' + at + ' 的資料。' : '目前沒有尚未修補的重大漏洞（' + at + ' 的資料）。')
-    : '最近一次向 Ubuntu 查重大漏洞沒有完成（' + when(s.openTry) + '，' + s.openError + '），會自動再查。'
-      + (at ? (some ? '這裡列的是 ' + at + ' 的資料' + (s.openPart ? '，加上這次已經查到的部分。' : '。') : at + ' 查的時候，沒有尚未修補的重大漏洞。') : some ? '這裡只列出已經查到的部分。' : '目前還沒有資料。')
-      + '安全修補不靠這個查詢，照樣會自動安裝。';
+  const at = when(s.openAt), pub = when(s.openPub), some = s.open?.length > 0;
+  const data = pub ? 'Ubuntu 在 ' + pub + ' 發布的資料，' + at + ' 確認過是最新的' : at + ' 的資料';
+  const down = s.openError && (!at || new Date(s.openTry) - new Date(s.openAt) > 2 * 864e5);
+  const from = (at ? some ? '這是 ' + data + '。' : '目前沒有尚未修補的重大漏洞（' + data + '）。' : '')
+    + (down ? (at ? '之後就讀不到新的資料' : '還沒讀到 Ubuntu 的重大漏洞清單') + '（' + s.openError + '），每小時會再試一次。安全修補不靠這份清單，照樣會自動安裝。' : '');
   if (!some) return from && h('p', { class: 'small dim break' }, from);
   return h('div', { class: 'note warn' }, h('p', {}, '有重大漏洞，但 Ubuntu 還沒發布修補。發布後會自動安裝。'), s.open.map(o => h('details', {}, h('summary', {}, o.pkg + '：' + o.ids.length + ' 個'), h('div', { class: 'small break' }, o.ids.join('、')))), h('p', { class: 'small break' }, from));
 }

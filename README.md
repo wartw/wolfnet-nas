@@ -23,11 +23,11 @@ ISO 裡已經有 Ubuntu 26.04，主機上不用先裝任何東西，安裝時也
 
 ### 裝在現有的 Ubuntu Server 24.04 或 26.04
 
-下載 `wolfnet-nas_0.7.11_amd64.deb`，在它所在的資料夾執行：
+下載 `wolfnet-nas_0.7.12_amd64.deb`，在它所在的資料夾執行：
 
 ```
 sudo apt update
-sudo apt install ./wolfnet-nas_0.7.11_amd64.deb
+sudo apt install ./wolfnet-nas_0.7.12_amd64.deb
 ```
 
 完成後會顯示網址。這種方式會保留你原本的登入方式，要不要鎖定 root 由你在「設定」決定。
@@ -82,7 +82,7 @@ sudo apt install ./wolfnet-nas_0.7.11_amd64.deb
 | 勒索行為偵測：改成不明副檔名，或檔名不變但內容被加密，自動停用帳號或暫停容器 | （DSM 沒有內建） | SMB、容器已測試；NFS、FTP、WebDAV 未測試 |
 | 檔案變動時自動保留先前版本，用戶可自己還原、找回刪除的檔案 | Synology Drive 的版本記錄 | ZFS、Btrfs 已測試 |
 | 系統套件自動更新，每小時檢查 CVE | DSM 更新、安全諮詢中心 | 已測試 |
-| 列出 Ubuntu 還沒修補的重大漏洞。ubuntu.com 沒有回應時保留上次的清單，並寫明日期 | 安全諮詢中心 | 逾時、中斷和恢復用模擬的伺服器測過 |
+| 列出 Ubuntu 還沒修補的重大漏洞，讀 Ubuntu 官方每個版本現成的檔案。連不上時保留上次的清單，並寫明日期 | 安全諮詢中心 | 斷線、檔案損壞和恢復用模擬的伺服器測過，真的檔案由 GitHub 檢查每次讀一遍 |
 | NAS 主程式自動、上傳、USB 更新，失敗改回舊版 | DSM 更新 | 上傳、USB（含斷網時）和失敗改回已測試；從 GitHub 自動抓取，要等下一版發布才能驗證 |
 | Ubuntu 大版本升級 | DSM 大版本更新 | 先檢查新版有沒有 NAS 需要的全部套件，都有才能手動升級；測試過的版本才會自動升級 |
 | Docker 應用自動更新，失敗改回舊版 | Container Manager | 已測試 |
