@@ -296,13 +296,31 @@ func (l *live) windows() {
 	wait(t, "the window goes", 10*time.Second, func() bool { return findWindow() == 0 })
 	l.clean()
 
-	t.Log("---- a new computer")
+	t.Log("---- a new computer, opened without the rights of an administrator")
+	if out, err := exec.Command("runas", "/trustlevel:0x20000", l.setup).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	h = l.next("menu-no-rights", "還沒安裝", "安裝", "測試")
+	press(h, 101)
+	// This Windows has no question to ask, so the rights do not come.
+	h = l.next("no-rights", "沒有系統管理員權限")
+	press(h, closeID)
+	wait(t, "the window goes", 10*time.Second, func() bool { return findWindow() == 0 })
+	if installed() {
+		t.Error("installed without the rights")
+	}
 	c = l.start(l.setup)
 	h = l.next("menu-new", "還沒安裝", "安裝", "測試")
 	press(h, 101)
 	h = l.next("installed", "安裝完成")
 	press(h, closeID)
 	l.ends(c)
+	if out, err := exec.Command("runas", "/trustlevel:0x20000", l.app).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	h = l.next("menu-installed-no-rights", "已經安裝", "修復")
+	press(h, closeID)
+	wait(t, "the window goes", 10*time.Second, func() bool { return findWindow() == 0 })
 	c = l.start(l.app)
 	h = l.next("menu-no-code", "已經安裝", "修復")
 	press(h, closeID)
