@@ -213,7 +213,7 @@ func (l *live) next(name string, says ...string) uintptr {
 		}
 		if time.Now().After(end) {
 			l.shot("missing-" + name)
-			l.t.Fatal("no window that says ", says[0])
+			l.t.Fatalf("no window that says %s, but %d: %s\ninstalled: %v", says[0], h, s, installed())
 		}
 	}
 	l.t.Logf("---- %s\n%s", name, s)
