@@ -295,6 +295,12 @@ func (x *badKey) message() string {
 	if x.Claim != "" {
 		from = "自稱「" + x.Claim + "」，" + from
 	}
+	if x.Said.System != "" {
+		from += "，" + x.Said.System
+	}
+	if x.Said.Version != "" {
+		from += "，備份程式 " + x.Said.Version
+	}
 	const again = "要繼續備份，請在「其他電腦」按它的「更多」，選「重新安裝備份程式」，再到那台電腦安裝新的。"
 	switch x.Why {
 	case "old":

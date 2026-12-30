@@ -224,7 +224,8 @@ func (t *teller) tell(n *nas, why string, cause error, every time.Duration) {
 	}()
 }
 
-// stamped: the lines go to a file that has no time of its own.
+// stamped: this is the service. Where its log is a plain file, the lines get
+// the time.
 var stamped bool
 
 // logln writes to the log of the service.

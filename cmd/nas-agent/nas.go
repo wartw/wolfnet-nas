@@ -268,6 +268,7 @@ func loop() error {
 		return err
 	}
 	spare(c)
+	stamped = true
 	n := &nas{code: c}
 	self, err := os.Executable()
 	if err != nil {

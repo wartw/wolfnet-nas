@@ -144,6 +144,9 @@ func TestSaid(t *testing.T) {
 	if l := refusedNow(time.Now()); len(l) != 1 || l[0].Said.Version != "0.7.3" || l[0].Used != link.KeyPrint("nope") || l[0].Want != link.KeyPrint("a1") {
 		t.Errorf("%+v", l)
 	}
+	if m := refusedNow(time.Now())[0]; !strings.Contains(m.message(), "備份程式 0.7.3") {
+		t.Error(m.message())
+	}
 	if wantDiag("haaa") == nil {
 		t.Error("asks a program that can't")
 	}
