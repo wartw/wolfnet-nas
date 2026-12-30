@@ -3,6 +3,8 @@
 //	nas-agent install CODE   sets it up as a service (the NAS shows the code)
 //	nas-agent status         says how it is going
 //	nas-agent backup         asks the NAS for a backup now
+//	nas-agent test           says whether a backup would work, and changes nothing
+//	nas-agent repair         finds what is broken here and mends it
 //	nas-agent uninstall      removes it; the backups on the NAS stay
 //	nas-agent run            what the service runs
 package main
@@ -13,13 +15,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"nasos/internal/link"
 )
 
 var version = "0.7.3"
 
-const usage = "usage: nas-agent install CODE | status | backup | uninstall"
+const usage = "usage: nas-agent install CODE | status | backup | test | repair | uninstall"
 
 func main() {
 	cmd := ""
@@ -28,16 +31,20 @@ func main() {
 	}
 	var err error
 	switch cmd {
-	case "", "setup", "remove":
+	case "", "setup", "remove", "fix", "check":
 		if window(cmd) {
 			return
 		}
 		err = errors.New(usage)
 	case "install":
-		if len(os.Args) != 3 {
-			err = fmt.Errorf("usage: nas-agent install CODE")
+		code := ownCode()
+		if len(os.Args) == 3 {
+			code = os.Args[2]
+		}
+		if code == "" || len(os.Args) > 3 {
+			err = errors.New("usage: nas-agent install CODE")
 		} else {
-			err = install(os.Args[2])
+			err = install(code)
 		}
 	case "run":
 		err = service()
@@ -47,12 +54,25 @@ func main() {
 		err = status()
 	case "backup":
 		err = askNow()
+	case "test":
+		err = examine(ownCode()).print()
+	case "repair":
+		err = repair(ownCode()).print()
 	case "uninstall":
-		err = uninstall()
+		var left []string
+		if left, err = uninstall(); err == nil {
+			fmt.Println("Removed. The backups on the NAS are still there.")
+			for _, x := range left {
+				fmt.Println(x)
+			}
+		}
 	case "version":
 		fmt.Println(version)
 	default:
 		err = errors.New(usage)
+	}
+	if err == errReported {
+		os.Exit(1)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "nas-agent:", err)
@@ -61,6 +81,21 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+// ownCode is the code that the NAS put into this very program, for a person
+// who downloaded it. The installed copy has none.
+func ownCode() string {
+	self, err := os.Executable()
+	if err != nil || strings.EqualFold(self, program) {
+		return ""
+	}
+	b, err := os.ReadFile(self)
+	if err != nil {
+		return ""
+	}
+	c, _ := sealed(b)
+	return c
 }
 
 // memory is what the agent has to know after a restart.
@@ -130,9 +165,9 @@ func install(code string) error {
 		if trouble(err) != "" {
 			return err
 		}
-		return fmt.Errorf("the NAS does not answer: %w", err)
+		return &noAnswer{err}
 	}
-	if err := put(codeFile(), []byte(c.String()+"\n"), 0o600); err != nil {
+	if err := writeCode(c); err != nil {
 		return err
 	}
 	os.Remove(memoryFile()) // of an earlier code
@@ -142,6 +177,11 @@ func install(code string) error {
 	fmt.Println("OK. This computer is now connected to the NAS.")
 	return nil
 }
+
+type noAnswer struct{ err error }
+
+func (e *noAnswer) Error() string { return "the NAS does not answer: " + e.err.Error() }
+func (e *noAnswer) Unwrap() error { return e.err }
 
 func probe() error {
 	c, err := readCode()

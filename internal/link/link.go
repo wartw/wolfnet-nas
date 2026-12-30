@@ -120,6 +120,21 @@ type Orders struct {
 	Wait     int    `json:"wait"` // seconds until the next call
 }
 
+// Hello is what the agent asks for to test itself. It starts nothing. A NAS
+// before 0.7.12 answers with an empty page.
+type Hello struct {
+	Name    string `json:"name"` // of the computer on the NAS
+	Plan    Plan   `json:"plan"`
+	Enabled bool   `json:"enabled"` // the schedule is on
+	Agent   string `json:"agent"`   // as in Orders
+	Restic  string `json:"restic"`
+	Free    int64  `json:"free"` // bytes on the volume of the NAS
+	Full    string `json:"full"` // why the NAS takes no backup now, for the person
+	Busy    bool   `json:"busy"` // the NAS works on the old versions
+	Seen    int    `json:"seen"` // seconds since the last call of the service, -1: never
+	Good    bool   `json:"good"` // there is a backup already
+}
+
 type Plan struct {
 	What    string   `json:"what"` // all: whole computer, paths: only Paths
 	Paths   []string `json:"paths"`

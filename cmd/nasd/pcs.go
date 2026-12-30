@@ -502,7 +502,10 @@ func pcRoutes() http.Handler {
 		}
 		io.WriteString(w, "ok\n")
 	})
-	m.HandleFunc("GET /hello", pcAuth(func(http.ResponseWriter, *http.Request, PC) {}))
+	m.HandleFunc("GET /hello", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(h.hello(r.FormValue("os"), r.FormValue("arch")))
+	}))
 	m.HandleFunc("POST /call", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) {
 		var rep link.Report
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&rep) != nil {
@@ -607,12 +610,39 @@ func fileSum(f string) string {
 	return sums.m[key]
 }
 
-func (h PC) call(r link.Report, from string) link.Orders {
+// programs gives the hashes of what a computer should run.
+func programs(system, arch string) (agent, restic string) {
 	ext := ""
-	if r.OS == "windows" {
+	if system == "windows" {
 		ext = ".exe"
 	}
-	o := link.Orders{Agent: fileSum(agentFile("nas-agent-" + r.OS + "-" + r.Arch + ext)), Restic: fileSum(agentFile("restic-" + r.OS + "-" + r.Arch + ext)), Password: h.Password, Plan: h.Plan, Wait: 30}
+	return fileSum(agentFile("nas-agent-" + system + "-" + arch + ext)), fileSum(agentFile("restic-" + system + "-" + arch + ext))
+}
+
+// hello tells an agent that tests itself what a backup would meet. It is no
+// call: it does not count as a sign of the service, and starts nothing.
+func (h PC) hello(system, arch string) link.Hello {
+	o := link.Hello{Name: h.Name, Plan: h.Plan, Enabled: h.Enabled, Seen: -1}
+	o.Agent, o.Restic = programs(system, arch)
+	if err := h.room(0); err != nil {
+		o.Full = err.Error()
+	}
+	if isMounted("/" + h.Volume) {
+		o.Free = freeSpace("/" + h.Volume)
+	}
+	h.live(func(l *pcLive) bool {
+		o.Busy, o.Good = l.busy, !l.GoodAt.IsZero()
+		if !l.Seen.IsZero() {
+			o.Seen = int(time.Since(l.Seen).Seconds())
+		}
+		return false
+	})
+	return o
+}
+
+func (h PC) call(r link.Report, from string) link.Orders {
+	agent, restic := programs(r.OS, r.Arch)
+	o := link.Orders{Agent: agent, Restic: restic, Password: h.Password, Plan: h.Plan, Wait: 30}
 	var ended *link.Run
 	var back bool
 	h.live(func(l *pcLive) (save bool) {

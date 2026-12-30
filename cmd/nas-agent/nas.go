@@ -154,8 +154,8 @@ func (n *nas) call(r link.Report) (o link.Orders, err error) {
 
 // ping changes nothing on the NAS.
 func (n *nas) ping() (string, error) {
-	err := n.do(20*time.Second, "GET", "/hello", nil, func(*http.Response) error { return nil })
-	return n.addr(), err
+	_, a, err := n.hello()
+	return a, err
 }
 
 // fetch gets a program and accepts only the one the NAS named.
@@ -215,12 +215,59 @@ func (n *nas) repo() (string, func(), error) {
 
 // ---- the service ----
 
+// work is the backup under way, for a stop of the service.
+var work underway
+
+type underway struct {
+	mu     sync.Mutex
+	leave  bool
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// begin is false if the service is stopping. over says that the backup has
+// ended and is written down.
+func (u *underway) begin(cancel context.CancelFunc) (over func(), ok bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.leave {
+		return nil, false
+	}
+	done := make(chan struct{})
+	u.cancel, u.done = cancel, done
+	return func() {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		close(done)
+		u.cancel, u.done = nil, nil
+	}, true
+}
+
+func (u *underway) leaving() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.leave }
+
+// halt breaks a backup off and waits until it has cleaned up behind itself.
+func (u *underway) halt(limit time.Duration) {
+	u.mu.Lock()
+	u.leave = true
+	cancel, done := u.cancel, u.done
+	u.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(limit):
+	}
+}
+
 // loop works for as long as the service runs.
 func loop() error {
 	c, err := readCode()
 	if err != nil {
 		return err
 	}
+	spare(c)
 	n := &nas{code: c}
 	self, err := os.Executable()
 	if err != nil {
@@ -302,15 +349,25 @@ func loop() error {
 			var ctx context.Context
 			mu.Lock()
 			ctx, cancel = context.WithCancel(context.Background())
+			over, ok := work.begin(cancel)
+			if !ok { // the service is about to stop
+				mu.Unlock()
+				time.Sleep(time.Minute)
+				continue
+			}
 			cur = &link.Run{ID: o.Run, State: "running"}
 			mu.Unlock()
 			go func() {
+				defer over()
 				r := n.backup(ctx, o, func(part float64, done, total int64) {
 					mu.Lock()
 					cur.Part, cur.Bytes, cur.Total = part, done, total
 					mu.Unlock()
 				})
 				r.ID = o.Run
+				if r.State == "stopped" && work.leaving() {
+					return // not written down, so it is made again after the next start
+				}
 				fmt.Println("backup:", r.State, r.Message)
 				mu.Lock()
 				cancel()
@@ -344,7 +401,7 @@ func (n *nas) update(self, sum string) error {
 	}
 	old := strings.TrimSuffix(self, exe()) + "-old" + exe()
 	os.Remove(old)
-	if err := os.Rename(self, old); err != nil {
+	if err := os.Rename(self, old); err != nil && !errors.Is(err, os.ErrNotExist) { // a repair puts a lost one back
 		return err
 	}
 	if err := os.Rename(t, self); err != nil {
