@@ -933,10 +933,27 @@ func routes() http.Handler {
 		}
 		return done(lockShare(c.PathValue("name"), q.Lock, q.Passphrase))
 	})
-	get("shares/{name}/snapshots", true, func(c *call) (any, error) { return listSnaps(c.PathValue("name")) })
+	get("shares/{name}/snapshots", true, func(c *call) (any, error) { return snapsWithSizes(c.PathValue("name")) })
 	post("shares/{name}/snapshots", true, func(c *call) (any, error) {
 		_, err := takeSnap(c.PathValue("name"), false)
 		return nil, err
+	})
+	post("shares/{name}/snapshots/{snap}/changes", true, func(c *call) (any, error) {
+		var q struct {
+			Now bool `json:"now"` // compare with the present, not with the snapshot before
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return startDiff(c.PathValue("name"), c.PathValue("snap"), q.Now)
+	})
+	get("shares/{name}/snapshots/{snap}/changes", true, func(c *call) (any, error) {
+		skip, _ := strconv.Atoi(c.FormValue("skip"))
+		return readDiff(c.PathValue("name"), c.FormValue("id"), c.FormValue("kind"), c.FormValue("q"), skip)
+	})
+	del("shares/{name}/snapshots/{snap}/changes", func(c *call) (any, error) {
+		endDiff(c.PathValue("name"), c.FormValue("id"))
+		return nil, nil
 	})
 	post("shares/{name}/snapshots/{snap}/restore", true, func(c *call) (any, error) {
 		audit(c, "還原快照 "+c.PathValue("name"))

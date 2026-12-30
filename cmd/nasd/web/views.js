@@ -14,6 +14,7 @@ import { editS3, testS3, s3Name } from './s3remote.js';
 import { store } from './store.js';
 import { docker } from './docker.js';
 import { clouds, drives, signIn } from './drives.js';
+import { snapshots } from './snaps.js';
 
 export const tag = (t, c = '') => h('span', { class: 'tag ' + c }, t);
 export const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
@@ -225,12 +226,6 @@ export function editShare(x, vols, users, groups, boss) {
     return api('shares', { lock, confirm: ok, create: isNew, name: isNew ? f.elements.namedItem('name').value.trim() : x.name, volume: vol ? vol.value : x.volume, desc: f.desc.value, perms, recycle: f.recycle.checked, hidden: f.elements.namedItem('hidden').checked, timeMachine: f.tm.checked, quotaGB: +f.quota.value || 0, versions: +f.ver.value,
       encrypted: !!(enc && !enc.hidden && f.encrypted.checked), passphrase: f.passphrase?.value || '', nfs: [...f.querySelectorAll('.nfs')].map(r => ({ host: r.querySelector('[name=nh]').value.trim(), rw: !!r.querySelector('[name=nw]').value, mapUser: r.querySelector('[name=nm]').value })).filter(r => r.host) });
   } });
-}
-function snapshots(x) {
-  const box = h('div', { class: 'stack' }), p = 'shares/' + encodeURIComponent(x.name) + '/snapshots';
-  live(box, () => api(p), (l, again) => [btn('立即建立快照', async () => { await api(p, {}); again(); }, 'main'),
-    l.length ? table(['時間', '占用', ''], l.map(s => tr([when(s.time), ' ', s.auto && tag('自動'), s.ver && tag('檔案變動'), s.left > 0 && [' ', tag('受保護 ' + span(s.left), 'ok')]], bytes(s.size), { act: [btn('還原', () => confirmBox('還原到 ' + when(s.time) + '？', '整個資料夾會回到當時的內容。還原前會先為現在的狀態建立快照。' + (x.lock.on ? '這個資料夾有檔案上鎖，所以會還原到新的「還原-日期」資料夾。' : ''), '還原', () => job(api(p + '/' + s.name + '/restore', {}))), 'sm'), ' ', !(s.left > 0) && btn('刪除', async () => { await del(p + '/' + s.name); again(); }, 'sm bad')] }))) : empty('還沒有快照。要定時建立，請到「備份與排程」。')]);
-  return dialog('「' + x.name + '」的快照', [h('p', { class: 'small dim' }, 'Windows 使用者也能在資料夾按右鍵，從「以前的版本」打開快照。'), box], { wide: true });
 }
 
 const opName = { read: '讀取／複製', write: '寫入', delete: '刪除', rename: '改名／移動', mkdir: '新增資料夾', lock: '上鎖', unlock: '到期解除', restore: '還原先前的版本', 'restore-copy': '另存先前的版本' };

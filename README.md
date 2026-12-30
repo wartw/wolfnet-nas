@@ -106,7 +106,7 @@ sudo apt install ./wolfnet-nas_0.7.12_amd64.deb
 | Ubuntu 大版本升級 | DSM 大版本更新 | 先檢查新版有沒有 NAS 需要的全部套件，都有才能手動升級；測試過的版本才會自動升級 |
 | Docker 應用自動更新，失敗改回舊版 | Container Manager | 已測試 |
 | S3 與雲端元件自動更新，失敗改回舊版 | 套件中心 | 只用模擬的發布伺服器測過 |
-| 快照與還原、Windows「以前的版本」 | Snapshot Replication | ZFS 已測試；不含複製到另一台 |
+| 快照與還原、查看每份快照改了哪些檔案、Windows「以前的版本」 | Snapshot Replication | ZFS 和 Btrfs 已測試；不含複製到另一台 |
 | S3 伺服器（儲存桶、版本、金鑰） | （DSM 沒有內建） | 已用 AWS 官方 SDK 測試 |
 | S3 金鑰的權限：每個儲存桶可設唯讀或可讀寫，可停用、可設到期日 | （DSM 沒有內建） | 已測試 |
 | 無伺服器（實驗性）：在網頁寫 JavaScript 或 TypeScript，用網址、定時或新檔案觸發，有 KV、D1 和 R2 | （DSM 沒有內建） | 已測試：Ubuntu 24.04、26.04 和 ISO 安裝；隔離、KV、D1、R2、三種觸發、快照和備份還原都實測過。大量資料和長時間執行未測試 |

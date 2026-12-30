@@ -11,6 +11,8 @@
 - **原本的 SWAP 設定**：已經有的保留不動，不足 10 GB 才補上。你自己關閉過的會維持關閉。系統硬碟放不下時，改用壓縮的記憶體。在「設定」的「系統」可以查看和開關。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
 - **全新安裝的系統硬碟**：至少要 120 GB，ISO 和安裝在現有 Ubuntu 上都一樣。更新、修復和改回上一版不受限制，較小的系統硬碟可以繼續用。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
 - **系統硬碟的分割**：全新安裝時，放核心的分割區從 2 GB 加大到 10 GB。更換系統鏡像的硬碟時，新硬碟照現有的分割方式，所以舊版安裝的 NAS 也能換。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
+- **快照改了什麼**：共享資料夾的快照多了「查看修改」，列出新增、修改、刪除、改名或移動的檔案。可以和前一份快照比，或和現在的內容比，也能搜尋檔名。ZFS 和 Btrfs 都可以。（[#21](https://github.com/wartw/wolfnet-nas/pull/21)）
+- **快照的占用**：Btrfs 的快照原本是空白，現在會顯示單獨刪除這份快照能空出多少空間，和 ZFS 相同。（[#21](https://github.com/wartw/wolfnet-nas/pull/21)）
 
 ## 0.7.11
 

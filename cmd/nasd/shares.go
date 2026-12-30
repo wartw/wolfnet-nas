@@ -357,6 +357,7 @@ func deleteShare(name string) error {
 	err := applyShares()
 	run("smbcontrol", "smbd", "close-share", name)
 	letGo(name)
+	defer stopSnapWork(name, "")()
 	if err == nil {
 		err = removeShareData(*s.volume(h.Volume), *h)
 	}
@@ -415,6 +416,7 @@ func lockShare(name string, lock bool, pass string) error {
 	resetWorkers()
 	stopClouds(name)
 	stopFns(name)
+	defer stopSnapWork(name, "")()
 	run("exportfs", "-ua")
 	run("exportfs", "-f")
 	var err error
