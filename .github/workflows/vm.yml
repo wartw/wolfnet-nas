@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [swap-zfs]
+        test: [swap-zfs, sysdata-zfs, sysdata-raid1]
     steps:
       - uses: actions/checkout@v7
       - name: Code to test
@@ -30,6 +30,17 @@ jobs:
           git worktree add -q src FETCH_HEAD
           cp -r test/vm test/swap_iso_test.py src/test/
           echo "測試 $t $(git -C src rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      # 系統碟存資料的測試要在 NAS 上執行指令，所以這一份 ISO 不鎖 root，並放入測試用的 SSH 金鑰。SWAP 的測試用正式的 ISO
+      - name: Test build without the root lock
+        if: matrix.test != 'swap-zfs'
+        working-directory: src
+        run: |
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/vmkey"
+          sed -i 's/, RootLock: time.Now()}/}/' cmd/nasd/installer.go
+          if grep -n 'RootLock: time.Now()' cmd/nasd/installer.go; then exit 1; fi
+          sed -i "s|^inroot passwd -l root\$|&\nmkdir -p -m 700 \"\$R/root/.ssh\"; install -m 600 $RUNNER_TEMP/vmkey.pub \"\$R/root/.ssh/authorized_keys\"|" iso/build.sh
+          grep -q 'vmkey.pub' iso/build.sh
+          git diff --stat
       - uses: actions/setup-go@v7
         with:
           go-version: 1.27.x
@@ -57,6 +68,12 @@ jobs:
         run: |
           python3 -u swap_iso_test.py | tee /tmp/vm/result.txt
           grep -q '^failures: 0$' /tmp/vm/result.txt
+      - name: Data on the system disk
+        if: startsWith(matrix.test, 'sysdata-')
+        working-directory: src/test
+        env:
+          KEY: ${{ runner.temp }}/vmkey
+        run: vm/sysdata.sh ../dist/wolfnet-nas-*-amd64.iso ${{ matrix.test == 'sysdata-zfs' && 'zfs' || 'raid1' }}
       - name: What the VM showed
         if: always()
         run: |
