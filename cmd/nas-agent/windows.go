@@ -22,7 +22,6 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
-	"golang.org/x/sys/windows/svc/mgr"
 
 	"nasos/internal/link"
 )
@@ -35,7 +34,7 @@ const (
 var (
 	confDir  = filepath.Join(programData(), "WolfnetNAS", "conf")
 	stateDir = filepath.Join(programData(), "WolfnetNAS", "data")
-	agentExe = filepath.Join(programFiles(), "WolfnetNAS", "nas-agent.exe")
+	program  = filepath.Join(programFiles(), "WolfnetNAS", "nas-agent.exe")
 )
 
 func programData() string {
@@ -92,15 +91,26 @@ func (runner) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.St
 	for {
 		select {
 		case err := <-end:
-			fmt.Println(err)
+			logln(err)
 			return true, 1 // the service manager starts it again
 		case r := <-req:
 			switch r.Cmd {
 			case svc.Interrogate:
 				st <- r.CurrentStatus
 			case svc.Stop, svc.Shutdown:
-				st <- svc.Status{State: svc.StopPending}
-				return false, 0
+				// A backup under way gives its snapshots back first. Windows does
+				// not wait that long before it turns off; dropShadows does it then
+				// with the next start.
+				gone := make(chan struct{})
+				go func() { work.halt(50 * time.Second); close(gone) }()
+				for i := uint32(1); ; i++ {
+					st <- svc.Status{State: svc.StopPending, CheckPoint: i, WaitHint: 10000}
+					select {
+					case <-gone:
+						return false, 0
+					case <-time.After(2 * time.Second):
+					}
+				}
 			}
 		}
 	}
@@ -117,91 +127,14 @@ func service() error {
 		}
 		os.Stdout, os.Stderr = f, f
 	}
+	stamped = true
+	listApp()                   // an update brings no installation that would do it
+	kill(0, stateDir)           // restic of a service that was cut off
+	go dropShadows(time.Minute) // Windows wants to hear from a service soon
 	return svc.Run(svcName, runner{})
 }
 
 func restart() error { os.Exit(1); return nil }
-
-func installService() error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	m, err := mgr.Connect()
-	if err != nil {
-		return errors.New("run this in a window of an administrator")
-	}
-	defer m.Disconnect()
-	s, err := m.OpenService(svcName)
-	if err == nil {
-		s.Control(svc.Stop)
-		for i := 0; i < 60; i++ {
-			if q, err := s.Query(); err != nil || q.State == svc.Stopped {
-				break
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
-	}
-	if !strings.EqualFold(self, agentExe) {
-		b, err := os.ReadFile(self)
-		if err != nil {
-			return err
-		}
-		_, end := sealed(b)
-		b = b[:end] // everybody can read this folder
-		if err := os.MkdirAll(filepath.Dir(agentExe), 0o755); err != nil {
-			return err
-		}
-		if err := put(agentExe, b, 0o755); err != nil {
-			return err
-		}
-	}
-	if s == nil {
-		s, err = m.CreateService(svcName, agentExe, mgr.Config{DisplayName: "NAS Backup", Description: "Backs this computer up to the NAS", StartType: mgr.StartAutomatic, DelayedAutoStart: true}, "run")
-		if err != nil { // the extras are not worth a failed installation
-			if s, err = m.OpenService(svcName); err != nil {
-				s, err = m.CreateService(svcName, agentExe, mgr.Config{DisplayName: "NAS Backup", StartType: mgr.StartAutomatic}, "run")
-			}
-		}
-		if err != nil {
-			return err
-		}
-	}
-	defer s.Close()
-	s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 20 * time.Second}, {Type: mgr.ServiceRestart, Delay: 20 * time.Second}, {Type: mgr.ServiceRestart, Delay: time.Minute}}, 86400)
-	s.SetRecoveryActionsOnNonCrashFailures(true)
-	listApp()
-	return s.Start()
-}
-
-func uninstall() error {
-	m, err := mgr.Connect()
-	if err != nil {
-		return errors.New("run this in a window of an administrator")
-	}
-	defer m.Disconnect()
-	if s, err := m.OpenService(svcName); err == nil {
-		s.Control(svc.Stop)
-		time.Sleep(3 * time.Second)
-		err = s.Delete()
-		s.Close()
-		if err != nil {
-			return err
-		}
-	}
-	registry.DeleteKey(registry.LOCAL_MACHINE, appKey)
-	os.RemoveAll(filepath.Dir(confDir))
-	if os.Remove(agentExe) != nil { // it runs right now
-		old := agentExe + ".old"
-		if os.Rename(agentExe, old) == nil {
-			if p, err := windows.UTF16PtrFromString(old); err == nil {
-				windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
-			}
-		}
-	}
-	fmt.Println("Removed. The backups on the NAS are still there.")
-	return nil
-}
 
 func bootMode() string {
 	var t uint32
@@ -442,6 +375,12 @@ func power(ctx context.Context, script string) (string, error) {
 	return strings.TrimSpace(string(o)), nil
 }
 
+func timeout(d time.Duration) context.Context {
+	ctx, stop := context.WithTimeout(context.Background(), d)
+	time.AfterFunc(d, stop)
+	return ctx
+}
+
 type shadow struct {
 	Code    int
 	ID, Dev string
@@ -472,13 +411,12 @@ func freeze(ctx context.Context, v volume) (s shadow, code int, err error) {
 		if s.Dev == "" {
 			return s, 0, errors.New("the shadow copy was not made")
 		}
+		noteShadow(s.ID)
 		return s, 0, nil
 	}
 }
 
-func thaw(s shadow) {
-	power(context.Background(), `Get-CimInstance Win32_ShadowCopy | Where-Object ID -eq '`+s.ID+`' | Remove-CimInstance`)
-}
+func thaw(s shadow) { dropShadow(s.ID, 2*time.Minute) }
 
 func (j *job) work() error {
 	if j.plan.What == "paths" {
@@ -544,7 +482,7 @@ func (j *job) work() error {
 		case frozen:
 			s, code, err := freeze(j.ctx, v)
 			if err != nil && readable(v.letter, v.size, code) {
-				fmt.Println(err, "- it is read as it is")
+				logln(err, "- it is read as it is")
 				continue
 			}
 			if err != nil {

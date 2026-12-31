@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 if [ "$1" = remove ] || [ "$1" = purge ]; then
-  rm -rf /opt/nas/bin /etc/systemd/system/nasd.service /etc/systemd/system/nas-target.service
+  rm -rf /opt/nas/bin /etc/systemd/system/nasd.service /etc/systemd/system/nas-target.service /etc/apt/apt.conf.d/96nas-kernel
   [ ! -d /run/systemd/system ] || systemctl daemon-reload || true
   # 設定記錄了儲存空間和檔案鎖定，刪掉會讓資料難以救回
   [ ! -d /var/lib/nasd ] || echo "設定保留在 /var/lib/nasd，儲存空間和資料都沒有更動。"

@@ -1,0 +1,58 @@
+# 備份程式的實機測試：在 GitHub 的 Windows 和 Ubuntu 上，實際安裝、弄壞、修復和移除一次。
+# 不需要任何金鑰。NAS 是測試程式自己模擬的。
+name: agent
+on:
+  push:
+    branches: ['**']
+    paths: ['cmd/nas-agent/**', 'internal/link/**', '.github/workflows/agent.yml', 'go.mod']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.x
+      - name: Build
+        run: |
+          mkdir -p out/shots
+          go run ./cmd/nas-agent/winres 9.9.9 cmd/nas-agent/rsrc_windows_amd64.syso
+          go vet ./cmd/nas-agent/...
+          go test -c -o out/agent.test.exe ./cmd/nas-agent
+      # 上一個已經發布的版本，用來測試它能不能自己更新成這一版
+      - name: Build the released program
+        run: |
+          git worktree add out/old v0.7.11
+          cd out/old && go build -trimpath -ldflags="-s -w -X main.version=0.7.11" -o ../old-agent.exe ./cmd/nas-agent
+      - name: Install, break, repair and remove it
+        run: |
+          export NAS_LIVE=1 NAS_OLD_AGENT="$(go env GOMOD | sed 's/go.mod$//')out/old-agent.exe" NAS_SHOTS="$(go env GOMOD | sed 's/go.mod$//')out/shots"
+          cd cmd/nas-agent
+          if [ "$RUNNER_OS" = Linux ]; then sudo -E env "PATH=$PATH" ../../out/agent.test.exe -test.v -test.timeout 25m; else ../../out/agent.test.exe -test.v -test.timeout 25m; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: out/shots
+          if-no-files-found: ignore
+          retention-days: 7

@@ -43,6 +43,7 @@ go build -trimpath -ldflags="-s -w" -o "$OUT/bin/nasd" ./cmd/nasd
 }
 # 備份代理程式和它用的 restic，由 NAS 發給要備份的電腦
 mkdir -p "$OUT/agent"
+go run ./cmd/nas-agent/winres "$VER" cmd/nas-agent/rsrc_windows_amd64.syso
 for p in linux/amd64 linux/arm64 windows/amd64; do
   os=${p%/*} arch=${p#*/}; e=; [ $os = windows ] && e=.exe
   GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=$VER" -o "$OUT/agent/nas-agent-$os-$arch$e" ./cmd/nas-agent

@@ -2,6 +2,35 @@
 
 每一版改了什麼、來自哪個 PR。測過和還沒測的項目寫在各個 PR 裡。
 
+## 0.7.12
+
+- **重大漏洞清單**：不再逐頁向 ubuntu.com 查詢，改成讀 Ubuntu 官方每個版本現成的一個檔案，不會再因為 504 查不完。24.04 和 26.04 都一樣。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
+- **清單的日期**：「更新」頁寫明 Ubuntu 是什麼時候發布這份資料、NAS 什麼時候確認過是最新的。一時連不上時保留上次的清單，連續兩天都讀不到才會顯示原因。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
+- **舊核心**：清單只算正在使用和最新的核心，留在硬碟上備用的舊核心不再列入。（[#20](https://github.com/wartw/wolfnet-nas/pull/20)）
+- **SWAP 自動啟用**：新安裝和更新後的 NAS 都會自動建立，不用設定，重新開機後也在。至少 10 GB，用量持續偏高時自動加大，最多 30 GB，系統硬碟一定保留 10 GB 可用。到上限時會通知。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
+- **原本的 SWAP 設定**：已經有的保留不動，不足 10 GB 才補上。你自己關閉過的會維持關閉。系統硬碟放不下時，改用壓縮的記憶體。在「設定」的「系統」可以查看和開關。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
+- **全新安裝的系統硬碟**：至少要 120 GB，ISO 和安裝在現有 Ubuntu 上都一樣。更新、修復和改回上一版不受限制，較小的系統硬碟可以繼續用。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
+- **系統硬碟的分割**：全新安裝時，放核心的分割區從 2 GB 加大到 10 GB。更換系統鏡像的硬碟時，新硬碟照現有的分割方式，所以舊版安裝的 NAS 也能換。（[#19](https://github.com/wartw/wolfnet-nas/pull/19)）
+- **快照改了什麼**：共享資料夾的快照多了「查看修改」，列出新增、修改、刪除、改名或移動的檔案。可以和前一份快照比，或和現在的內容比，也能搜尋檔名。ZFS 和 Btrfs 都可以。（[#21](https://github.com/wartw/wolfnet-nas/pull/21)）
+- **快照的占用**：Btrfs 的快照原本是空白，現在會顯示單獨刪除這份快照能空出多少空間，和 ZFS 相同。（[#21](https://github.com/wartw/wolfnet-nas/pull/21)）
+- **核心更新前先檢查空間**：安裝新核心前，先確認開機分割區和系統碟放得下。不夠時先移除不再使用的舊核心，還是不夠就只暫停核心更新，其他更新照常安裝，並通知原因和處理方法。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
+- **清理舊核心**：只留下正在執行的、最新的，和上一個能正常開機的核心。手動安裝或鎖定的核心不會動。下載過的安裝檔裝完就刪除。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
+- **核心裝到一半卡住**：因為空間不足而中斷，讓所有更新都裝不了時，會自動清出空間再裝完。清不出足夠的空間時，先移除裝到一半的核心，其他更新照常安裝，有空間後再裝。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
+- **不完整的開機檔**：每次更新後檢查每個核心的開機檔，空間不足時寫到一半的會重新產生；沒辦法重新產生時會通知，請先不要重新開機。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
+- **Ubuntu 26.04 的補裝套件**：修正一直顯示「補裝後仍然少了 grub-common」。這個套件已經併入 grub2-common，不再另外檢查。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
+- **系統碟也可以存資料**：全新安裝時，系統用 80 GB 以上，剩下的空間先留著不用。之後可以在「儲存空間」拿來存資料，或交給系統。系統是鏡像時，資料也會有鏡像。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
+- **存資料前的風險說明**：建立前要逐項確認資料可能消失、硬碟會更快老化、系統可能一起壞掉。建立後在儲存空間上會一直顯示，SSD 壽命用掉 70% 就提醒。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
+- **重新安裝時保留系統碟上的資料**：用這一版以後的 ISO 重新安裝，只會清空系統，裝好後可以加回來。0.7.11 以前的 ISO 仍然會整顆清空。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
+- **用 ISO 重新安裝 RAID 1**：原本的鏡像只找到一顆硬碟、還沒啟動時，安裝會停在「建立鏡像」，說分割區被占用。現在會先把它停下再安裝。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
+- **重新安裝後把 RAID 1 的資料加回來**：一顆保留、一顆換成新硬碟重新安裝時，系統碟上原本的資料鏡像不會自己啟動，「加回來」找不到它。現在會用保留的那顆啟動，加回來後再複製到新硬碟。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
+- **已經裝好的 NAS**：系統用了整顆系統碟，不能安全地縮小，所以沒有這個選項，頁面上會說明可以怎麼做。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
+- **電腦上的「NAS 備份」多了選單**：打開下載的或已安裝的 EXE，會依電腦的狀況顯示安裝或重新安裝、修復、測試、解除安裝。Windows「已安裝的應用程式」裡多了「修改」。Linux 和 Windows 都能用 `nas-agent test`、`repair`、`uninstall`。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **測試**：檢查權限、連線、金鑰、背景服務、磁碟、快照功能和空間，以及 NAS 的空間，每一項寫出結果和怎麼處理。不更改資料，也不真的備份。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **修復**：補回遺失、停止或設定不對的服務、程式檔、設定和已安裝清單的項目，電腦在 NAS 上的身分和備份都不變。金鑰已經失效時會說明怎麼處理。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **完整的解除安裝**：先停止進行中的備份並刪除它的快照，再移除服務、程式、設定和清單項目，只剩一半時也能移除。NAS 上的備份會保留。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **診斷資料**：備份失敗、金鑰失效或斷線後又連上時，電腦自動把系統、服務、網路、磁碟、快照和備份程式的記錄傳給 NAS，在「其他電腦」查看和下載。不含金鑰、密碼和檔案名稱。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **金鑰被拒絕的通知**：多寫出對方電腦的系統和備份程式版本。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+
 ## 0.7.11
 
 - **首頁**：只放最常用的圖示，其他的都在「全部程式」，可以自己加到首頁或移除。跟著帳號，換電腦或用手機看都一樣。（[#18](https://github.com/wartw/wolfnet-nas/pull/18)）

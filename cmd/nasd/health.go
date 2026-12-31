@@ -64,6 +64,20 @@ func (s Smart) counts(day time.Time) counts {
 	return counts{day.Format("2006-01-02"), s.Reallocated, s.Pending + s.Offline + s.Reported + s.Media, s.CRC}
 }
 
+// judge also looks at what hangs on the disk: with data on it, a system disk
+// takes the system along when it wears out, so that is said earlier.
+func (d Disk) judge(past []counts, c HealthConf) Verdict {
+	both := d.Use == "system" && d.Volume != ""
+	if both {
+		c.Wear = min(c.Wear, sysWear)
+	}
+	v := judge(d.Smart, past, c)
+	if both && (v.Level == "bad" || v.Level == "watch" && d.Smart.Wear >= c.Wear) {
+		v.Why = append(v.Why, "系統和 "+d.Volume+" 的資料都在這顆硬碟上，壞掉時會一起失效，請先備份並準備更換")
+	}
+	return v
+}
+
 func judge(s Smart, past []counts, c HealthConf) Verdict {
 	bad, watch := []string{}, []string{}
 	if s.OK != nil && !*s.OK {

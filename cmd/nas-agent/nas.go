@@ -154,8 +154,8 @@ func (n *nas) call(r link.Report) (o link.Orders, err error) {
 
 // ping changes nothing on the NAS.
 func (n *nas) ping() (string, error) {
-	err := n.do(20*time.Second, "GET", "/hello", nil, func(*http.Response) error { return nil })
-	return n.addr(), err
+	_, a, err := n.hello()
+	return a, err
 }
 
 // fetch gets a program and accepts only the one the NAS named.
@@ -215,12 +215,60 @@ func (n *nas) repo() (string, func(), error) {
 
 // ---- the service ----
 
+// work is the backup under way, for a stop of the service.
+var work underway
+
+type underway struct {
+	mu     sync.Mutex
+	leave  bool
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// begin is false if the service is stopping. over says that the backup has
+// ended and is written down.
+func (u *underway) begin(cancel context.CancelFunc) (over func(), ok bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.leave {
+		return nil, false
+	}
+	done := make(chan struct{})
+	u.cancel, u.done = cancel, done
+	return func() {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		close(done)
+		u.cancel, u.done = nil, nil
+	}, true
+}
+
+func (u *underway) leaving() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.leave }
+
+// halt breaks a backup off and waits until it has cleaned up behind itself.
+func (u *underway) halt(limit time.Duration) {
+	u.mu.Lock()
+	u.leave = true
+	cancel, done := u.cancel, u.done
+	u.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(limit):
+	}
+}
+
 // loop works for as long as the service runs.
 func loop() error {
 	c, err := readCode()
 	if err != nil {
 		return err
 	}
+	spare(c)
+	stamped = true
 	n := &nas{code: c}
 	self, err := os.Executable()
 	if err != nil {
@@ -241,10 +289,13 @@ func loop() error {
 		refused
 	)
 	was, bad := unknown, 0
+	var tell teller
+	var lost time.Time // when the NAS went away, and with what
+	var lostBy error
 	for {
 		mu.Lock()
 		rep := describe()
-		rep.Run, rep.IP = mem.Last, n.myIP()
+		rep.Run, rep.IP, rep.Diag = mem.Last, n.myIP(), true
 		if cur != nil {
 			x := *cur
 			rep.Run = &x
@@ -262,8 +313,14 @@ func loop() error {
 			} else {
 				bad = 0
 			}
+			switch {
+			case is == refused:
+				tell.tell(n, "refused", err, 24*time.Hour)
+			case lost.IsZero():
+				lost, lostBy = time.Now(), err
+			}
 			if is != was {
-				fmt.Println("NAS:", err, trouble(err))
+				logln("NAS:", err, trouble(err))
 				if is == refused {
 					showRefused(true)
 				}
@@ -273,12 +330,19 @@ func loop() error {
 			continue
 		}
 		if was == away || was == refused {
-			fmt.Println("NAS: connected again")
+			logln("NAS: connected again")
 		}
 		if was == unknown || was == refused {
 			showRefused(false)
 		}
 		was, bad = good, 0
+		if !lost.IsZero() && time.Since(lost) > 10*time.Minute {
+			tell.tell(n, "away", fmt.Errorf("from %s to now: %w", lost.Format("2006-01-02 15:04:05"), lostBy), time.Hour)
+		}
+		lost = time.Time{}
+		if o.Diag {
+			tell.tell(n, "asked", nil, 90*time.Second)
+		}
 		if rep.Ask {
 			os.Remove(askFile())
 		}
@@ -292,9 +356,9 @@ func loop() error {
 		if idle && o.Agent != "" && o.Agent != sum && time.Since(tried[o.Agent]) > 6*time.Hour {
 			tried[o.Agent] = time.Now()
 			if err := n.update(self, o.Agent); err != nil {
-				fmt.Println("update:", err)
+				logln("update:", err)
 			} else {
-				fmt.Println("updated, starting again")
+				logln("updated, starting again")
 				return restart()
 			}
 		}
@@ -302,23 +366,36 @@ func loop() error {
 			var ctx context.Context
 			mu.Lock()
 			ctx, cancel = context.WithCancel(context.Background())
+			over, ok := work.begin(cancel)
+			if !ok { // the service is about to stop
+				mu.Unlock()
+				time.Sleep(time.Minute)
+				continue
+			}
 			cur = &link.Run{ID: o.Run, State: "running"}
 			mu.Unlock()
 			go func() {
+				defer over()
 				r := n.backup(ctx, o, func(part float64, done, total int64) {
 					mu.Lock()
 					cur.Part, cur.Bytes, cur.Total = part, done, total
 					mu.Unlock()
 				})
 				r.ID = o.Run
-				fmt.Println("backup:", r.State, r.Message)
+				if r.State == "stopped" && work.leaving() {
+					return // not written down, so it is made again after the next start
+				}
+				logln("backup:", r.State, r.Message)
 				mu.Lock()
 				cancel()
 				mem.Last, cur = &r, nil
 				if err := mem.save(); err != nil {
-					fmt.Println(err)
+					logln(err)
 				}
 				mu.Unlock()
+				if r.State == "failed" {
+					tell.tell(n, "failed", errors.New(r.Message), 10*time.Minute)
+				}
 			}()
 			time.Sleep(2 * time.Second)
 			continue
@@ -344,7 +421,7 @@ func (n *nas) update(self, sum string) error {
 	}
 	old := strings.TrimSuffix(self, exe()) + "-old" + exe()
 	os.Remove(old)
-	if err := os.Rename(self, old); err != nil {
+	if err := os.Rename(self, old); err != nil && !errors.Is(err, os.ErrNotExist) { // a repair puts a lost one back
 		return err
 	}
 	if err := os.Rename(t, self); err != nil {

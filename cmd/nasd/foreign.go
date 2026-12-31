@@ -168,6 +168,7 @@ func foreignZFS() []Foreign {
 
 func foreignMD() []Foreign {
 	res := []Foreign{}
+	startKeptData()
 	out, err := run("lvs", "--noheadings", "-o", "vg_name,lv_name")
 	if err != nil {
 		return res

@@ -352,3 +352,30 @@ func TestOldKeysStayHere(t *testing.T) {
 		t.Error("the page can change keys", g.Old)
 	}
 }
+
+// A test of the agent asks what a backup would meet, and is no sign of its service.
+func TestHello(t *testing.T) {
+	n := pcNAS(t)
+	ask := func(key string) (int, link.Hello) {
+		r := httptest.NewRequest("GET", "/hello?os=windows&arch=amd64", nil)
+		r.RemoteAddr = home + ":50000"
+		r.SetBasicAuth("haaa", key)
+		w := httptest.NewRecorder()
+		n.ServeHTTP(w, r)
+		var h link.Hello
+		json.Unmarshal(w.Body.Bytes(), &h)
+		return w.Code, h
+	}
+	for range 2 {
+		if c, h := ask("a1"); c != 200 || h.Name != "書房" || h.Seen != -1 || h.Good || h.Free <= 0 {
+			t.Fatalf("%d %+v", c, h)
+		}
+	}
+	want(t, "the service calls", pcCall(n, home, "haaa", "a1", "study"), 200)
+	if c, h := ask("a1"); c != 200 || h.Seen < 0 || h.Seen > 60 {
+		t.Errorf("%d %+v", c, h)
+	}
+	if c, h := ask("wrong"); c != 401 || h.Name != "" {
+		t.Errorf("%d %+v", c, h)
+	}
+}

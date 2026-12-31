@@ -294,7 +294,9 @@ func (t sysTree) units(vols []Volume, info func(Volume) (VolumeInfo, bool)) (out
 			}
 		}
 	} else {
-		sys.Devs = sys.Disks
+		for _, d := range sys.Disks {
+			sys.Devs = append(sys.Devs, t.systemDevs(d)...)
+		}
 	}
 	if len(sys.Devs) > 0 || sys.Pool != "" {
 		if size, used, _ := statfs(t.root + "/"); size > 0 {
@@ -310,6 +312,24 @@ func (t sysTree) units(vols []Volume, info func(Volume) (VolumeInfo, bool)) (out
 		}
 	}
 	return
+}
+
+// systemDevs is the disk, or its parts without the one for data.
+func (t sysTree) systemDevs(d string) []string {
+	parts, data := []string{}, false
+	ps, _ := filepath.Glob(t.root + "/sys/block/" + d + "/" + d + "*/partition")
+	for _, p := range ps {
+		n := filepath.Base(filepath.Dir(p))
+		if strings.Contains("\n"+t.str("/sys/block/"+d+"/"+n+"/uevent")+"\n", "\nPARTNAME="+dataName+"\n") {
+			data = true
+		} else {
+			parts = append(parts, n)
+		}
+	}
+	if data {
+		return parts
+	}
+	return []string{d}
 }
 
 func currentUnits() ([]ioUnit, []string) {
@@ -455,8 +475,10 @@ func (t sysTree) speeds(us []ioUnit, disks []string, rate map[string]ioRate) []d
 		x := diskSpeed{Name: d, Model: t.str("/sys/block/" + d + "/device/model"), Size: t.size(d), R: rate[d].R, W: rate[d].W}
 		for _, u := range us {
 			if u.Kind != "disk" && slices.Contains(u.Disks, d) {
-				x.Of = u.Name
-				break
+				if x.Of != "" { // the system and the volume next to it
+					x.Of += "、"
+				}
+				x.Of += u.Name
 			}
 		}
 		out = append(out, x)

@@ -25,9 +25,10 @@ type Snap struct {
 	Name string    `json:"name"`
 	Time time.Time `json:"time"`
 	Auto bool      `json:"auto"`
-	Ver  bool      `json:"ver"` // taken because files changed, see versions.go
-	Size int64     `json:"size"`
+	Ver  bool      `json:"ver"`  // taken because files changed, see versions.go
+	Size int64     `json:"size"` // what only this snapshot holds; -1: not measured yet, -2: failed
 	Left int64     `json:"left"` // seconds until it may be deleted
+	Wait bool      `json:"wait"` // the size is being measured
 }
 
 func snapDir(v Volume, h Share) string { return "/" + v.Name + "/.snapshots/" + h.Name }
@@ -59,7 +60,7 @@ func listSnaps(share string) ([]Snap, error) {
 		if reSnap.MatchString(n) {
 			t, _ := time.Parse(snapFormat, n)
 			e, _ := strconv.ParseInt(until, 10, 64)
-			out = append(out, Snap{n, t, auto, ver, size, max(0, e-now)})
+			out = append(out, Snap{n, t, auto, ver, size, max(0, e-now), false})
 		}
 	}
 	if v.FS == "zfs" {
@@ -172,6 +173,7 @@ func deleteSnap(share, name string) error {
 			return fmt.Errorf("這份快照受保護，%s後才能刪除。任何人都不能提早刪除", span(x.Left))
 		}
 	}
+	defer stopSnapWork(share, name)()
 	if v.FS == "zfs" {
 		run("zfs", "release", "nas", h.dataset()+"@"+name)
 		_, err = run("zfs", "destroy", h.dataset()+"@"+name)
@@ -182,6 +184,9 @@ func deleteSnap(share, name string) error {
 		os.Remove(d + "/." + name + ".auto")
 		os.Remove(d + "/." + name + ".ver")
 		os.Remove(d + "/." + name + ".until")
+		snapJobs.Lock()
+		delete(snapJobs.clean, v.Name)
+		snapJobs.Unlock()
 	}
 	return err
 }

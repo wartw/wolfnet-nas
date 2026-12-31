@@ -75,6 +75,7 @@ type pcLive struct {
 	GoodAt time.Time   `json:"goodAt"`
 	Tidied time.Time   `json:"tidied"`
 	Tested time.Time   `json:"tested"`
+	Diag   bool        `json:"diag"` // somebody wants a diagnosis
 	Size   int64       `json:"size"` // on the NAS
 	busy   bool        // the NAS works on the repository
 	cancel context.CancelFunc
@@ -398,6 +399,7 @@ func deletePC(id string) (*Job, error) {
 		pcs.Lock()
 		delete(pcs.m, id)
 		pcs.Unlock()
+		diagForget(id)
 		return os.RemoveAll(h.dir())
 	}), nil
 }
@@ -502,7 +504,10 @@ func pcRoutes() http.Handler {
 		}
 		io.WriteString(w, "ok\n")
 	})
-	m.HandleFunc("GET /hello", pcAuth(func(http.ResponseWriter, *http.Request, PC) {}))
+	m.HandleFunc("GET /hello", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(h.hello(r.FormValue("os"), r.FormValue("arch")))
+	}))
 	m.HandleFunc("POST /call", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) {
 		var rep link.Report
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&rep) != nil {
@@ -512,6 +517,16 @@ func pcRoutes() http.Handler {
 		accepted(h.ID, rep.Name, clientIP(r))
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(h.call(rep, clientIP(r)))
+	}))
+	m.HandleFunc("POST /diag", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) { // pcAuth takes the others
+		_, tok, _ := r.BasicAuth()
+		if err := takeDiag(w, r, h.ID, tok, "ok", time.Now()); err == errDiagLater {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		} else if err != nil {
+			http.Error(w, err.Error(), 400)
+		} else {
+			h.live(func(l *pcLive) bool { l.Diag = false; return true })
+		}
 	}))
 	m.HandleFunc("GET /offer", pcAuth(func(w http.ResponseWriter, r *http.Request, h PC) {
 		o, err := h.offer()
@@ -558,6 +573,10 @@ func pcAuth(fn func(http.ResponseWriter, *http.Request, PC)) http.HandlerFunc {
 			if wait > 0 {
 				pcWait(w, wait)
 				return
+			}
+			if r.Method == "POST" && r.URL.Path == "/diag" {
+				// The answer is the same whether it was kept: it must not tell which names exist.
+				takeDiag(w, r, id, tok, why, time.Now())
 			}
 			switch why {
 			case "old":
@@ -607,12 +626,39 @@ func fileSum(f string) string {
 	return sums.m[key]
 }
 
-func (h PC) call(r link.Report, from string) link.Orders {
+// programs gives the hashes of what a computer should run.
+func programs(system, arch string) (agent, restic string) {
 	ext := ""
-	if r.OS == "windows" {
+	if system == "windows" {
 		ext = ".exe"
 	}
-	o := link.Orders{Agent: fileSum(agentFile("nas-agent-" + r.OS + "-" + r.Arch + ext)), Restic: fileSum(agentFile("restic-" + r.OS + "-" + r.Arch + ext)), Password: h.Password, Plan: h.Plan, Wait: 30}
+	return fileSum(agentFile("nas-agent-" + system + "-" + arch + ext)), fileSum(agentFile("restic-" + system + "-" + arch + ext))
+}
+
+// hello tells an agent that tests itself what a backup would meet. It is no
+// call: it does not count as a sign of the service, and starts nothing.
+func (h PC) hello(system, arch string) link.Hello {
+	o := link.Hello{Name: h.Name, Plan: h.Plan, Enabled: h.Enabled, Seen: -1, Diag: true}
+	o.Agent, o.Restic = programs(system, arch)
+	if err := h.room(0); err != nil {
+		o.Full = err.Error()
+	}
+	if isMounted("/" + h.Volume) {
+		o.Free = freeSpace("/" + h.Volume)
+	}
+	h.live(func(l *pcLive) bool {
+		o.Busy, o.Good = l.busy, !l.GoodAt.IsZero()
+		if !l.Seen.IsZero() {
+			o.Seen = int(time.Since(l.Seen).Seconds())
+		}
+		return false
+	})
+	return o
+}
+
+func (h PC) call(r link.Report, from string) link.Orders {
+	agent, restic := programs(r.OS, r.Arch)
+	o := link.Orders{Agent: agent, Restic: restic, Password: h.Password, Plan: h.Plan, Wait: 30}
 	var ended *link.Run
 	var back bool
 	h.live(func(l *pcLive) (save bool) {
@@ -634,7 +680,7 @@ func (h PC) call(r link.Report, from string) link.Orders {
 		if l.busy {
 			o.Run = "" // later, the repository is in use
 		}
-		o.Stop = l.Stop
+		o.Stop, o.Diag = l.Stop, l.Diag
 		if r.Run != nil && r.Run.State == "running" || l.Want != "" {
 			o.Wait = 5
 		}
@@ -700,6 +746,24 @@ func runPC(id string) error {
 		l.Want, l.Since, l.Stop = randID(8), time.Now(), ""
 		return true
 	})
+	return nil
+}
+
+// wantDiag asks a computer to tell about itself with its next call.
+func wantDiag(id string) error {
+	h, _ := knownPC(id)
+	if h == nil || h.Site != nil {
+		return errors.New("找不到這台電腦")
+	}
+	can := false
+	h.live(func(l *pcLive) bool {
+		can = l.Report.Diag
+		l.Diag = can
+		return can
+	})
+	if !can {
+		return errors.New("這台電腦的備份程式還不會傳診斷資料。連得上 NAS 的話，它會自己更新，請過幾分鐘再試")
+	}
 	return nil
 }
 

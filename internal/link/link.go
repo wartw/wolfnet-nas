@@ -80,6 +80,7 @@ type Report struct {
 	Notes   []string `json:"notes"` // what a restore of the whole computer can't bring back
 	Ask     bool     `json:"ask"`   // somebody at the computer wants a backup now
 	Run     *Run     `json:"run"`
+	Diag    bool     `json:"diag"` // it can send a Diag
 }
 
 type Disk struct {
@@ -115,9 +116,26 @@ type Orders struct {
 	Restic   string `json:"restic"` // same, of restic
 	Password string `json:"password"`
 	Plan     Plan   `json:"plan"`
-	Run      string `json:"run"`  // a backup to make; the agent makes each one once
-	Stop     string `json:"stop"` // a backup to give up
-	Wait     int    `json:"wait"` // seconds until the next call
+	Run      string `json:"run"`            // a backup to make; the agent makes each one once
+	Stop     string `json:"stop"`           // a backup to give up
+	Wait     int    `json:"wait"`           // seconds until the next call
+	Diag     bool   `json:"diag,omitempty"` // somebody at the NAS wants a Diag
+}
+
+// Hello is what the agent asks for to test itself. It starts nothing. A NAS
+// before 0.7.12 answers with an empty page.
+type Hello struct {
+	Diag    bool   `json:"diag"` // the NAS takes a Diag
+	Name    string `json:"name"` // of the computer on the NAS
+	Plan    Plan   `json:"plan"`
+	Enabled bool   `json:"enabled"` // the schedule is on
+	Agent   string `json:"agent"`   // as in Orders
+	Restic  string `json:"restic"`
+	Free    int64  `json:"free"` // bytes on the volume of the NAS
+	Full    string `json:"full"` // why the NAS takes no backup now, for the person
+	Busy    bool   `json:"busy"` // the NAS works on the old versions
+	Seen    int    `json:"seen"` // seconds since the last call of the service, -1: never
+	Good    bool   `json:"good"` // there is a backup already
 }
 
 type Plan struct {

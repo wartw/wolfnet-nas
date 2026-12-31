@@ -302,6 +302,10 @@ func removeShareData(v Volume, h Share) error {
 	switch v.FS {
 	case "zfs":
 		_, err := run("zfs", "destroy", "-r", h.dataset())
+		for i := 0; i < 10 && err != nil && strings.Contains(err.Error(), "busy"); i++ {
+			time.Sleep(3 * time.Second) // a program that read the folder is just ending
+			_, err = run("zfs", "destroy", "-r", h.dataset())
+		}
 		if err == nil {
 			run("chattr", "-i", h.path()) // set by lockShare
 			os.Remove(h.path())
@@ -310,6 +314,10 @@ func removeShareData(v Volume, h Share) error {
 	case "btrfs":
 		snaps, _ := filepath.Glob(snapDir(v, h) + "/*")
 		for _, p := range snaps {
+			if strings.HasPrefix(filepath.Base(p), ".") {
+				os.Remove(p) // a mark, see snapshot.go. Glob finds these as well
+				continue
+			}
 			if _, err := run("btrfs", "subvolume", "delete", p); err != nil {
 				return err
 			}
@@ -357,6 +365,7 @@ func deleteShare(name string) error {
 	err := applyShares()
 	run("smbcontrol", "smbd", "close-share", name)
 	letGo(name)
+	defer stopSnapWork(name, "")()
 	if err == nil {
 		err = removeShareData(*s.volume(h.Volume), *h)
 	}
@@ -415,6 +424,7 @@ func lockShare(name string, lock bool, pass string) error {
 	resetWorkers()
 	stopClouds(name)
 	stopFns(name)
+	defer stopSnapWork(name, "")()
 	run("exportfs", "-ua")
 	run("exportfs", "-f")
 	var err error

@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"nasos/internal/link"
 )
@@ -23,7 +25,7 @@ import (
 const (
 	confDir  = "/etc/nas-agent"
 	stateDir = "/var/lib/nas-agent"
-	binary   = "/usr/local/sbin/nas-agent"
+	program  = "/usr/local/sbin/nas-agent"
 	unitFile = "/etc/systemd/system/nas-agent.service"
 	hookExt  = ""
 )
@@ -34,7 +36,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=` + binary + ` run
+ExecStart=` + program + ` run
 Restart=always
 RestartSec=20
 Nice=10
@@ -59,12 +61,78 @@ func privateDir(d string) error {
 	return os.Chmod(d, 0o700)
 }
 
+func onlyRoot(fi os.FileInfo) bool {
+	return fi.Sys().(*syscall.Stat_t).Uid == 0 && fi.Mode().Perm()&0o022 == 0
+}
+
 // hookCmd runs a hook only if nobody but root could have written it.
 func hookCmd(ctx context.Context, f string) *exec.Cmd {
-	if fi, err := os.Stat(f); err != nil || fi.Sys().(*syscall.Stat_t).Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+	if fi, err := os.Stat(f); err != nil || !onlyRoot(fi) {
 		return exec.CommandContext(ctx, "sh", "-c", "echo 'only root may own and change "+f+"'; exit 1")
 	}
 	return exec.CommandContext(ctx, f)
+}
+
+const stampLog = false // the journal knows the time
+
+var ourPlaces = []string{confDir, stateDir, program, unitFile, "/dev/", "/proc/", "/sys/"}
+
+func serviceLog() []string {
+	s, _ := out("journalctl", "-u", "nas-agent", "-n", "200", "-o", "short-iso", "--no-pager", "-q")
+	return strings.Split(strings.TrimSpace(s), "\n")
+}
+
+// facts are what else may matter about the system.
+func facts() (r []string) {
+	add := func(n, v string) { r = append(r, n+"："+strings.TrimSpace(v)) }
+	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		add("核心", string(b))
+	}
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		s, _, _ := strings.Cut(string(b), ".")
+		n, _ := strconv.Atoi(s)
+		add("已開機", ago(n))
+	}
+	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if n, v, _ := strings.Cut(l, ":"); slices.Contains([]string{"MemTotal", "MemAvailable", "SwapTotal", "SwapFree"}, n) {
+				add(n, v)
+			}
+		}
+	}
+	var st syscall.Statfs_t
+	if syscall.Statfs(stateDir, &st) == nil {
+		add("備份程式所在磁碟的可用空間", gb(int64(st.Bavail)*int64(st.Bsize)))
+	}
+	if v, err := out("systemd-detect-virt"); err == nil {
+		add("虛擬機", v)
+	}
+	o, _ := out("systemctl", "show", "nas-agent", "-p", "LoadState,ActiveState,SubState,UnitFileState,Result,NRestarts,ExecMainStatus")
+	for _, l := range strings.Split(strings.TrimSpace(o), "\n") {
+		add("服務", l)
+	}
+	return r
+}
+
+func admin() error {
+	if os.Geteuid() != 0 {
+		return errors.New("請用 root 執行（指令前面加 sudo）。")
+	}
+	return nil
+}
+
+func installed() bool {
+	return exists(program) || exists(unitFile) || exists(codeFile()) || exists(spareFile())
+}
+
+// doRepair is what a person does about it.
+const doRepair = "請執行 sudo nas-agent repair"
+
+func systemctl(a ...string) error {
+	if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
+		return errors.New(tail(string(out), err))
+	}
+	return nil
 }
 
 func installService() error {
@@ -72,37 +140,138 @@ func installService() error {
 	if err != nil {
 		return err
 	}
-	if self != binary {
-		b, err := os.ReadFile(self)
-		if err != nil {
+	if self != program {
+		if err := placeSelf(); err != nil {
 			return err
 		}
-		if err := put(binary, b, 0o755); err != nil {
-			return err
-		}
-		os.Chmod(binary, 0o755) // whatever the umask
 	}
+	return startService()
+}
+
+func startService() error {
 	if err := put(unitFile, []byte(unit), 0o644); err != nil {
 		return err
 	}
-	for _, a := range [][]string{{"daemon-reload"}, {"enable", "-q", "nas-agent"}, {"restart", "nas-agent"}} {
-		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
-			return errors.New(tail(string(out), err))
+	for _, a := range [][]string{{"daemon-reload"}, {"unmask", "-q", "nas-agent"}, {"enable", "-q", "nas-agent"}, {"restart", "nas-agent"}} {
+		if err := systemctl(a...); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func uninstall() error {
-	exec.Command("systemctl", "disable", "--now", "nas-agent").Run()
-	for _, f := range []string{unitFile, stateDir, codeFile(), binary, strings.TrimSuffix(binary, "") + "-old"} {
-		if err := os.RemoveAll(f); err != nil {
-			return err
+func stopService() error { return nil } // a program can be replaced while it runs
+
+// ails says what is wrong with the service, or "".
+func ails() string {
+	if b, err := os.ReadFile(unitFile); err != nil {
+		return "不見了"
+	} else if string(b) != unit {
+		return "的設定被改過或是舊版的"
+	}
+	if s, _ := out("systemctl", "is-enabled", "nas-agent"); strings.TrimSpace(s) != "enabled" {
+		return "不會在開機時啟動"
+	}
+	for range 6 { // it may be on its way
+		s, _ := out("systemctl", "is-active", "nas-agent")
+		switch strings.TrimSpace(s) {
+		case "active":
+			return ""
+		case "activating":
+			time.Sleep(5 * time.Second)
+			continue
+		}
+		break
+	}
+	return "沒有在執行"
+}
+
+func checkService(r *report) bool {
+	if a := ails(); a != "" {
+		r.add(wrong, "備份服務", "%s。%s。", a, doRepair)
+		return false
+	}
+	r.add(fine, "備份服務", "執行中，開機時會自動啟動。")
+	return true
+}
+
+func mendService(r *report, again bool) {
+	a := ails()
+	if a == "" && !again {
+		r.add(fine, "備份服務", "執行中，開機時會自動啟動。")
+		return
+	}
+	err := startService()
+	if err == nil && ails() != "" {
+		err = errors.New(ails())
+	}
+	switch {
+	case err != nil:
+		r.add(wrong, "備份服務", "無法啟動：%s。原因請看 journalctl -u nas-agent。", err)
+	case a == "":
+		r.add(fine, "備份服務", "已重新啟動。")
+	default:
+		r.add(fixed, "備份服務", "%s，已經修好並啟動。", a)
+	}
+}
+
+func mendEntry(*report) {} // there is no list of installed apps
+
+// checkHook: the commands of the owner are named, not run.
+func checkHook(r *report) {
+	for _, x := range []string{"before", "after"} {
+		f := filepath.Join(confDir, x+hookExt)
+		if fi, err := os.Stat(f); err != nil {
+			continue
+		} else if !onlyRoot(fi) {
+			r.add(wrong, "自訂指令", "%s 只能由 root 擁有和修改，否則不會執行。", f)
+		} else {
+			r.add(fine, "自訂指令", "備份時會執行 %s，這次測試沒有執行。", f)
 		}
 	}
+}
+
+// checkSources looks at what the plan of the NAS reads, and says how much of it is in use.
+func checkSources(r *report, p link.Plan) (used int64) {
+	checkHook(r)
+	if p.What == "paths" {
+		checkFolders(r, p)
+		return -1
+	}
+	l, err := layout()
+	if err != nil {
+		r.add(wrong, "硬碟", "讀不到這台電腦的硬碟分割：%s", err)
+		return -1
+	}
+	n := 0
+	for _, f := range l.FS {
+		if f.Mount != "" {
+			n, used = n+1, used+f.Used
+		}
+	}
+	if n == 0 {
+		r.add(wrong, "硬碟", "找不到可以備份的檔案系統。")
+		return -1
+	}
+	r.add(fine, "硬碟", "%d 個檔案系統都讀得到，已使用 %s。", n, gb(used))
+	return used
+}
+
+// uninstall also works when parts are missing. left names what stays on purpose.
+func uninstall() (left []string, err error) {
+	if err := admin(); err != nil {
+		return nil, err
+	}
+	exec.Command("systemctl", "disable", "--now", "nas-agent").Run()
+	for _, f := range []string{unitFile, stateDir, codeFile(), codeFile() + ".new", program + "-old", program + "-new", program + "-new.part", program + ".new", program} {
+		if err := os.RemoveAll(f); err != nil {
+			return nil, err
+		}
+	}
+	os.Remove(confDir) // stays with the commands of the owner in it
 	exec.Command("systemctl", "daemon-reload").Run()
-	fmt.Println("Removed. The backups on the NAS are still there.")
-	return nil
+	exec.Command("systemctl", "reset-failed", "nas-agent").Run()
+	return ownFiles(), nil
 }
 
 func out(name string, a ...string) (string, error) {
