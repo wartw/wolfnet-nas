@@ -24,6 +24,12 @@
 - **用 ISO 重新安裝 RAID 1**：原本的鏡像只找到一顆硬碟、還沒啟動時，安裝會停在「建立鏡像」，說分割區被占用。現在會先把它停下再安裝。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
 - **重新安裝後把 RAID 1 的資料加回來**：一顆保留、一顆換成新硬碟重新安裝時，系統碟上原本的資料鏡像不會自己啟動，「加回來」找不到它。現在會用保留的那顆啟動，加回來後再複製到新硬碟。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
 - **已經裝好的 NAS**：系統用了整顆系統碟，不能安全地縮小，所以沒有這個選項，頁面上會說明可以怎麼做。（[#22](https://github.com/wartw/wolfnet-nas/pull/22)）
+- **電腦上的「NAS 備份」多了選單**：打開下載的或已安裝的 EXE，會依電腦的狀況顯示安裝或重新安裝、修復、測試、解除安裝。Windows「已安裝的應用程式」裡多了「修改」。Linux 和 Windows 都能用 `nas-agent test`、`repair`、`uninstall`。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **測試**：檢查權限、連線、金鑰、背景服務、磁碟、快照功能和空間，以及 NAS 的空間，每一項寫出結果和怎麼處理。不更改資料，也不真的備份。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **修復**：補回遺失、停止或設定不對的服務、程式檔、設定和已安裝清單的項目，電腦在 NAS 上的身分和備份都不變。金鑰已經失效時會說明怎麼處理。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **完整的解除安裝**：先停止進行中的備份並刪除它的快照，再移除服務、程式、設定和清單項目，只剩一半時也能移除。NAS 上的備份會保留。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **診斷資料**：備份失敗、金鑰失效或斷線後又連上時，電腦自動把系統、服務、網路、磁碟、快照和備份程式的記錄傳給 NAS，在「其他電腦」查看和下載。不含金鑰、密碼和檔案名稱。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
+- **金鑰被拒絕的通知**：多寫出對方電腦的系統和備份程式版本。（[#23](https://github.com/wartw/wolfnet-nas/pull/23)）
 
 ## 0.7.11
 
