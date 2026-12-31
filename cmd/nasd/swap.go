@@ -271,10 +271,22 @@ func makeZram() error {
 	if !exists("/sys/class/zram-control") {
 		return errors.New("這個核心沒有 zram 模組，不能把 SWAP 放在記憶體")
 	}
+	// Just after the module comes, udev still looks at the new device, and
+	// zramctl cannot reset it while it does.
+	run("udevadm", "settle", "--timeout=10")
 	a := []string{"--find", "--size", strconv.FormatInt(zramSize(mem), 10)}
-	out, err := run("zramctl", append(a, "--algorithm", "zstd")...)
-	if err != nil {
-		out, err = run("zramctl", a...)
+	var out string
+	var err error
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			time.Sleep(2 * time.Second)
+		}
+		if out, err = run("zramctl", append(a, "--algorithm", "zstd")...); err != nil {
+			out, err = run("zramctl", a...)
+		}
+		if err == nil || !strings.Contains(err.Error(), "busy") {
+			break
+		}
 	}
 	if err != nil {
 		return err
