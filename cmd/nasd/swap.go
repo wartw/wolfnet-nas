@@ -267,7 +267,10 @@ func zramDev() string { return sysStr(zramFile) }
 
 func makeZram() error {
 	mem, _ := memInfo()
-	run("modprobe", "zram") // it may be part of the kernel
+	run("modprobe", "zram")
+	if !exists("/sys/class/zram-control") {
+		return errors.New("這個核心沒有 zram 模組，不能把 SWAP 放在記憶體")
+	}
 	a := []string{"--find", "--size", strconv.FormatInt(zramSize(mem), 10)}
 	out, err := run("zramctl", append(a, "--algorithm", "zstd")...)
 	if err != nil {
@@ -402,7 +405,7 @@ func swapByHand() bool {
 	return strings.TrimSpace(out) != ""
 }
 
-func keepSwap() {
+func keepSwap() error {
 	swapMu.Lock()
 	defer swapMu.Unlock()
 	for _, p := range []string{"/swap*.img.new", swapInBoot + "/*.new"} {
@@ -438,11 +441,10 @@ func keepSwap() {
 	if kind == swapOther && c.Kind != swapOther && size == 0 {
 		event("info", "SWAP 維持關閉：這台原本的設定是不使用。要使用可以到「設定」的「系統」開啟")
 	}
-	if err != nil {
-		alert("swap", err.Error(), "warn", "SWAP 沒有啟用："+err.Error())
+	if err == nil { // or it tries again
+		os.WriteFile(swapSeen, nil, 0o600)
 	}
-	os.WriteFile(swapSeen, nil, 0o600)
-	saveSwap(SwapConf{Off: c.Off, Kind: kind})
+	return errors.Join(err, saveSwap(SwapConf{Off: c.Off, Kind: kind}))
 }
 
 func saveSwap(c SwapConf) error {
@@ -455,9 +457,17 @@ func saveSwap(c SwapConf) error {
 // ---- growing ----
 
 func swapLoop() {
-	keepSwap()
+	err, tried := keepSwap(), time.Now()
 	w := swapWatch{}
 	for ; ; time.Sleep(5 * time.Second) {
+		// On Ubuntu 24.04 the module for zram comes a little after nasd.
+		if err != nil && time.Since(tried) > 10*time.Minute {
+			if err, tried = keepSwap(), time.Now(); err != nil {
+				alert("swap", err.Error(), "warn", "SWAP 沒有啟用："+err.Error())
+			} else {
+				alert("swap", "", "", "")
+			}
+		}
 		m := memNow()
 		used := m.swapTotal - m.swapFree
 		if used < m.swapTotal/2 {
