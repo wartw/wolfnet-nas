@@ -231,6 +231,21 @@ func (q installReq) split(ds []installDisk) (boot, sys, data int64, err error) {
 	return
 }
 
+// leftovers lists what holds the disk's partitions, the top ones first, so
+// each can be stopped in turn. An array that the medium
+// found only in part is not started yet: lsblk calls it "md", not "raid1", and
+// it still keeps the partition busy.
+func leftovers(b blockDev) []blockDev {
+	l := []blockDev{}
+	b.walk(func(c blockDev) {
+		if c.Type == "lvm" || strings.HasPrefix(c.Type, "raid") || c.Type == "linear" || c.Type == "md" {
+			l = append(l, c)
+		}
+	})
+	slices.Reverse(l)
+	return l
+}
+
 func partOf(disk string, n int) string {
 	if c := disk[len(disk)-1]; c >= '0' && c <= '9' {
 		return fmt.Sprintf("%sp%d", disk, n)
@@ -286,14 +301,13 @@ func (r *rescue) install(q installReq, log func(string)) (err error) {
 			if keep[d] {
 				b.Children = slices.DeleteFunc(slices.Clone(b.Children), func(c blockDev) bool { return c.PartName == dataName })
 			}
-			b.walk(func(c blockDev) {
-				switch {
-				case c.Type == "lvm":
+			for _, c := range leftovers(b) {
+				if c.Type == "lvm" {
 					run("dmsetup", "remove", "--retry", c.Path)
-				case strings.HasPrefix(c.Type, "raid"):
+				} else {
 					run("mdadm", "--stop", c.Path)
 				}
-			})
+			}
 			b.walk(func(c blockDev) {
 				if c.Type == "part" {
 					run("mdadm", "--zero-superblock", c.Path)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -140,5 +141,20 @@ func TestSameLayout(t *testing.T) {
 		if l, err := sameLayout(bad, "/dev/sdb"); err == nil {
 			t.Error("accepted", l)
 		}
+	}
+}
+
+func TestLeftovers(t *testing.T) {
+	d := blockDev{Path: "/dev/vda", Type: "disk", Children: []blockDev{
+		{Path: "/dev/vda3", Type: "part", Children: []blockDev{{Path: "/dev/md127", Type: "md"}}},
+		{Path: "/dev/vda4", Type: "part", Children: []blockDev{{Path: "/dev/md126", Type: "raid1", Children: []blockDev{{Path: "/dev/mapper/x", Type: "lvm"}}}}},
+		{Path: "/dev/vda2", Type: "part", FSType: "vfat"},
+	}}
+	got := []string{}
+	for _, c := range leftovers(d) {
+		got = append(got, c.Path)
+	}
+	if want := []string{"/dev/mapper/x", "/dev/md126", "/dev/md127"}; !slices.Equal(got, want) {
+		t.Fatalf("leftovers = %v, want %v", got, want)
 	}
 }
