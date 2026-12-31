@@ -247,3 +247,19 @@ errors: No known data errors
 		t.Error(l)
 	}
 }
+
+func TestIdleData(t *testing.T) {
+	devs := []blockDev{
+		{Path: "/dev/vda", Type: "disk", Children: []blockDev{
+			{Path: "/dev/vda4", Type: "part", Children: []blockDev{{Path: "/dev/md127", Type: "md"}}},
+			{Path: "/dev/vda5", Type: "part", PartName: dataName, Children: []blockDev{{Path: "/dev/md125", Type: "md"}}},
+		}},
+		{Path: "/dev/vdb", Type: "disk", Children: []blockDev{
+			{Path: "/dev/vdb5", Type: "part", PartName: dataName, Children: []blockDev{{Path: "/dev/md124", Type: "raid1"}}},
+		}},
+		{Path: "/dev/sdc", Type: "disk", Children: []blockDev{{Path: "/dev/sdc1", Type: "part", Children: []blockDev{{Path: "/dev/md123", Type: "md"}}}}},
+	}
+	if got := idleData(devs); !slices.Equal(got, []string{"/dev/md125"}) {
+		t.Fatalf("idleData = %v", got)
+	}
+}

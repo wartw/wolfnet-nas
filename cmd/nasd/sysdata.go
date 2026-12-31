@@ -586,3 +586,36 @@ func rejoin() {
 		release(v.Name)
 	}
 }
+
+// idleData lists the data mirrors next to the system that are known but not
+// started. After a new installation with one disk blank, such a mirror waits
+// for its other half at boot, and nothing else would start it.
+func idleData(devs []blockDev) []string {
+	l := []string{}
+	for _, d := range devs {
+		for _, p := range d.Children {
+			if p.PartName != dataName {
+				continue
+			}
+			for _, c := range p.Children {
+				if c.Type == "md" && !slices.Contains(l, c.Path) {
+					l = append(l, c.Path)
+				}
+			}
+		}
+	}
+	return l
+}
+
+// startKeptData starts those mirrors with the disks there are, so that the
+// volume can be added back.
+func startKeptData() {
+	devs, _ := lsblk()
+	l := idleData(devs)
+	for _, m := range l {
+		run("mdadm", "--run", m)
+	}
+	if len(l) > 0 {
+		run("udevadm", "settle", "--timeout=10")
+	}
+}
