@@ -966,11 +966,24 @@ func createMD(log func(string), v *Volume, disks []Disk) error {
 
 // editFstab replaces the line of one volume; an empty line removes it.
 func editFstab(vol, line string) error {
+	return changeFstab(func(tab string) string { return fstabEdit(tab, vol, line) })
+}
+
+var fstabMu sync.Mutex
+
+// changeFstab is the only way to write it, so that no change gets lost.
+func changeFstab(edit func(string) string) error {
+	fstabMu.Lock()
+	defer fstabMu.Unlock()
 	b, err := os.ReadFile("/etc/fstab")
 	if err != nil {
 		return err
 	}
-	return writeFile("/etc/fstab", fstabEdit(string(b), vol, line), 0o644)
+	n := edit(string(b))
+	if n == string(b) {
+		return nil
+	}
+	return writeFile("/etc/fstab", n, 0o644)
 }
 
 func fstabEdit(cur, vol, line string) string {

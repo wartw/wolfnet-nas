@@ -29,6 +29,11 @@ extra=linux-modules-extra-$(uname -r)
 has_extra() { [[ $(LC_ALL=C apt-cache policy "$extra" 2>/dev/null || true) == *"Candidate: "[0-9]* ]]; }
 
 running() { [ -d /run/systemd/system ]; } # 製作開機映像檔時沒有執行中的系統
+# 只限制全新安裝。更新、重新安裝和修復現有的 NAS 不檢查。deb/preinst 有同樣的檢查，要一起改
+if running && [ ! -d /var/lib/nasd ] && [ "${NAS_FORCE:-}" != 1 ]; then
+  small=$(lsblk -nbrso SIZE,TYPE "$(findmnt -nvo SOURCE /)" 2>/dev/null | awk '$2=="disk"&&$1<119.5e9{printf "%.0f", $1/1e9; exit}' || true)
+  [ -z "$small" ] || die "系統硬碟只有 $small GB，至少要 120 GB 才能安裝。要強制安裝請加 NAS_FORCE=1"
+fi
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 if [ "${1:-}" != --configure ]; then
   echo "== 安裝系統套件（需要幾分鐘）"
