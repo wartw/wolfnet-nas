@@ -721,6 +721,7 @@ func restoreAccounts(c *savedSettings, old *State, log func(string)) error {
 	// These belong to the machine or come with the volumes.
 	next.Volumes, next.Shares, next.Domain = nil, nil, Domain{}
 	next.Net, next.RootLock = now.Net, now.RootLock
+	next.Swap.Kind = now.Swap.Kind
 	resetWorkers()
 	return update(func(s *State) error { *s = next; return nil })
 }

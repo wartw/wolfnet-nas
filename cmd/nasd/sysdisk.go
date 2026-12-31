@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -19,14 +20,82 @@ of the system (md or ZFS). Nobody can log in to repair it, so the page has to
 tell when a disk is gone and put a new one in.
 */
 
-const sysLayout = `label: gpt
+// sysLayout is for a new system. It had 2 GiB for /boot up to 0.7.11, so a disk
+// that joins a system later gets the parts that this one has, see sameLayout.
+func sysLayout(boot int64) string {
+	return fmt.Sprintf(`label: gpt
 size=1MiB, type=21686148-6449-6E6F-744E-656564454649
 size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
-size=2GiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
+size=%dKiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
-`
+`, boot>>10)
+}
 
-const sysBefore = 2562 << 20 // bytes in front of the last part
+var (
+	rePartNum  = regexp.MustCompile(`(\d+)$`)
+	rePartKind = regexp.MustCompile(`^[0-9A-Fa-f-]{36}$`)
+)
+
+// sameLayout turns what sfdisk tells about a system disk into the parts of
+// another one. The last takes the rest, as on every system disk.
+func sameLayout(dump, disk string) (string, error) {
+	type part struct {
+		num, start, size int64
+		kind             string
+	}
+	l, sector := []part{}, int64(512)
+	for _, s := range strings.Split(dump, "\n") {
+		name, val, ok := strings.Cut(s, ":")
+		if name, val = strings.TrimSpace(name), strings.TrimSpace(val); ok && name == "sector-size" {
+			sector, _ = strconv.ParseInt(val, 10, 64)
+		}
+		if !ok || !strings.HasPrefix(name, "/dev/") {
+			continue
+		}
+		p := part{}
+		p.num, _ = strconv.ParseInt(rePartNum.FindString(name), 10, 64)
+		for _, f := range strings.Split(val, ",") {
+			switch k, v, _ := strings.Cut(strings.TrimSpace(f), "="); k {
+			case "start":
+				p.start, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			case "size":
+				p.size, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			case "type":
+				p.kind = v
+			}
+		}
+		l = append(l, p)
+	}
+	slices.SortFunc(l, func(a, b part) int { return cmp.Compare(a.start, b.start) })
+	out := "label: gpt\n"
+	for i, p := range l {
+		if p.num < 1 || p.size < 1 || sector < 512 || !rePartKind.MatchString(p.kind) {
+			l = nil
+			break
+		}
+		out += partOf(disk, int(p.num)) + " : "
+		if i < len(l)-1 {
+			out += fmt.Sprintf("size=%dKiB, ", p.size*sector>>10)
+		}
+		out += "type=" + p.kind + "\n"
+	}
+	if len(l) < 4 {
+		return "", errors.New("讀不到現有系統硬碟的分割區")
+	}
+	return out, nil
+}
+
+const sysBoot = 10 << 30
+
+// bootSize is the part for /boot of a new system. ZFS cannot hold files for
+// swap, so there they lie in /boot, which is ext4 and has a mirror as well.
+// With 2 GB for what the file system needs, 10 GB stay for the kernels.
+func bootSize(mode string) int64 {
+	if mode == "zfs" {
+		return sysBoot + swapMax + 2<<30
+	}
+	return sysBoot
+}
 
 type sysDisk struct {
 	Name string `json:"name"`
@@ -66,10 +135,16 @@ func mirrorLeaves(out string) []zleaf {
 // needs lowers the size a new disk must have to that of the disk with this
 // part, so that one of the same size always fits.
 func (m *sysMirror) needs(part string) {
-	n, _ := strconv.ParseInt(sysStr("/sys/class/block/"+part+"/size"), 10, 64)
-	if n > 0 && (m.Need == 0 || n*512+sysBefore < m.Need) {
-		m.Need = n*512 + sysBefore
+	d := "/sys/class/block/" + part
+	if n := sectors(d + "/size"); n > 0 && (m.Need == 0 || n+sectors(d+"/start") < m.Need) {
+		m.Need = n + sectors(d+"/start")
 	}
+}
+
+// sectors reads a size in bytes. The kernel always counts 512 bytes as one.
+func sectors(file string) int64 {
+	n, _ := strconv.ParseInt(sysStr(file), 10, 64)
+	return n * 512
 }
 
 func systemMirror() sysMirror {
@@ -178,16 +253,12 @@ var reEFI = regexp.MustCompile(`(?m)^\S+(\s+/boot/efi\s)`)
 
 // useEFI has the part for UEFI of this disk mounted from now on.
 func useEFI(d string) error {
-	b, err := os.ReadFile("/etc/fstab")
-	if err != nil {
-		return err
-	}
 	id, err := run("blkid", "-o", "value", "-s", "UUID", bootEFI(d))
 	if err != nil {
 		return err
 	}
 	run("umount", "/boot/efi")
-	if err := writeFile("/etc/fstab", reEFI.ReplaceAllString(string(b), "UUID="+strings.TrimSpace(id)+"${1}"), 0o644); err != nil {
+	if err := changeFstab(func(tab string) string { return reEFI.ReplaceAllString(tab, "UUID="+strings.TrimSpace(id)+"${1}") }); err != nil {
 		return err
 	}
 	run("systemctl", "daemon-reload")
@@ -248,10 +319,22 @@ func replaceSystemDisk(r sysReplace) (*Job, error) {
 }
 
 func (m sysMirror) replace(d Disk, old string, log func(string)) error {
+	i := slices.IndexFunc(m.Disks, func(x sysDisk) bool { return x.OK })
+	if i < 0 {
+		return errors.New("找不到正常的系統硬碟")
+	}
+	dump, err := run("sfdisk", "--dump", "/dev/"+m.Disks[i].Name)
+	if err != nil {
+		return err
+	}
+	layout, err := sameLayout(dump, d.Path)
+	if err != nil {
+		return err
+	}
 	if err := cleanDisk(log, d); err != nil {
 		return err
 	}
-	if _, err := runOpt(cmdOpt{Stdin: sysLayout}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d.Path); err != nil {
+	if _, err := runOpt(cmdOpt{Stdin: layout}, "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d.Path); err != nil {
 		return err
 	}
 	run("udevadm", "settle", "--timeout=30")

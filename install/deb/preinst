@@ -4,3 +4,8 @@ set -e
 if [ "$ID $VERSION_ID" != "ubuntu 24.04" ] && [ "$ID $VERSION_ID" != "ubuntu 26.04" ]; then
   [ "$NAS_FORCE" = 1 ] || { echo "錯誤：只支援 Ubuntu Server 24.04 和 26.04，這台是 $PRETTY_NAME" >&2; exit 1; }
 fi
+# 只限制全新安裝。更新和重新安裝現有的 NAS 不檢查。install.sh 有同樣的檢查，要一起改
+if [ -d /run/systemd/system ] && [ ! -d /var/lib/nasd ] && [ "$NAS_FORCE" != 1 ]; then
+  small=$(lsblk -nbrso SIZE,TYPE "$(findmnt -nvo SOURCE /)" 2>/dev/null | awk '$2=="disk"&&$1<119.5e9{printf "%.0f", $1/1e9; exit}' || true)
+  [ -z "$small" ] || { echo "錯誤：系統硬碟只有 $small GB，至少要 120 GB 才能安裝。要強制安裝請加 NAS_FORCE=1" >&2; exit 1; }
+fi
