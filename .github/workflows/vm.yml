@@ -1,0 +1,63 @@
+# 虛擬機整合測試，只在 vm-tests 分支執行，不會進入發布的版本。
+# test/vm/target 寫要測哪個分支；推送 vm-tests 就會執行。測試會清空虛擬硬碟，只在 GitHub 的測試主機上跑。
+name: vm
+on:
+  push:
+    branches: [vm-tests]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm
+  cancel-in-progress: true
+
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [swap-zfs]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Code to test
+        run: |
+          t=$(cat test/vm/target)
+          git fetch -q --depth=1 origin "$t"
+          git worktree add -q src FETCH_HEAD
+          cp -r test/vm test/swap_iso_test.py src/test/
+          echo "測試 $t $(git -C src rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.x
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
+          df -h /
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils
+          ls -l /dev/kvm
+      - name: Build the ISO
+        working-directory: src
+        run: ./build.sh && sudo ./iso/build.sh
+      - name: Install from the ISO (ZFS mirror)
+        if: matrix.test == 'swap-zfs'
+        working-directory: src/test
+        run: MEM=4096 CPUS=3 DATA=1 vm/iso.sh ../dist/wolfnet-nas-*-amd64.iso zfs 2
+      - name: SWAP
+        if: matrix.test == 'swap-zfs'
+        working-directory: src/test
+        run: |
+          python3 -u swap_iso_test.py | tee /tmp/vm/result.txt
+          grep -q '^failures: 0$' /tmp/vm/result.txt
+      - name: What the VM showed
+        if: always()
+        run: |
+          df -h /; ls -lh /tmp/vm || true
+          tail -c 20000 /tmp/vm/serial.log | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' || true
