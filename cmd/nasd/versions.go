@@ -80,7 +80,7 @@ func versionTouch(share string) {
 }
 
 func versionLoop() {
-	known := map[string]bool{}
+	known, cleaned := map[string]bool{}, map[string]bool{}
 	thinned := map[string]time.Time{}
 	for range time.Tick(time.Second) {
 		s := view()
@@ -89,6 +89,10 @@ func versionLoop() {
 			if v == nil || shareLocked(h) {
 				delete(known, h.Name)
 				continue
+			}
+			if !cleaned[h.Name] {
+				cleaned[h.Name] = true
+				cleanSnaps(*v, h)
 			}
 			every := verEvery(h, v.FS)
 			if every == 0 {

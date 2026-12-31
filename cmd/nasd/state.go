@@ -233,10 +233,11 @@ type State struct {
 	Sys       SysConf           `json:"sys"`
 	Health    HealthConf        `json:"health"`
 	Recovery  Recovery          `json:"recovery"`
-	// Modules and Desks are kept apart from what they belong to, because an
+	// Modules, Desks and Swap are kept apart from what they belong to, because an
 	// older version only keeps what it does not know at this level.
 	Modules map[string]Module `json:"modules,omitempty"`
 	Desks   map[string]Desk   `json:"desks,omitempty"`
+	Swap    SwapConf          `json:"swap"`
 	Guided  bool              `json:"guided"` // the first steps are done or skipped
 }
 

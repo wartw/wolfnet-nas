@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var version = "0.7.11"
+var version = "0.7.12"
 
 //go:embed web
 var webFS embed.FS
@@ -625,6 +625,7 @@ func routes() http.Handler {
 			return nil, errors.New("正在檢查更新")
 		}
 		return startJob("檢查更新", func(log func(string)) error {
+			defer func() { go listCVEs(true) }()
 			return errors.Join(checkUpdates(true, log), selfRound(log, false), checkRelease())
 		}), nil
 	})
@@ -932,10 +933,27 @@ func routes() http.Handler {
 		}
 		return done(lockShare(c.PathValue("name"), q.Lock, q.Passphrase))
 	})
-	get("shares/{name}/snapshots", true, func(c *call) (any, error) { return listSnaps(c.PathValue("name")) })
+	get("shares/{name}/snapshots", true, func(c *call) (any, error) { return snapsWithSizes(c.PathValue("name")) })
 	post("shares/{name}/snapshots", true, func(c *call) (any, error) {
 		_, err := takeSnap(c.PathValue("name"), false)
 		return nil, err
+	})
+	post("shares/{name}/snapshots/{snap}/changes", true, func(c *call) (any, error) {
+		var q struct {
+			Now bool `json:"now"` // compare with the present, not with the snapshot before
+		}
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		return startDiff(c.PathValue("name"), c.PathValue("snap"), q.Now)
+	})
+	get("shares/{name}/snapshots/{snap}/changes", true, func(c *call) (any, error) {
+		skip, _ := strconv.Atoi(c.FormValue("skip"))
+		return readDiff(c.PathValue("name"), c.FormValue("id"), c.FormValue("kind"), c.FormValue("q"), skip)
+	})
+	del("shares/{name}/snapshots/{snap}/changes", func(c *call) (any, error) {
+		endDiff(c.PathValue("name"), c.FormValue("id"))
+		return nil, nil
 	})
 	post("shares/{name}/snapshots/{snap}/restore", true, func(c *call) (any, error) {
 		audit(c, "還原快照 "+c.PathValue("name"))
@@ -1122,7 +1140,15 @@ func routes() http.Handler {
 	get("system", true, func(*call) (any, error) {
 		s := view().Sys
 		total, _ := memInfo()
-		return map[string]any{"conf": s, "suite": osRelease("VERSION_CODENAME"), "memMB": total >> 20}, nil
+		return map[string]any{"conf": s, "suite": osRelease("VERSION_CODENAME"), "memMB": total >> 20, "swap": swapStatus()}, nil
+	})
+	post("system/swap", true, func(c *call) (any, error) {
+		var q struct{ On bool }
+		if err := c.body(&q); err != nil {
+			return nil, err
+		}
+		audit(c, map[bool]string{true: "開啟 SWAP", false: "關閉 SWAP"}[q.On])
+		return setSwap(q.On), nil
 	})
 	post("system", true, func(c *call) (any, error) {
 		var q SysConf
@@ -2278,6 +2304,7 @@ func serve() error {
 	go cloudLoop()
 	go cloudLoginLoop()
 	go tailLoop()
+	go swapLoop()
 	go s3Loop()
 	go fnLoop()
 	go func() {
