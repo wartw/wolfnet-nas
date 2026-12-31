@@ -1,0 +1,22 @@
+diff --git a/test/kernel_test.py b/test/kernel_test.py
+index 5efb82d..bd904ee 100644
+--- a/test/kernel_test.py
++++ b/test/kernel_test.py
+@@ -3,6 +3,7 @@ and a newer one in Ubuntu. NAS_SSH is a program that runs its argument in the VM
+   hold  too little room even without old kernels: only the kernel waits, and a person is told
+   drop  one old kernel has to go first
+   stuck a kernel was cut off by a full /boot: the next check repairs it
++  disk  /boot is on the system disk, and that is nearly full
+   round one more check with everything as it is
+   node  /boot has room, but takes no more files
+   done  after a restart: the new kernel runs, old ones are gone
+@@ -38,6 +39,9 @@ if step("stuck"):
+     leave(int(os.environ.get("ROOM", 40))); was = kernels()
+     vm("cd /; DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-image-virtual >/root/stuck.log 2>&1"); check("apt is stuck", not sane()); print("    ", vm("grep -m3 -i 'no space\\|error' /root/stuck.log")); print("    ", kernels(), whole())
+     log, s = round(); now = kernels(); check("repaired", sane(), log[-3000:]); check("the running one stays", run in now); check("the new one is complete", now[-1] != run and now[-1] in whole(), (now, whole(), log[-1500:])); print("    ", events()[:4])
++if step("disk"):
++    vm(f"f=$(($(stat -f -c '%a*%S' /) >> 20)); fallocate -l $((f - {os.environ.get('ROOM', 900)}))M /root/ballast"); was = kernels(); log, s = round(); r = s["room"]
++    check("the kernel waits for the system disk", r["held"] and "系統碟剩下" in r["error"] and "開機分割區" not in r["error"] and not r["boot"], r); print("    ", r["error"]); check("the running one stays", run in kernels()); check("apt is sane", sane()); vm("rm /root/ballast")
+ if step("round"):
+     was = kernels(); log, s = round(); check("apt is sane", sane(), log[-3000:]); print("    ", was, "->", kernels(), whole(), s["room"], events()[:3])
+ if step("node"):
