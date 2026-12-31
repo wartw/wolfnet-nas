@@ -25,7 +25,7 @@ else
   # 重新安裝：保留有資料的 NASDISK1，另一顆用全新的 NASDISK4
   "$here/stop.sh"; mv "$VM/d3.qcow2" "$VM/out-d3.qcow2"  # NASDISK4 is still blank
   "$here/start.sh" "$ISO"; t vm/install.py raid1 2; restart; up
-  t sysdata_test.py adopt same
+  t vm/foreign.py && t sysdata_test.py adopt same
   t vm/whole.py  # the new disk is copied first
 fi
 # 有這種儲存空間時的救援模式
