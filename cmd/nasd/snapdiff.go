@@ -154,7 +154,9 @@ func stopSnapWork(share, name string) func() {
 		delete(snapJobs.sizes[share], name)
 	}
 	snapJobs.Unlock()
-	late := time.After(15 * time.Second)
+	// A comparison of many thousand files can take a while to stop, and until
+	// it has, the folder cannot be unmounted, locked or deleted.
+	late := time.After(2 * time.Minute)
 	for _, w := range l {
 		select {
 		case <-w.done:
