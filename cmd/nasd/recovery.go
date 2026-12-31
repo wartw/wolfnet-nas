@@ -275,8 +275,9 @@ type recoveryView struct {
 	Made    time.Time `json:"made"`
 	On      bool      `json:"on"`
 	Volumes []struct {
-		Name string    `json:"name"`
-		At   time.Time `json:"at"` // when the settings were last saved there
+		Name   string    `json:"name"`
+		At     time.Time `json:"at"`     // when the settings were last saved there
+		System bool      `json:"system"` // on the disks of the system
 	} `json:"volumes"`
 	Shares []struct {
 		Name string `json:"name"`
@@ -292,10 +293,12 @@ func recoveryStatus() recoveryView {
 		if i, err := os.Stat(sealedPath("/" + x.Name)); err == nil && isMounted("/"+x.Name) {
 			at = i.ModTime()
 		}
+		i, _ := lastInfo(x)
 		v.Volumes = append(v.Volumes, struct {
-			Name string    `json:"name"`
-			At   time.Time `json:"at"`
-		}{x.Name, at})
+			Name   string    `json:"name"`
+			At     time.Time `json:"at"`
+			System bool      `json:"system"`
+		}{x.Name, at, i.OnSystem == "yes"})
 	}
 	for _, h := range s.Shares {
 		if h.Encrypted {
@@ -721,6 +724,7 @@ func restoreAccounts(c *savedSettings, old *State, log func(string)) error {
 	// These belong to the machine or come with the volumes.
 	next.Volumes, next.Shares, next.Domain = nil, nil, Domain{}
 	next.Net, next.RootLock = now.Net, now.RootLock
+	next.Swap.Kind = now.Swap.Kind
 	resetWorkers()
 	return update(func(s *State) error { *s = next; return nil })
 }

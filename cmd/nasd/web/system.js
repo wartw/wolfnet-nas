@@ -1,5 +1,5 @@
 // Settings of the machine: network, time, dynamic DNS and certificates.
-import { h, api, del, btn, input, select, field, check, dialog, confirmBox, toast, job, when } from './core.js';
+import { h, api, del, btn, input, select, field, check, dialog, confirmBox, toast, job, jobBox, when, bytes } from './core.js';
 import { live, head, table, tr, tag, empty } from './views.js';
 
 const v4 = [['dhcp', '自動取得（DHCP）'], ['static', '固定 IP'], ['off', '不使用']], v6 = [['auto', '自動'], ['static', '固定 IP'], ['off', '不使用']];
@@ -162,11 +162,16 @@ export function schedule(b) {
 }
 
 export function machine(b) {
-  live(b, () => api('system'), ({ conf, memMB }, again) => {
+  live(b, () => api('system'), ({ conf, memMB, swap: sw }, again) => {
     const c = { ...conf, docker: conf.docker || [], power: conf.power || [], hosts: conf.hosts || [] };
     const save = async d => { await job(api('system', { ...c, ...d })); again(); };
     const card = (title, now, text, body, read) => h('div', { class: 'card' }, h('h3', {}, title), h('p', { class: 'small dim' }, text), h('div', { class: 'break' }, now), h('div', {}, btn('更改', () => dialog(title, body(), { ok: '儲存', onok: f => save(read(f)) }), 'sm')));
+    const swap = async on => { await jobBox(api('system/swap', { on })); again(); };
+    const where = { file: '放在系統碟', zram: '壓縮後放在記憶體，因為' + (sw.why || '重新開機後才會改放系統碟') + '。不會自動增加', other: '這台 NAS 原有的' };
     return [head('系統'), h('div', { class: 'cards' },
+      h('div', { class: 'card' }, h('h3', {}, 'SWAP'), h('p', { class: 'small dim' }, '記憶體快用完時，把暫時用不到的內容移到系統碟，避免服務被強制結束。至少 10 GB，用量持續偏高時自動增加，最多 ' + bytes(sw.max) + '，不會自動縮小。系統碟至少保留 10 GB 可用。'),
+        h('div', { class: 'break' }, sw.size ? [bytes(sw.size) + '，已用 ' + bytes(sw.used), h('div', { class: 'small dim' }, sw.off ? '只用原有的，NAS 不會增加' : where[sw.kind])] : '未啟用'),
+        h('div', {}, sw.off || !sw.size ? btn('開啟', () => swap(true), 'sm') : btn('關閉', () => confirmBox('關閉 SWAP？', '記憶體用完時，容器、虛擬機或 NAS 的服務可能會被強制結束。更新 NAS 後也會維持關閉。', '關閉', () => swap(false)), 'sm'))),
       card('硬碟休眠', c.sleep ? '閒置 ' + (c.sleep < 60 ? c.sleep + ' 分鐘' : c.sleep / 60 + ' 小時') + '後停轉' : '不休眠', '傳統硬碟沒有使用時停轉，比較安靜省電。再次使用時要等幾秒。頻繁啟停會增加磨損。',
         () => field('閒置多久後停轉', select('sl', [[0, '不休眠'], [10, '10 分鐘'], [20, '20 分鐘'], [30, '30 分鐘'], [60, '1 小時'], [120, '2 小時'], [180, '3 小時'], [300, '5 小時']].map(x => [String(x[0]), x[1]]), String(c.sleep))), f => ({ sleep: +f.sl.value })),
       card('ZFS 快取', c.arc ? '最多用 ' + c.arc + ' MB 記憶體' : '自動', 'ZFS 用記憶體加快讀取，其他程式需要時會讓出來。跑很多容器或虛擬機時，可以限制用量。這台有 ' + memMB + ' MB。',
@@ -223,11 +228,12 @@ export function recovery(b) {
     const pass = (x, change) => dialog(change ? '更改「' + x.name + '」的加密密碼' : '把「' + x.name + '」納入復原金鑰', [field('目前的加密密碼', input('o', '', { type: 'password', required: true, autocomplete: 'off' })), change && field('新的加密密碼', input('n', '', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }))], { ok: '儲存', onok: f => api('shares/' + encodeURIComponent(x.name) + '/passphrase', { old: f.o.value, new: change ? f.n.value : '' }) }).then(again);
     return [head('更換硬體', btn(r.on ? '建立新的復原金鑰' : '建立復原金鑰', make, r.on ? '' : 'main')),
       h('p', {}, '主機板、系統硬碟或整台主機壞掉時，把資料硬碟接到新的 NAS 就能接回。資料沒有綁定這台主機，加密資料夾用原本的密碼就能解鎖。'),
+      vols.some(x => x.system) && h('p', { class: 'note warn' }, vols.filter(x => x.system).map(x => x.name).join('、') + ' 和系統放在同一組硬碟，系統硬碟全部壞掉時會一起消失，不能用這個方法接回。' + (vols.every(x => x.system) ? '帳號和設定的備份也只存在那裡，請另外備份重要資料。' : '')),
       !r.on && h('p', { class: 'note' }, '還沒有復原金鑰。現在換主機的話，檔案可以接回，但帳號、權限和設定要重新設定。忘記加密密碼時，加密資料夾也救不回來。'),
       h('div', { class: 'cards' },
         h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', {}, '復原金鑰'), tag(r.on ? '已建立' : '還沒建立', r.on ? 'ok' : 'warn')), h('p', { class: 'small' }, '帳號、權限、設定、憑證和加密資料夾的密碼，會加密後存在每個儲存空間裡，只有復原金鑰能解開。'), r.on && h('div', { class: 'small dim' }, '建立時間：' + when(r.made)),
           r.on && vols.map(x => h('div', { class: 'small' }, x.name + '：' + (when(x.at) ? '設定備份於 ' + when(x.at) : '還沒備份'))), r.on && !vols.length && h('div', { class: 'small' }, '建立儲存空間後，會自動開始備份設定。')),
         sh.length > 0 && h('div', { class: 'card' }, h('h3', {}, '加密資料夾'), sh.map(x => h('div', { class: 'row between' }, h('span', { class: 'break' }, x.name + ' ', r.on && tag(x.kept ? '復原金鑰可解鎖' : '只能用密碼解鎖', x.kept ? 'ok' : 'warn')), h('div', { class: 'row' }, r.on && !x.kept && btn('納入', () => pass(x, false), 'sm'), btn('更改密碼', () => pass(x, true), 'sm'))))),
-        h('div', { class: 'card' }, h('h3', {}, '壞掉的是什麼？'), h('ul', { class: 'small' }, ['資料硬碟：換上新的，到「儲存空間」修復。加密的儲存空間也一樣，不用密碼。', '其中一顆系統硬碟：到「儲存空間」下方的「系統硬碟」更換。', '主機板、電源、記憶體或網路卡：換好後直接開機，不用重新安裝。', '系統硬碟全部壞掉，或換整台主機：在新硬碟安裝 NAS，接上所有資料硬碟，再到「儲存空間」選「整台接回」。'].map(x => h('li', {}, x))), h('p', { class: 'small dim' }, '換硬體不會縮短檔案上鎖的期限。硬碟同時壞掉的數量超過 RAID 能承受的範圍時，只能從備份還原。')))];
+        h('div', { class: 'card' }, h('h3', {}, '壞掉的是什麼？'), h('ul', { class: 'small' }, ['資料硬碟：換上新的，到「儲存空間」修復。加密的儲存空間也一樣，不用密碼。', '其中一顆系統硬碟（鏡像）：到「儲存空間」下方的「系統硬碟」更換。放在系統碟上的資料會一起複製過去。', '主機板、電源、記憶體或網路卡：換好後直接開機，不用重新安裝。', '系統硬碟全部壞掉，或換整台主機：在新硬碟安裝 NAS，接上所有資料硬碟，再到「儲存空間」選「整台接回」。放在系統碟上的資料無法這樣接回。'].map(x => h('li', {}, x))), h('p', { class: 'small dim' }, '換硬體不會縮短檔案上鎖的期限。硬碟同時壞掉的數量超過 RAID 能承受的範圍時，只能從備份還原。')))];
   });
 }

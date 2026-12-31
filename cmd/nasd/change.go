@@ -278,6 +278,9 @@ func planChange(name string, r ChangeReq) (*ChangePlan, error) {
 		return nil, fmt.Errorf("至少要保留 %d 顆硬碟", opt.Keep)
 	}
 	info := volumeInfo(*v)
+	if info.OnSystem != "" {
+		return nil, errOnSystem
+	}
 	p := &ChangePlan{Title: opt.Title, opt: *opt, Checks: []Check{}, Risks: []Risk{}}
 	all, err := listDisks()
 	if err != nil {

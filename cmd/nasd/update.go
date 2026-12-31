@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,17 +74,20 @@ type UpdateStatus struct {
 	Error    string       `json:"error"`
 	Waiting  []string     `json:"waiting"`   // found, not installed because of the settings
 	Open     []OpenCVE    `json:"open"`      // critical, no fix published yet
-	OpenAt   time.Time    `json:"openAt"`    // when the last complete list was read
-	OpenFor  string       `json:"openFor"`   // the Ubuntu release that list is about
-	OpenErr  string       `json:"openError"` // why the newest lookup did not finish
+	OpenAt   time.Time    `json:"openAt"`    // when that list was last found to be the newest
+	OpenPub  time.Time    `json:"openPub"`   // when Ubuntu published it
+	OpenFor  string       `json:"openFor"`   // the Ubuntu release it is about
+	OpenPkgs string       `json:"openPkgs"`  // the packages it was made for, see pkgKey
+	OpenTag  string       `json:"openTag"`   // the version of Ubuntu's file
+	OpenErr  string       `json:"openError"` // why the newest lookup failed
 	OpenTry  time.Time    `json:"openTry"`
-	OpenPart bool         `json:"openPart"` // Open also holds finds of an unfinished lookup
 	Reboot   bool         `json:"reboot"`
 	History  []UpdateItem `json:"history"`
 	Tools    []UpdateItem `json:"tools"`
 	Running  bool         `json:"running"`
 	Release  ReleaseState `json:"release"`
 	Next     *NextSelf    `json:"next,omitempty"` // the newest NAS software, not installed
+	Room     RoomState    `json:"room"`           // for the next kernel
 }
 
 var updates = struct {
@@ -170,6 +171,7 @@ func updateLoop() {
 		} else {
 			wasAlerted("update")
 		}
+		go listCVEs(false) // only information: nothing waits for it
 		if err := selfRound(func(string) {}, false); err != nil {
 			alert("selfupdate", err.Error(), "warn", err.Error())
 		} else {
@@ -263,85 +265,7 @@ func checkUpdates(apps bool, log func(string)) error {
 			s.Error = err.Error()
 		}
 	})
-	// Only information, and ubuntu.com can take minutes: nothing waits for it.
-	go listCVEs()
 	return err
-}
-
-var cveBusy sync.Mutex
-
-// The unfinished lookup, if any. Only the holder of cveBusy uses it.
-var cveNow *cveRound
-
-// listCVEs looks up serious holes that have no fix yet. When that fails, the
-// last answer stays, and what was found so far is added to it.
-func listCVEs() {
-	if !cveBusy.TryLock() {
-		return
-	}
-	defer cveBusy.Unlock()
-	code := osField("VERSION_CODENAME")
-	out, err := run("dpkg-query", "-W", "-f", "${source:Package}\n")
-	if err != nil {
-		log.Print("Ubuntu 漏洞資料：", err)
-		return
-	}
-	have := map[string]bool{}
-	for _, l := range strings.Fields(out) {
-		have[l] = true
-		have[strings.TrimSuffix(l, "-signed")] = true
-	}
-	lookCVEs(code, have)
-}
-
-// lookCVEs starts a lookup, or goes on with the unfinished one.
-func lookCVEs(code string, have map[string]bool) {
-	setUpdates(func(s *UpdateStatus) { s.dropOldOpen(code) })
-	if cveNow == nil || cveNow.code != code || time.Since(cveNow.start) > cveAge {
-		cveNow = &cveRound{code: code, start: time.Now(), seen: map[string][]string{}}
-	}
-	r := cveNow
-	err := r.finish(func(err error) {
-		setUpdates(func(s *UpdateStatus) {
-			s.OpenErr, s.OpenTry = err.Error(), time.Now()
-			if found := r.list(have); len(found) > 0 {
-				s.Open, s.OpenPart = mergeOpen(s.Open, found), true
-			}
-		})
-	})
-	if err != nil {
-		log.Printf("Ubuntu 漏洞資料：%v。已查到 %d 筆（共 %d 筆），下次檢查時接著查", err, r.off, r.total)
-		return
-	}
-	cveNow = nil
-	open := r.list(have)
-	setUpdates(func(s *UpdateStatus) {
-		s.Open, s.OpenAt, s.OpenFor = open, r.start, code
-		s.OpenErr, s.OpenTry, s.OpenPart = "", time.Time{}, false
-	})
-	pkgs := []string{}
-	for _, o := range open {
-		pkgs = append(pkgs, o.Pkg)
-	}
-	m := ""
-	if len(pkgs) > 0 {
-		m = "這些套件有重大漏洞，但 Ubuntu 還沒發布修補，發布後會自動安裝：" + strings.Join(pkgs, "、")
-	}
-	alert("cve", strings.Join(pkgs, ","), "warn", m)
-}
-
-// dropOldOpen forgets a list that is about another Ubuntu release.
-func (s *UpdateStatus) dropOldOpen(code string) {
-	old := s.OpenFor != "" && s.OpenFor != code
-	if s.OpenFor == "" { // written before 0.7.8, which did not keep the release
-		for _, i := range s.History {
-			old = old || i.Name == "Ubuntu" && i.Time.After(s.OpenAt)
-		}
-	}
-	if old {
-		s.Open, s.OpenAt, s.OpenPart = nil, time.Time{}, false
-	}
-	s.OpenFor = code
 }
 
 // ---- Ubuntu packages ----
@@ -364,8 +288,14 @@ func parseApt(out string) []aptPkg {
 var aptOpts = []string{"-y", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
 
 func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
+	ownKernels()
 	aptHeal(log)
+	tidyKernels(log)
+	listRoom()
 	if _, err := runOpt(cmdOpt{Timeout: 20 * time.Minute, Log: log}, "apt-get", "update", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "APT::Update::Error-Mode=any"); err != nil {
+		if len(updateStatus().Room.Held) == 0 { // otherwise that is still the state
+			checkRoom(nil, "")
+		}
 		return nil, err
 	}
 	if err := fixPkgs(log); err != nil {
@@ -384,13 +314,21 @@ func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
 			wait = append(wait, p.Name+" "+p.To)
 		}
 	}
+	var held []string
+	why := ""
 	if len(do) > 0 {
 		names := []string{}
 		for _, p := range do {
 			names = append(names, p.Name)
 		}
-		err = aptRun(log, append([]string{"install", "--only-upgrade"}, names...)...)
+		held, why, err = installParts(names, log)
+		if why != "" {
+			log("空間不足，先不安裝 " + strings.Join(held, "、") + "。" + why + "\n")
+		}
 		for _, p := range do {
+			if slices.Contains(held, p.Name) {
+				continue
+			}
 			v, _ := run("dpkg-query", "-W", "-f", "${Version}", p.Name)
 			if v == p.To {
 				record(UpdateItem{Name: p.Name, From: p.From, To: p.To, CVE: changelogCVEs(p.Name, p.From)})
@@ -402,6 +340,11 @@ func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
 	if e := kernelExtras(log); err == nil {
 		err = e
 	}
+	checkInitrds(log)
+	if err == nil {
+		run("apt-get", "clean") // the files of installed packages would pile up
+	}
+	checkRoom(held, why)
 	return wait, err
 }
 
@@ -438,26 +381,54 @@ func aptHeal(log func(string)) {
 		return
 	}
 	log("上次的套件安裝被中斷，先把它完成\n")
+	// Finished without room, a kernel gets an initrd that was cut off, and the
+	// machine does not start with it. Then the kernel goes, and it comes again
+	// once there is room.
+	if short := healRoom(log); len(short) > 0 {
+		if k := cutKernel(); k != nil {
+			log("空間不足，先移除裝到一半的核心 " + k.Rel + "\n")
+			if err := pkgRun(log, append([]string{"dpkg", "--purge"}, k.Pkgs...)...); err != nil {
+				log(err.Error() + "\n")
+			} else {
+				ks, _ := listKernels()
+				event("warn", "核心 "+k.Rel+" 因為空間不足裝到一半，已先移除，其他更新照常安裝。"+lackText(short, ks))
+			}
+		}
+	}
 	if err := pkgRun(log, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
 		log(err.Error() + "\n")
 	}
 	if err := aptRun(log, "-f", "install"); err != nil {
 		log(err.Error() + "\n")
 	}
+	checkInitrds(log)
 }
 
 // kernelExtras makes sure the next kernel also has the modules for iSCSI,
 // Fibre Channel and RAID, which small server images leave out. Since 7.0 they
 // are in linux-modules, and there is no package with this name any more.
 func kernelExtras(log func(string)) error {
-	ds, _ := filepath.Glob("/boot/vmlinuz-*")
-	for _, d := range ds {
-		pkg := "linux-modules-extra-" + strings.TrimPrefix(d, "/boot/vmlinuz-")
+	ks, err := listKernels()
+	if err != nil {
+		return err
+	}
+	for i, k := range ks {
+		if k.Rel != runningName() && i != len(ks)-1 {
+			continue // an old one, which goes some day
+		}
+		pkg := extraPkg + k.Rel
 		if s, _ := run("dpkg-query", "-W", "-f", "${db:Status-Abbrev}", pkg); strings.HasPrefix(s, "ii") {
 			continue
 		}
-		if s, err := run("apt-cache", "policy", pkg); err != nil || !strings.Contains(s, "Candidate:") || strings.Contains(s, "Candidate: (none)") {
+		if !hasCandidate(pkg) {
 			continue
+		}
+		ns, err := pkgNeed([]simPkg{{Name: pkg}}, k.Files)
+		if err != nil {
+			return err
+		}
+		if short := makeRoom(ks, append(ns, initrdNeed(ks, 1, true)...), false, log); len(short) > 0 {
+			return errors.New("空間不足，沒有安裝 " + pkg + "。" + lackText(short, ks))
 		}
 		if err := aptRun(log, "install", pkg); err != nil {
 			return err
@@ -504,135 +475,6 @@ func cvesSince(text, since string) []string {
 		}
 	}
 	return nil // the old version is not in this changelog
-}
-
-// ---- published flaws without a fix ----
-
-var cveURL = "https://ubuntu.com/security/cves.json"
-
-// ubuntu.com builds each page from its database and often gives up with a 504,
-// for any choice of filters. So one lookup keeps the pages it has, waits longer
-// after each failure, and goes on at the same page, if need be an hour later.
-var (
-	cveWaits = []time.Duration{2 * time.Minute, 10 * time.Minute, 20 * time.Minute}
-	cvePause = 2 * time.Second // between two pages
-	cveAge   = 24 * time.Hour  // then a lookup starts over
-	cveHTTP  = http.Client{Timeout: 75 * time.Second}
-)
-
-const cveMax = 4000 // more than this cannot be right
-
-type cveRound struct {
-	code  string
-	start time.Time
-	off   int
-	total int
-	seen  map[string][]string // CVE to the source packages without a fix
-}
-
-// finish reads the remaining pages. It gives up after a few failures and tells
-// each one to failed; calling it again goes on where it stopped.
-func (r *cveRound) finish(failed func(error)) error {
-	for n := 0; ; {
-		done, err := r.page()
-		if done {
-			return nil
-		}
-		if err == nil {
-			time.Sleep(cvePause)
-			continue
-		}
-		failed(err)
-		if n == len(cveWaits) {
-			return err
-		}
-		time.Sleep(cveWaits[n])
-		n++
-	}
-}
-
-// page reads one more page.
-func (r *cveRound) page() (done bool, err error) {
-	resp, err := cveHTTP.Get(fmt.Sprintf("%s?priority=critical&version=%s&status=needed&status=pending&limit=20&offset=%d", cveURL, r.code, r.off))
-	if err != nil {
-		var ne net.Error
-		if errors.As(err, &ne) && ne.Timeout() {
-			return false, errors.New("ubuntu.com 沒有在時限內回應")
-		}
-		return false, errors.New("連不到 ubuntu.com")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return false, fmt.Errorf("ubuntu.com 回應 %s", resp.Status)
-	}
-	var page struct {
-		Total *int `json:"total_results"`
-		CVEs  []struct {
-			ID       string `json:"id"`
-			Packages []struct {
-				Name     string `json:"name"`
-				Statuses []struct {
-					Release string `json:"release_codename"`
-					Status  string `json:"status"`
-				} `json:"statuses"`
-			} `json:"packages"`
-		} `json:"cves"`
-	}
-	bad := errors.New("ubuntu.com 回應的內容不完整")
-	if json.NewDecoder(io.LimitReader(resp.Body, 100<<20)).Decode(&page) != nil || page.Total == nil || *page.Total < 0 || *page.Total > cveMax {
-		return false, bad
-	}
-	if r.off > 0 && *page.Total != r.total {
-		// The list changed, so the pages may no longer fit together.
-		r.off, r.total, r.seen = 0, 0, map[string][]string{}
-		return false, errors.New("清單在查詢途中有變動，要重新查")
-	}
-	r.total = *page.Total
-	if len(page.CVEs) == 0 && r.off < r.total {
-		return false, bad
-	}
-	for _, c := range page.CVEs {
-		pkgs := []string{}
-		for _, p := range c.Packages {
-			for _, s := range p.Statuses {
-				if s.Release == r.code && (s.Status == "needed" || s.Status == "pending") {
-					pkgs = append(pkgs, p.Name)
-				}
-			}
-		}
-		r.seen[c.ID] = pkgs
-	}
-	r.off += len(page.CVEs)
-	return r.off >= r.total, nil
-}
-
-// list groups what was read so far by the packages of this NAS.
-func (r *cveRound) list(have map[string]bool) []OpenCVE {
-	res := []OpenCVE{}
-	for id, pkgs := range r.seen {
-		for _, p := range pkgs {
-			if have[p] {
-				res = append(res, OpenCVE{p, []string{id}})
-			}
-		}
-	}
-	return mergeOpen(res)
-}
-
-func mergeOpen(lists ...[]OpenCVE) []OpenCVE {
-	by := map[string][]string{}
-	for _, l := range lists {
-		for _, o := range l {
-			by[o.Pkg] = append(by[o.Pkg], o.IDs...)
-		}
-	}
-	res := []OpenCVE{}
-	for p, ids := range by {
-		slices.Sort(ids)
-		res = append(res, OpenCVE{p, slices.Compact(ids)})
-	}
-	slices.SortFunc(res, func(a, b OpenCVE) int { return strings.Compare(a.Pkg, b.Pkg) })
-	return res
 }
 
 func osField(k string) string {
