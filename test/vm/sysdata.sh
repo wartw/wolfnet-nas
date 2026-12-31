@@ -19,13 +19,14 @@ if [ "$KIND" = zfs ]; then
 else
   # 拔掉一顆，換上 NASDISK3，複製到一半斷電再開機，要自己接著做完
   "$here/stop.sh"; mv "$VM/d2.qcow2" "$VM/out-d2.qcow2"; "$here/start.sh"; up
-  (python3 -u sysdata_test.py heal NASDISK3 > "$VM/heal.log" 2>&1 &)
-  sleep 90; echo "== 複製到一半斷電"; tail -5 "$VM/heal.log"; restart; up
+  t vm/heal.py NASDISK3 60
+  echo "== 複製到一半斷電"; restart; up
   t vm/whole.py && t sysdata_test.py same
   # 重新安裝：保留有資料的 NASDISK1，另一顆用全新的 NASDISK4
   "$here/stop.sh"; mv "$VM/d3.qcow2" "$VM/out-d3.qcow2"  # NASDISK4 is still blank
   "$here/start.sh" "$ISO"; t vm/install.py raid1 2; restart; up
   t sysdata_test.py adopt same
+  t vm/whole.py  # the new disk is copied first
 fi
 # 有這種儲存空間時的救援模式
 "$here/stop.sh"; "$here/start.sh" "$ISO"; python3 "$here/qmp.py" menu 2; t vm/rescue.py
