@@ -4,10 +4,10 @@
 # 環境變數：VM（資料夾，預設 /tmp/vm）、MEM（MiB）、CPUS、SIZE（每顆硬碟，預設 128G）、
 # DATA（裝好後另外接上幾顆 32G 的資料硬碟，預設 0）
 set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
 ISO=$(readlink -f "$1") MODE=$2 N=${3:-2}
 VM=${VM:-/tmp/vm}; mkdir -p "$VM"; cd "$VM"
 for i in $(seq 1 "$N"); do qemu-img create -q -f qcow2 "d$i.qcow2" "${SIZE:-128G}"; done
-here=$(dirname "$(readlink -f "$0")")
 "$here/start.sh" "$ISO"
 python3 "$here/install.py" "$MODE" "$N"
 "$here/stop.sh"
