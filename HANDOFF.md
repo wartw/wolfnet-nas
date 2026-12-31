@@ -11,17 +11,17 @@
 - 六個 PR 最後要疊成一直線，只合併最上面那一個，發布一次。
 - 第一件事是把 SWAP（#19）的虛擬機測試做完，其他幾項都疊在它上面。
 
-「檢查通過」指 GitHub Actions 的單元測試、建置和 ISO。標「未確認」的，請自己到 GitHub 看結果。以下測試結果來自前一位開發者的工作記錄，懷疑時請重跑。
+「檢查通過」指 GitHub Actions 的單元測試、建置和 ISO。六個 PR 最後的 commit 都已通過（2026-12-31 在 GitHub 查看）；rebase 或加上新 commit 後要重新跑。以下測試結果來自前一位開發者的工作記錄，懷疑時請重跑。
 
 ## 2. 六個 PR，由下往上疊
 
 | 順序 | PR | 分支 | 最後的 commit | 目前疊在 | 狀態 |
 |---|---|---|---|---|---|
 | 1 | [#20](https://github.com/wartw/wolfnet-nas/pull/20) 漏洞清單 504 | `claude/nas-cve-source` | `34bd770` | `main` | 完成，檢查和 ISO 通過 |
-| 2 | [#19](https://github.com/wartw/wolfnet-nas/pull/19) SWAP、120 GB、分割 | `nas-swap` | `28d00c1` | #20 | 程式完成，關鍵測試沒跑完，另有補丁 |
-| 3 | [#21](https://github.com/wartw/wolfnet-nas/pull/21) 快照修改和占用 | `nas-snap-changes` | `7f66643` | #19 | 程式完成，檢查未確認 |
-| 4 | [#24](https://github.com/wartw/wolfnet-nas/pull/24) 核心更新前檢查容量 | `nas-kernel-space` | `5ba8503` | `main` | 測試到一半，要 rebase，另有補丁 |
-| 5 | [#22](https://github.com/wartw/wolfnet-nas/pull/22) 系統碟存資料 | `nas-system-data` | `a502dd1` | **舊的** #19（`e333855`） | 測試到一半，要 rebase |
+| 2 | [#19](https://github.com/wartw/wolfnet-nas/pull/19) SWAP、120 GB、分割 | `nas-swap` | `28d00c1` | #20 | 程式完成，檢查和 ISO 通過，關鍵的虛擬機測試沒跑完，另有補丁 |
+| 3 | [#21](https://github.com/wartw/wolfnet-nas/pull/21) 快照修改和占用 | `nas-snap-changes` | `7f66643` | #19 | 程式完成，檢查和 ISO 通過 |
+| 4 | [#24](https://github.com/wartw/wolfnet-nas/pull/24) 核心更新前檢查容量 | `nas-kernel-space` | `5ba8503` | `main` | 檢查和 ISO 通過，虛擬機測試到一半，要 rebase，另有補丁 |
+| 5 | [#22](https://github.com/wartw/wolfnet-nas/pull/22) 系統碟存資料 | `nas-system-data` | `a502dd1` | **舊的** #19（`e333855`） | 檢查和 ISO 通過，虛擬機測試到一半，要 rebase |
 | 6 | [#23](https://github.com/wartw/wolfnet-nas/pull/23) 備份程式的模式和診斷 | `agent-modes` | `a6a7c41` | `main` | 完成，檢查通過，只差 rebase 和 CHANGELOG |
 
 試合併到 #21 上的結果（2026-12-31）：#24 只有 `CHANGELOG.md` 衝突，#23 沒有衝突。#22 因為底下是舊的 SWAP，會在 `swap.go`、`swap_test.go`、`installer.go`、`installer_test.go`、`sysdisk.go`、`nasd.service`、`README.md`、`CHANGELOG.md` 衝突，所以**只搬它自己那一個 commit**：
@@ -63,7 +63,7 @@ git show origin/handoff:handoff/swap-zram-retry.patch | git apply
   3. 真的施加記憶體壓力：SWAP 會增加、到上限會通知、重新開機後還在、子程式被結束時 nasd 不受影響。
   4. Ubuntu 26.04 從 0.7.11 更新到新版並重新開機。這是合併前的最低要求。
   5. Ubuntu 24.04 從 0.7.11 更新。前一次在小硬碟上更新成功，但遇到上面的 zram 問題；另一台測試中途受干擾，沒有結果。
-  6. 確認檢查和 ISO 通過。
+  6. `28d00c1` 的檢查和 ISO 已通過；套用補丁後的新 commit 要再確認一次。
 
 ### #21 快照查看修改、占用欄位
 
@@ -72,8 +72,7 @@ git show origin/handoff:handoff/swap-zram-retry.patch | git apply
 - **已驗證：** 26.04 虛擬機上 ZFS 和 Btrfs 全部通過，單元測試通過。
 - **剩下：**
   1. 查一個問題：加密的 ZFS 資料夾剛新增又刪除 3 萬個檔案後，刪除資料夾會說還在使用。先確認 0.7.11 是不是本來就這樣，再決定要不要在這裡修。
-  2. 確認 `7f66643` 的檢查和 ISO。
-  3. #19 有新 commit 時 rebase。
+  2. #19 有新 commit 時 rebase，再確認檢查和 ISO（`7f66643` 的已通過）。
 
 ### #24 核心更新前檢查容量
 
