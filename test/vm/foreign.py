@@ -8,7 +8,9 @@ limit = int(sys.argv[1]) if sys.argv[1:] else 300
 t = time.time()
 while True:
     try:
-        n = NAS(); n("login", {"name": "amy", "password": "amy-pass-123"}); break
+        n = NAS(); W = {"name": "amy", "password": "amy-pass-123"}
+        if n("hello")["setup"]: n("setup", W, ok=False)  # just installed: no account yet
+        n("login", W); break
     except (OSError, SystemExit, ValueError):
         if time.time() - t > 600: raise SystemExit("FAIL the NAS did not come back")
         time.sleep(5)
