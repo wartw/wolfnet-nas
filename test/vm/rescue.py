@@ -1,4 +1,4 @@
-"""Rescue mode of the ISO with data on the system disk: checking the disks and the repair end well. usage: rescue.py"""
+"""Rescue mode of the ISO with data on the system disk: checking the disks and the repair end well. Saving the logs needs a USB stick, so it is left out. usage: rescue.py"""
 import http.cookiejar, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nasapi import BASE, ctx, check  # noqa: E402
@@ -22,5 +22,5 @@ def do(t, wait=2400):
     while "正在執行" in (p := req("/")) and time.time() - s < wait: time.sleep(5)
     last = re.search(r'<div class="c w">([^<]*)</div>', p); log = re.search(r"<pre>(.*?)</pre>", p, re.S)
     check(f"{t} ({time.time() - s:.0f} s)", bool(last) and "完成" in last[1], (log[1] if log else p)[-1500:])
-for x in ("fsck", "repair", "logs"): do(x)
+for x in ("fsck", "repair"): do(x)  # "logs" writes to a USB stick, which the VM has not
 print("failures:", check.bad); req("/do", {"t": "reboot"}); sys.exit(check.bad > 0)
