@@ -1,119 +1,93 @@
 # 接手文件：wolfnet-nas 0.7.12
 
-整理時間：2026-12-31（台北時間）。這份文件給接手開發的 AI 或工程師看，寫到目前為止的進度、剩下的工作和做事規則。
+整理時間：2026-12-31（台北時間），同日第二位開發者更新。這份文件給接手開發的 AI 或工程師看，寫到目前為止的進度、剩下的工作和做事規則。
 
 這個分支（`handoff`）**只放文件和補丁，不要合併到 `main`**。0.7.12 用快轉合併，`main` 多出任何 commit 都會讓下面的分支要重新 rebase。
 
 ## 1. 先看這裡
 
 - 已發布的最新版是 **v0.7.11**，`main` = `a513e22`。
-- 0.7.12 有六個草稿 PR，全部暫停，**都還不能合併**。
-- 六個 PR 最後要疊成一直線，只合併最上面那一個，發布一次。
-- 第一件事是把 SWAP（#19）的虛擬機測試做完，其他幾項都疊在它上面。
+- 0.7.12 的六個 PR 已經疊成一直線（`main` → #20 → #19 → #21 → #24 → #22 → #23），沒有合併 commit。**只要合併最上面的 #23**，發布一次。
+- 程式和測試都做完了，剩下的是擁有者合併和推標籤（第 5 節），以及第 4 節「還沒測」的項目。
+- 2026-12-31 第二位開發者接手，套上補丁、補完虛擬機測試，測試中找到並修好五個問題（zram 太早用、快照比對時刪不掉資料夾、核心卡住時開機檔不完整、RAID 1 用 ISO 重裝時鏡像被占用、重裝後 RAID 1 的資料加不回來）。
 
-「檢查通過」指 GitHub Actions 的單元測試、建置和 ISO。六個 PR 最後的 commit 都已通過（2026-12-31 在 GitHub 查看）；rebase 或加上新 commit 後要重新跑。以下測試結果來自前一位開發者的工作記錄，懷疑時請重跑。
+「檢查通過」指 GitHub Actions 的單元測試、建置和 ISO。下表每個分支最後的 commit 都已通過（2026-12-31）。之後再 rebase 或加 commit 要重新跑。
 
 ## 2. 六個 PR，由下往上疊
 
-| 順序 | PR | 分支 | 最後的 commit | 目前疊在 | 狀態 |
+| 順序 | PR | 分支 | 最後的 commit | 疊在 | 狀態 |
 |---|---|---|---|---|---|
-| 1 | [#20](https://github.com/wartw/wolfnet-nas/pull/20) 漏洞清單 504 | `claude/nas-cve-source` | `34bd770` | `main` | 完成，檢查和 ISO 通過 |
-| 2 | [#19](https://github.com/wartw/wolfnet-nas/pull/19) SWAP、120 GB、分割 | `nas-swap` | `28d00c1` | #20 | 程式完成，檢查和 ISO 通過，關鍵的虛擬機測試沒跑完，另有補丁 |
-| 3 | [#21](https://github.com/wartw/wolfnet-nas/pull/21) 快照修改和占用 | `nas-snap-changes` | `7f66643` | #19 | 程式完成，檢查和 ISO 通過 |
-| 4 | [#24](https://github.com/wartw/wolfnet-nas/pull/24) 核心更新前檢查容量 | `nas-kernel-space` | `5ba8503` | `main` | 檢查和 ISO 通過，虛擬機測試到一半，要 rebase，另有補丁 |
-| 5 | [#22](https://github.com/wartw/wolfnet-nas/pull/22) 系統碟存資料 | `nas-system-data` | `a502dd1` | **舊的** #19（`e333855`） | 檢查和 ISO 通過，虛擬機測試到一半，要 rebase |
-| 6 | [#23](https://github.com/wartw/wolfnet-nas/pull/23) 備份程式的模式和診斷 | `agent-modes` | `a6a7c41` | `main` | 完成，檢查通過，只差 rebase 和 CHANGELOG |
+| 1 | [#20](https://github.com/wartw/wolfnet-nas/pull/20) 漏洞清單 504 | `claude/nas-cve-source` | `34bd770` | `main` | 完成 |
+| 2 | [#19](https://github.com/wartw/wolfnet-nas/pull/19) SWAP、120 GB、分割 | `nas-swap` | `6f1b35f` | #20 | 完成，虛擬機測試通過 |
+| 3 | [#21](https://github.com/wartw/wolfnet-nas/pull/21) 快照修改和占用 | `nas-snap-changes` | `83672e0` | #19 | 完成，修好刪除時的「還在使用」 |
+| 4 | [#24](https://github.com/wartw/wolfnet-nas/pull/24) 核心更新前檢查容量 | `nas-kernel-space` | `bbcd9f3` | #21 | 完成，加上開機檔完整檢查 |
+| 5 | [#22](https://github.com/wartw/wolfnet-nas/pull/22) 系統碟存資料 | `nas-system-data` | `959924a` | #24 | 完成，修好 RAID 1 用 ISO 重裝和加回來 |
+| 6 | [#23](https://github.com/wartw/wolfnet-nas/pull/23) 備份程式的模式和診斷 | `agent-modes` | `422a695` | #22 | 完成，可審查 |
 
-試合併到 #21 上的結果（2026-12-31）：#24 只有 `CHANGELOG.md` 衝突，#23 沒有衝突。#22 因為底下是舊的 SWAP，會在 `swap.go`、`swap_test.go`、`installer.go`、`installer_test.go`、`sysdisk.go`、`nasd.service`、`README.md`、`CHANGELOG.md` 衝突，所以**只搬它自己那一個 commit**：
+`handoff/` 裡的兩個補丁都已套用（`nas-swap` 的 `910ecea`、`nas-kernel-space` 的 `test/kernel_test.py`），不用再套。
 
-```
-git rebase --onto <#24 的最後 commit> e333855 nas-system-data
-```
+## 3. 虛擬機測試放在哪裡
 
-## 3. 還沒存進分支的程式（補丁）
+- **`vm-tests` 分支**（疊在 #23 上，**不要合併**）：`.github/workflows/vm.yml` 在 GitHub 的主機上用 KVM 跑，推到這個分支就會執行。`test/vm/` 是建立虛擬機、從 ISO 安裝、換硬碟、斷電、救援的工具，`test/swap_iso_test.py` 是全新 ISO 安裝後的 SWAP 測試。
+- 要測的分支寫在 `test/vm/target`。
+- 為了用 SSH 操作，測試用的 ISO 會拿掉 root 鎖定、放入臨時的測試金鑰，只在這個工作流程裡做，**正式 ISO 不受影響**。
+- 更新、核心和記憶體壓力這類要跑很久或要改系統檔的測試，是在 QEMU 軟體模擬（沒有 KVM）的雲端主機上跑，用 Ubuntu 官方的雲端映像，測試機沒有保留。
 
-暫停時有兩小段修改還沒推送，已照工作記錄重建，放在這個分支的 `handoff/`：
-
-1. **`handoff/swap-zram-retry.patch`**：套在 `nas-swap`。Ubuntu 24.04 更新後第一次啟動時，zram 模組比 nasd 晚裝好，出現「SWAP 沒有啟用：zramctl: no free zram device found」，之後也不會再試。補丁改成每 10 分鐘重試，成功後清掉通知。重建後只確認過能套用，單元測試和虛擬機都還沒跑。
-2. **`handoff/kernel-test-disk.patch`**：套在 `nas-kernel-space`。在 `test/kernel_test.py` 加上 `disk` 步驟，測 `/boot` 在系統碟、系統碟快滿的情況。還沒跑過。
-
-```
-git checkout nas-swap
-git show origin/handoff:handoff/swap-zram-retry.patch | git apply
-```
-
-## 4. 每一項的需求、做法和剩下的工作
+## 4. 每一項做了什麼、測了什麼
 
 ### #20 重大漏洞清單不再 504
 
-- **需求：** 逐頁查 ubuntu.com 常常 504，要徹底解決。
-- **做法：** 改讀 `security-metadata.canonical.com/oval/com.ubuntu.<代號>.pkg.json.xz`（`ubuntu-pro-client` 用的同一份），用 ETag，6 小時看一次，失敗後每小時重試，連續兩天失敗才在頁面顯示。只算正在使用和最新的核心。程式在 `cmd/nasd/cve.go`。
+- **做法：** 改讀 `security-metadata.canonical.com` 的 OVAL 檔，用 ETag，6 小時看一次，連續兩天失敗才在頁面顯示。程式在 `cmd/nasd/cve.go`。
 - **已驗證：** 26.04 的 51 筆和舊查法相同；24.04 舊清單的 133 筆都在。
-- **剩下：** 沒有。發布後要確認真的 NAS 連得到這個主機。
+- **還沒測：** 發布後要確認真的 NAS 連得到這個主機。
 
 ### #19 SWAP、系統碟 120 GB、分割
 
-- **需求：** SWAP 預設自動啟用，最少 10 GB，按使用量自動增加。全新安裝的系統碟最少 120 GB。放核心的分割區（`/boot`）最少 10 GB。
-- **做法：** `cmd/nasd/swap.go`。SWAP 是檔案，從 10 GB 起每次加 5 GB，最多 30 GB，系統碟保留 10 GB，不會自動縮小。放不下時用 zram。原本手動關閉的維持關閉。ZFS 鏡像的 `/boot` 是 42 GiB，SWAP 放在 `/boot/nas-swap/`。
-- **現有的 NAS：** 不重新分割，不受 120 GB 限制，更新、修復、退版和更換硬碟都要照常能用。更換鏡像硬碟時照抄現有硬碟的分割表。
-- **踩過的坑：** SWAP 檔原本叫 `/boot/swap.img`，`needrestart` 會把 `/boot/*.img` 整個讀進記憶體，記憶體用完後 NAS 進入救援模式。`28d00c1` 已改位置，並在 `nasd.service` 加上 `OOMPolicy=continue`，**但還沒實測**。
-- **剩下，依這個順序：**
-  1. 套用 `swap-zram-retry.patch`，跑單元測試。
-  2. ZFS 鏡像全新安裝，實際執行 `needrestart`，確認記憶體正常、不進救援模式。
-  3. 真的施加記憶體壓力：SWAP 會增加、到上限會通知、重新開機後還在、子程式被結束時 nasd 不受影響。
-  4. Ubuntu 26.04 從 0.7.11 更新到新版並重新開機。這是合併前的最低要求。
-  5. Ubuntu 24.04 從 0.7.11 更新。前一次在小硬碟上更新成功，但遇到上面的 zram 問題；另一台測試中途受干擾，沒有結果。
-  6. `28d00c1` 的檢查和 ISO 已通過；套用補丁後的新 commit 要再確認一次。
+- **做法：** `cmd/nasd/swap.go`。SWAP 檔從 10 GB 起每次加 5 GB，最多 30 GB，系統碟保留 10 GB。放不下時用 zram。ZFS 鏡像放在 `/boot/nas-swap/`，`needrestart` 不會讀到。`nasd.service` 有 `OOMPolicy=continue`。
+- **這次的修正：** zram 改成每 10 分鐘重試（補丁）；24.04 上 zram 模組剛載入時 `zramctl` 會回「Device or resource busy」，改成先 `udevadm settle` 再重試三次（`6f1b35f`）。
+- **已驗證：**
+  - 26.04 從 0.7.11 更新到 0.7.12、重新開機：SWAP 10 GB 建立並保留，沒有失敗的服務。
+  - 記憶體壓力：SWAP 從 10 GB 加到 15 GB 並通知；系統碟放不下時通知「SWAP 快用完了」；nasd 底下的程式被 OOM 結束時 nasd 沒有重啟；重新開機後兩個 SWAP 檔都在。
+  - `needrestart -v` 會讀 `/boot/swap.img`，不會讀 `/boot/nas-swap/`。
+  - 24.04 小硬碟：重現 zram 太早使用的問題，修正後 zram 正常啟用。
+  - GitHub：ZFS 鏡像全新 ISO 安裝，SWAP ≥ 10 GB、記憶體壓力後增加、重新開機後保留，沒有進救援模式。
+- **還沒測：** 透過網頁的「更新」（有簽章的更新檔）從 0.7.11 更新，這次是用新的 `install.sh` 更新。實體主機。
 
 ### #21 快照查看修改、占用欄位
 
-- **需求：** 快照要能看到改了哪些檔案，「占用」欄位是空的要修好。
-- **做法：** `cmd/nasd/snapdiff.go`、`web/snaps.js`。ZFS 用 `zfs diff`，Btrfs 用 `btrfs send --no-data`；`zfs diff` 超過 8 秒就同時直接比對檔案清單。Btrfs 占用用 FIEMAP 計算，沒有開啟配額。
-- **已驗證：** 26.04 虛擬機上 ZFS 和 Btrfs 全部通過，單元測試通過。
-- **剩下：**
-  1. 查一個問題：加密的 ZFS 資料夾剛新增又刪除 3 萬個檔案後，刪除資料夾會說還在使用。先確認 0.7.11 是不是本來就這樣，再決定要不要在這裡修。
-  2. #19 有新 commit 時 rebase，再確認檢查和 ISO（`7f66643` 的已通過）。
+- **這次的修正：** 加密的 ZFS 資料夾「還在使用」的原因找到了：0.7.11 沒有這個問題，是「查看修改」的 `zfs diff` 還在跑時刪除資料夾。現在刪除和上鎖前最多等 2 分鐘讓比對停下，`zfs destroy` 遇到 busy 會重試（`83672e0`）。
+- **已驗證：** 26.04 上 0.7.11 和 0.7.12 沒有快照時都能刪除；比對進行中刪除，修正前失敗、修正後成功。之前 ZFS 和 Btrfs 的功能測試都通過。
 
 ### #24 核心更新前檢查容量
 
-- **需求：** 更新核心前要檢查空間是否足夠，避免之後更新不了。
-- **做法：** `cmd/nasd/kernelroom.go`。用套件的實際大小計算，每個檔案系統分開看，也看 inode。不夠時移除舊核心，保留正在使用的、最新的和之前成功開機的一個；還是不夠就只暫停核心更新並說明原因。裝到一半卡住的核心會先清空間再修好。`unattended-upgrades` 不再自己裝核心。
-- **一併修正：** 26.04 一直顯示「補裝後仍然少了 grub-common」。
-- **已驗證：** 只暫停核心（24.04、26.04）、修復卡住的核心（24.04）。
-- **剩下：** 用 `test/kernel_test.py` 跑以下步驟：
-  1. `drop`：移除舊核心再裝新的。26.04 已看到移除成功，安裝結果沒看到；24.04 剛開始。
-  2. 重新開機後的 `done`，24.04 和 26.04 都要。
-  3. 26.04 的 `stuck`，以及兩個版本的 `node`。
-  4. 套用 `kernel-test-disk.patch` 後跑 `disk`。
-  5. `unattended-upgrade --dry-run`。
-  6. rebase 到 #21 上，解決 `CHANGELOG.md`，重跑檢查。
+- **這次的修正：**
+  - rebase 時 `reKernelPkg` 和 `cve.go` 重複宣告，改名為 `reKernelImage`。
+  - 26.04 的 `stuck` 測試發現：空間不足時 `update-initramfs` 寫出不完整的開機檔，修好核心後重新開機會 kernel panic。現在每次更新後檢查每個核心的開機檔（cpio 加上壓縮部分的完整性），不完整就清空間重新產生，做不到就通知「請先不要重新開機」。修復時清不出空間，就先移除裝到一半的核心，其他更新照常裝（`bbcd9f3`）。
+- **已驗證：**
+  - 24.04：`drop`、重新開機後的 `done`、`node`、`disk`（`/boot` 在系統碟）、`stuck`、`unattended-upgrade --dry-run`（不會自己裝核心）都通過。
+  - 26.04：`node` 通過；`stuck` 找到上面的問題，修正後 nasd 偵測到不完整的開機檔並重新產生，重新開機進入新核心，`done` 通過。
+- **還沒測：** 26.04 的 `drop`。測試機上的舊核心是人工做的套件，dpkg 因相依關係不肯移除，NAS 正確地暫停了核心更新，但沒辦法用真實情況重現移除後再安裝。
 
 ### #22 系統碟剩餘空間存資料
 
-- **需求：** 系統碟也可以存資料，但要告知風險。三點都要寫，而且建立時和建立後都看得到：資料可能遺失、加快硬碟損耗、硬碟壞掉時系統也會一起停擺。
-- **做法：** `cmd/nasd/sysdata.go`。全新安裝時在系統碟最後多一個 `nas-data` 分割區。系統區 80 GiB 或硬碟的 20%（取大，最多 200 GiB；ZFS 為 48 GiB 起），剩餘 10 GiB 以上才提供。也可以把剩餘空間交給系統。重新安裝會保留 `nas-data`。
-- **現有的 NAS 不提供：** 系統已占滿整顆硬碟，不能安全縮小。頁面會說明改用加硬碟，虛擬機就加虛擬硬碟。
-- **一併修正：** 有自動版本的 Btrfs 資料夾刪不掉（`shares.go`）。
-- **已驗證：** 單碟全部（Btrfs、ZFS、寫滿、重裝保留、刪除、交給系統）；RAID 1 換成小 50 MB 的硬碟，資料一起複製；ZFS 換硬碟中斷後自動接著複製。
-- **剩下（等 #19 的 ZFS 測試通過、rebase 到 #24 後）：**
-  1. ZFS 鏡像：不中斷地更換硬碟、在 ZFS 系統上建 Btrfs 儲存空間、交給系統。
-  2. RAID 1：拔掉一顆再修復、複製資料中途重新開機、一顆保留一顆全新的重裝、交給系統。
-  3. 有這種儲存空間時的救援模式。
-  4. 更新 PR 內文。
+- **已驗證（GitHub，KVM）：**
+  - ZFS 鏡像：在 ZFS 系統上建 Btrfs 儲存空間、不中斷地更換硬碟、救援模式的檢查和修復、交給系統，全部通過。
+  - RAID 1：建立、拔掉一顆再換新硬碟修復、複製到一半斷電後自己接著做完、一顆保留一顆全新的重新安裝、加回來並複製到新硬碟、救援模式的檢查和修復、刪除、交給系統，全部通過（GitHub run 52970511933）。
+- **這次的修正：** RAID 1 換過硬碟後用 ISO 重新安裝，停在「建立鏡像」：「mdadm: super1.x cannot open /dev/vda3: Device or resource busy」。安裝光碟開機時，舊鏡像只找到一顆硬碟就不啟動，`lsblk` 把它標成 `md` 而不是 `raid1`，安裝程式沒停下它。0.7.2 起就有，只在安裝程式比系統自動啟動鏡像早動手時發生，所以前一次測試剛好通過。在 Ubuntu 24.04 上用 loop 裝置重現過，修正在 `61db150`。
+- **這次的修正（二）：** 上面修好後，重裝完「加回來」列不出系統碟上的資料。原本兩顆都在的資料鏡像，重裝後只剩保留的那顆，開機時一直等另一顆，系統沒有自動啟動它（等了 5 分鐘仍是 `inactive`，也沒有 `mdadm-last-resort` 計時器）。之前一次測試會通過，是因為那時鏡像本來就少一顆。現在列出之前的儲存空間時，先用現有的硬碟啟動系統碟上 `nas-data` 的鏡像（`959924a`）。其他硬碟上、少一顆的舊 RAID 沒有改，之後可以考慮同樣處理。
+- **測試用 ISO：** 拿掉 root 鎖定、放測試金鑰（見第 3 節）。
+- **還沒測：** 實體主機、SSD 壽命提醒（虛擬硬碟沒有這項資料）。
 
 ### #23 「NAS 備份」的測試、修復、解除安裝和診斷
 
-- **需求：** EXE 要有解除安裝、修復和測試模式。出錯時把完整的系統診斷資料送到 NAS，才能找出原因。
-- **做法：** `cmd/nas-agent` 的 `check.go`、`repair.go`、`dialog_windows.go`，NAS 端是 `POST /diag`。不傳金鑰、密碼和檔案名稱。金鑰不對的電腦標示「未確認」，並限制大小和次數；完全不認得的不收。
-- **已驗證：** `agent.yml` 在 Windows Server 2022、2025 和 Ubuntu 通過，建置和 ISO 通過。
-- **剩下：** rebase 到最上面，在 `CHANGELOG.md` 的 0.7.12 加上 #23 的條目（測試、修復、解除安裝、診斷資料、被拒絕通知裡的系統資訊），重跑檢查，改成可審查。
+- **已驗證：** `agent.yml` 在 Windows Server 2022、2025 和 Ubuntu 24.04 通過，建置和 ISO 通過。CHANGELOG 已補上。
 - **還沒測：** Windows 10、11 的桌面、防毒軟體的反應、搭配真的 NAS 備份。
 
 ## 5. 疊好之後怎麼合併和發布
 
-1. 確認最上面的 PR 是 `main` 的一直線：`git merge-base --is-ancestor origin/main <commit>`，而且 `git log --merges origin/main..<commit>` 是空的。
+1. 確認最上面的 PR（#23）是 `main` 的一直線：`git merge-base --is-ancestor origin/main <commit>`，而且 `git log --merges origin/main..<commit>` 是空的。
 2. 確認版本是 0.7.12、`CHANGELOG.md` 每一條都有 PR 編號、檢查和 ISO 都通過。
-3. 由專案擁有者自己合併和推標籤。給他 PowerShell 指令，把 `<編號>` 換成最上面那個 PR：
+3. 由專案擁有者自己合併和推標籤。給他 PowerShell 指令，最上面是 #23：
 
 ```
 New-Item -ItemType Directory -Force $HOME\source | Out-Null
@@ -121,7 +95,7 @@ cd $HOME\source
 Remove-Item -Recurse -Force wolfnet-nas -ErrorAction SilentlyContinue
 git clone -c http.version=HTTP/1.1 https://github.com/wartw/wolfnet-nas.git
 cd wolfnet-nas
-git fetch origin pull/<編號>/head
+git fetch origin pull/23/head
 git merge --ff-only FETCH_HEAD
 git push origin HEAD:main
 ```
@@ -155,8 +129,9 @@ git push origin v0.7.12
 
 - `go test ./...` 跑單元測試，`./build.sh` 產生安裝檔。`test/*.mjs` 需要 npm 的 `jsdom`。
 - `test/*.py` 是虛擬機整合測試，**會清空硬碟，不要對正式的 NAS 執行**。
-- 先前沒有 KVM，只能用 QEMU 的軟體模擬，一次安裝要很久。有硬體加速的環境會快很多。先前的測試虛擬機沒有保留，要重新建立。
+- 雲端主機沒有 KVM，只能用 QEMU 的軟體模擬，一次安裝要很久。要從 ISO 安裝的測試放在 `vm-tests` 分支，在 GitHub 上用 KVM 跑（見第 3 節）。測試機沒有保留。
 - `TestGatewayCheck` 用固定連接埠，偶爾因連接埠被占用而失敗，重跑就好。
+- `agent.yml` 在 Windows Server 2022 上的視窗測試偶爾等不到「修好了」的視窗，重跑就好（2026-12-31 遇過一次）。
 - 測試機建議用 120 GB 以上的稀疏磁碟映像，不要為了測試放寬 120 GB 的檢查。
 
 ## 8. 0.7.11 以前已發布但還沒實測的項目
