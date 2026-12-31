@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -759,7 +763,7 @@ func listRoom() {
 
 // healRoom comes before an installation that was cut off is finished. When
 // /boot was full, it would only fail again.
-func healRoom(log func(string)) {
+func healRoom(log func(string)) []lack {
 	// Left behind by a power cut: the unfinished one, and the copy of the old one
 	// when the new is in place. A younger one can belong to an apt at work.
 	fs, _ := filepath.Glob(bootDir + "/initrd.img-*.new")
@@ -773,14 +777,141 @@ func healRoom(log func(string)) {
 		}
 	}
 	ks, err := listKernels()
+	if err != nil || len(ks) == 0 {
+		return nil
+	}
+	ns := append(initrdNeed(ks, 2, hasCandidate(extraPkg+ks[len(ks)-1].Rel)), need{"/usr", 200 << 20, 0})
+	return makeRoom(ks, ns, true, log)
+}
+
+// cutKernel is the kernel whose installation was cut off, if there is one.
+func cutKernel() *kernel {
+	ks, err := listKernels()
+	if err != nil {
+		return nil
+	}
+	for i := len(ks) - 1; i >= 0; i-- {
+		if !ks[i].Ready && ks[i].Rel != runningName() {
+			return &ks[i]
+		}
+	}
+	return nil
+}
+
+// initrdIntact reads an initrd to its end: the plain cpio archives in front,
+// then the compressed rest, which its own program tests. When /boot runs full,
+// update-initramfs can leave a file that was cut off without saying so, and
+// the kernel cannot start with it. Without a program for the test, it counts
+// as intact.
+func initrdIntact(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	end, off := st.Size(), int64(0)
+	hex := func(b []byte) int64 {
+		n, err := strconv.ParseInt(string(b), 16, 64)
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	head := make([]byte, 110)
+	for off < end {
+		if _, err := f.ReadAt(head[:6], off); err != nil {
+			return false
+		}
+		if string(head[:5]) != "07070" {
+			break
+		}
+		for { // the entries of one archive, up to its trailer
+			if _, err := f.ReadAt(head, off); err != nil {
+				return false
+			}
+			name, size := hex(head[94:102]), hex(head[54:62])
+			if name <= 0 || size < 0 {
+				return false
+			}
+			b := make([]byte, name-1)
+			if _, err := f.ReadAt(b, off+110); err != nil {
+				return false
+			}
+			off = (off+110+name+3)&^3 + size
+			off = (off + 3) &^ 3
+			if off > end {
+				return false
+			}
+			if string(b) == "TRAILER!!!" {
+				break
+			}
+		}
+		z := make([]byte, 1)
+		for off < end { // padding between the archives
+			if _, err := f.ReadAt(z, off); err != nil || z[0] != 0 {
+				break
+			}
+			off++
+		}
+	}
+	if off >= end {
+		return true
+	}
+	magic := make([]byte, 4)
+	f.ReadAt(magic, off)
+	var tool []string
+	switch {
+	case bytes.HasPrefix(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}):
+		tool = []string{"zstd", "-t", "-q"}
+	case bytes.HasPrefix(magic, []byte{0x1f, 0x8b}):
+		tool = []string{"gzip", "-t"}
+	case bytes.HasPrefix(magic, []byte{0xfd, '7', 'z', 'X'}):
+		tool = []string{"xz", "-t"}
+	case bytes.HasPrefix(magic, []byte{0x02, 0x21, 0x4c, 0x18}), bytes.HasPrefix(magic, []byte{0x04, 0x22, 0x4d, 0x18}):
+		tool = []string{"lz4", "-t"}
+	default:
+		return true // something this check does not know
+	}
+	if _, err := exec.LookPath(tool[0]); err != nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	c := exec.CommandContext(ctx, tool[0], tool[1:]...)
+	c.Stdin = io.NewSectionReader(f, off, end-off)
+	return c.Run() == nil
+}
+
+// checkInitrds makes an initrd that was cut off again, and tells when it
+// cannot, because the machine would not start with that kernel.
+func checkInitrds(log func(string)) {
+	ks, err := listKernels()
 	if err != nil {
 		return
 	}
-	if len(ks) == 0 {
-		return
+	for _, k := range ks {
+		p := filepath.Join(bootDir, "initrd.img-"+k.Rel)
+		if k.Initrd == 0 || initrdIntact(p) {
+			alert("initrd:"+k.Rel, "", "", "")
+			continue
+		}
+		log("核心 " + k.Rel + " 的開機檔不完整，重新產生\n")
+		os.Remove(p)
+		short := makeRoom(ks, initrdNeed(ks, 1, false), true, log)
+		if len(short) == 0 && pkgRun(log, "update-initramfs", "-c", "-k", k.Rel) == nil && initrdIntact(p) {
+			event("info", "核心 "+k.Rel+" 的開機檔原本不完整，已重新產生")
+			continue
+		}
+		why := "沒辦法重新產生"
+		if len(short) > 0 {
+			why = "空間不足，沒辦法重新產生：" + lackText(short, ks)
+		}
+		alert("initrd:"+k.Rel, "broken", "error", "核心 "+k.Rel+" 的開機檔不完整，用它開機會失敗，請先不要重新開機。"+why)
 	}
-	ns := append(initrdNeed(ks, 2, hasCandidate(extraPkg+ks[len(ks)-1].Rel)), need{"/usr", 200 << 20, 0})
-	makeRoom(ks, ns, true, log)
 }
 
 // ---- for the page and the messages ----

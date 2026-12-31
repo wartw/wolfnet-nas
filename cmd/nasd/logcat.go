@@ -39,7 +39,7 @@ var catStarts = startsOf(map[string]string{
 		"有一台 NAS 不認得的電腦|整理電腦|儲存電腦|刪除電腦|下載電腦|重新產生備份電腦|產生還原整台電腦|變更啟動備份的網址|儲存排程|查看備份密碼|建立新的復原金鑰|" +
 		"「」的密碼沒有存進復原資料|NAS 的設定沒有備份|接回舊 NAS|已接回舊 NAS",
 	catUpdate: "變更自動更新設定|開始升級|從更新來源安裝|上傳 NAS 主程式|從 USB |改回上一版|沒有改回上一版|NAS 主程式|開始更新|更新 |更新沒有完成|檢查更新|已更新 |Ubuntu |升級前已把套件來源|" +
-		"查不到 Ubuntu|為了讓系統核心|在救援模式把 NAS 主程式|在救援模式安裝了|完成救援模式安裝的更新|在 NAS 的螢幕前選擇從 USB 更新|系統少了 NAS 需要的套件|已自動補裝|補裝缺少的套件|這些套件有重大漏洞|已移除舊核心|核心更新",
+		"查不到 Ubuntu|為了讓系統核心|在救援模式把 NAS 主程式|在救援模式安裝了|完成救援模式安裝的更新|在 NAS 的螢幕前選擇從 USB 更新|系統少了 NAS 需要的套件|已自動補裝|補裝缺少的套件|這些套件有重大漏洞|已移除舊核心|核心更新|核心 ",
 	catApp: "安裝 |安裝模組|解除安裝|「」已安裝，但沒有接回|模組「」|安裝應用程式|應用程式 |修改並重新部署|重新部署|部署容器|在容器 |下載映像檔|加入映像檔|啟動 |停止 |重新啟動 |移除 |函式「」|儲存函式|啟動函式|停止函式|更換函式|刪除函式|還原函式|" +
 		"虛擬機|安裝虛擬機|儲存虛擬機|匯入虛擬機|匯出虛擬機|複製虛擬機|搬移虛擬機|搬移「」的磁碟|建立虛擬機|還原虛擬機|刪除虛擬機|開啟裝置直通|變更裝置|安裝顯示卡|NVIDIA |開啟虛擬機",
 	catNet: "變更網路設定|確認網路設定|套用網路設定|調整網路設定|新的網路設定|網路埠|把網路改回|在 NAS 的螢幕前把網路改回|在救援模式把網路改回|變更代理|儲存代理|刪除代理|儲存連接埠轉發|刪除連接埠轉發|" +
@@ -64,7 +64,7 @@ var alertCats = startsOf(map[string]string{
 	catStorage:  "vol:|full:|smart:|boot|sysdisk",
 	catShare:    "cloud-|login-|clock:|lock:|oplog:|ver:|s3key-",
 	catBackup:   "host-|hostold-|hosttidy-|hostport|settings:",
-	catUpdate:   "update|selfupdate|release|cve|pkgs|room",
+	catUpdate:   "update|selfupdate|release|cve|pkgs|room|initrd",
 	catApp:      "fn-|fnwatch-|vmsnap:",
 	catNet:      "gateway|cert:|tail",
 	catSystem:   "rtc|off|syslog|swap",

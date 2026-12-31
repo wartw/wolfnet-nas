@@ -15,7 +15,8 @@
 - **快照的占用**：Btrfs 的快照原本是空白，現在會顯示單獨刪除這份快照能空出多少空間，和 ZFS 相同。（[#21](https://github.com/wartw/wolfnet-nas/pull/21)）
 - **核心更新前先檢查空間**：安裝新核心前，先確認開機分割區和系統碟放得下。不夠時先移除不再使用的舊核心，還是不夠就只暫停核心更新，其他更新照常安裝，並通知原因和處理方法。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
 - **清理舊核心**：只留下正在執行的、最新的，和上一個能正常開機的核心。手動安裝或鎖定的核心不會動。下載過的安裝檔裝完就刪除。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
-- **核心裝到一半卡住**：因為空間不足而中斷，讓所有更新都裝不了時，會自動清出空間再裝完。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
+- **核心裝到一半卡住**：因為空間不足而中斷，讓所有更新都裝不了時，會自動清出空間再裝完。清不出足夠的空間時，先移除裝到一半的核心，其他更新照常安裝，有空間後再裝。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
+- **不完整的開機檔**：每次更新後檢查每個核心的開機檔，空間不足時寫到一半的會重新產生；沒辦法重新產生時會通知，請先不要重新開機。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
 - **Ubuntu 26.04 的補裝套件**：修正一直顯示「補裝後仍然少了 grub-common」。這個套件已經併入 grub2-common，不再另外檢查。（[#24](https://github.com/wartw/wolfnet-nas/pull/24)）
 
 ## 0.7.11

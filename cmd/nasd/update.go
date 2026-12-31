@@ -340,6 +340,7 @@ func updateSystem(c UpdateConf, log func(string)) ([]string, error) {
 	if e := kernelExtras(log); err == nil {
 		err = e
 	}
+	checkInitrds(log)
 	if err == nil {
 		run("apt-get", "clean") // the files of installed packages would pile up
 	}
@@ -380,13 +381,27 @@ func aptHeal(log func(string)) {
 		return
 	}
 	log("上次的套件安裝被中斷，先把它完成\n")
-	healRoom(log)
+	// Finished without room, a kernel gets an initrd that was cut off, and the
+	// machine does not start with it. Then the kernel goes, and it comes again
+	// once there is room.
+	if short := healRoom(log); len(short) > 0 {
+		if k := cutKernel(); k != nil {
+			log("空間不足，先移除裝到一半的核心 " + k.Rel + "\n")
+			if err := pkgRun(log, append([]string{"dpkg", "--purge"}, k.Pkgs...)...); err != nil {
+				log(err.Error() + "\n")
+			} else {
+				ks, _ := listKernels()
+				event("warn", "核心 "+k.Rel+" 因為空間不足裝到一半，已先移除，其他更新照常安裝。"+lackText(short, ks))
+			}
+		}
+	}
 	if err := pkgRun(log, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
 		log(err.Error() + "\n")
 	}
 	if err := aptRun(log, "-f", "install"); err != nil {
 		log(err.Error() + "\n")
 	}
+	checkInitrds(log)
 }
 
 // kernelExtras makes sure the next kernel also has the modules for iSCSI,

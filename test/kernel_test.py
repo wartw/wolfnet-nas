@@ -17,7 +17,18 @@ def round():
     while n("updates")["status"]["running"]: time.sleep(3)
     j = n.job(n("updates/check", {}), 3000, ok=False); return j["log"], n("updates")["status"]
 kernels = lambda: vm("ls /boot | sed -n 's/^vmlinuz-//p' | sort -V").split()
-whole = lambda: [k for k in kernels() if vm(f"s=$(stat -c %s /boot/initrd.img-{k}); [ $s -gt 10000000 ] && dpkg-query -W -f '${{db:Status-Abbrev}}' linux-image-{k}").strip() == "ii" and k in vm("grep -o 'vmlinuz-[^ ]*' /boot/grub/grub.cfg")]
+# The compressed part of an initrd is tested to its end: one that was cut off when /boot ran full still has its size.
+INTACT = r"""import subprocess, sys
+d = open(sys.argv[1], 'rb').read(); i = 0
+while d[i:i + 5] == b'07070':
+    while True:
+        n, f = int(d[i + 94:i + 102], 16), int(d[i + 54:i + 62], 16); name = d[i + 110:i + 109 + n]; i = (i + 110 + n + 3) & ~3; i = (i + f + 3) & ~3
+        if name == b'TRAILER!!!': break
+    while d[i:i + 1] == b'\0': i += 1
+print('ok' if i >= len(d) or subprocess.run(['zstd', '-t', '-q'], input=d[i:]).returncode == 0 else 'cut')"""
+vm(f"cat > /root/intact.py <<'X'\n{INTACT}\nX")
+intact = lambda k: vm(f"python3 /root/intact.py /boot/initrd.img-{k} 2>/dev/null") == "ok"
+whole = lambda: [k for k in kernels() if vm(f"s=$(stat -c %s /boot/initrd.img-{k}); [ $s -gt 10000000 ] && dpkg-query -W -f '${{db:Status-Abbrev}}' linux-image-{k}").strip() == "ii" and k in vm("grep -o 'vmlinuz-[^ ]*' /boot/grub/grub.cfg") and intact(k)]
 sane = lambda: vm("dpkg --audit; apt-get check >/dev/null 2>&1 || echo broken; ls /boot/*.new 2>/dev/null") == ""
 free = lambda: int(vm("stat -f -c '%f %S' /boot").split()[0]) * int(vm("stat -f -c %S /boot"))
 def leave(mb): vm(f"rm -f /boot/ballast; f=$(($(stat -f -c '%f*%S' /boot) >> 20)); fallocate -l $((f - {mb}))M /boot/ballast")
@@ -38,7 +49,9 @@ if step("drop"):
 if step("stuck"):
     leave(int(os.environ.get("ROOM", 40))); was = kernels()
     vm("cd /; DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-image-virtual >/root/stuck.log 2>&1"); check("apt is stuck", not sane()); print("    ", vm("grep -m3 -i 'no space\\|error' /root/stuck.log")); print("    ", kernels(), whole())
-    log, s = round(); now = kernels(); check("repaired", sane(), log[-3000:]); check("the running one stays", run in now); check("the new one is complete", now[-1] != run and now[-1] in whole(), (now, whole(), log[-1500:])); print("    ", events()[:4])
+    log, s = round(); now = kernels(); check("repaired", sane(), log[-3000:]); check("the running one stays", run in now); print("    ", events()[:4])
+    if now[-1] != run: check("the new one is complete", now[-1] in whole(), (now, whole(), log[-1500:]))
+    else: check("without room the cut one went, and the kernel waits", s["room"]["held"] and any("裝到一半，已先移除" in e for e in events()), (s["room"], log[-1500:]))
 if step("disk"):
     vm(f"f=$(($(stat -f -c '%a*%S' /) >> 20)); fallocate -l $((f - {os.environ.get('ROOM', 900)}))M /root/ballast"); was = kernels(); log, s = round(); r = s["room"]
     check("the kernel waits for the system disk", r["held"] and "系統碟剩下" in r["error"] and "開機分割區" not in r["error"] and not r["boot"], r); print("    ", r["error"]); check("the running one stays", run in kernels()); check("apt is sane", sane()); vm("rm /root/ballast")

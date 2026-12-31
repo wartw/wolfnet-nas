@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -343,5 +345,63 @@ func TestLackText(t *testing.T) {
 	}
 	if s := lackText([]lack{{Free: 1e9, Need: 2e9}}, ks(a)); !strings.Contains(s, "清出系統碟的空間") {
 		t.Error(s)
+	}
+}
+
+func TestInitrdIntact(t *testing.T) {
+	if _, err := exec.LookPath("zstd"); err != nil {
+		t.Skip("no zstd")
+	}
+	cpio := func(files ...string) []byte {
+		var b bytes.Buffer
+		for _, name := range append(files, "TRAILER!!!") {
+			data := ""
+			if name != "TRAILER!!!" {
+				data = "content of " + name
+			}
+			fmt.Fprintf(&b, "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X", 1, 0100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name)+1, 0)
+			b.WriteString(name + "\x00")
+			for b.Len()%4 != 0 {
+				b.WriteByte(0)
+			}
+			b.WriteString(data)
+			for b.Len()%4 != 0 {
+				b.WriteByte(0)
+			}
+		}
+		return b.Bytes()
+	}
+	main := cpio("init", "bin/sh", "etc/fstab")
+	main = append(main, bytes.Repeat([]byte("x"), 300000)...) // something to cut
+	c := exec.Command("zstd", "-q", "-c")
+	c.Stdin = bytes.NewReader(main)
+	z, err := c.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := append(cpio("kernel/x86/microcode/GenuineIntel.bin"), make([]byte, 512)...)
+	dir := t.TempDir()
+	write := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, b, 0o644)
+		return p
+	}
+	for _, x := range []struct {
+		name string
+		b    []byte
+		ok   bool
+	}{
+		{"whole", append(slices.Clone(early), z...), true},
+		{"cut", append(slices.Clone(early), z[:len(z)-40]...), false},
+		{"only cpio", main[:len(cpio("init", "bin/sh", "etc/fstab"))], true},
+		{"cpio cut", early[:200], false},
+		{"empty", nil, true},
+	} {
+		if got := initrdIntact(write(x.name, x.b)); got != x.ok {
+			t.Errorf("%s: %v", x.name, got)
+		}
+	}
+	if initrdIntact(filepath.Join(dir, "missing")) {
+		t.Error("missing file")
 	}
 }
