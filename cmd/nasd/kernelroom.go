@@ -61,7 +61,7 @@ type kernel struct {
 	Mine   bool // somebody installed this very version or holds it
 }
 
-var reKernelPkg = regexp.MustCompile(`^linux-image-(?:unsigned-)?(\d+\.\d+\.\d+-\d+-[a-z0-9]+)$`)
+var reKernelImage = regexp.MustCompile(`^linux-image-(?:unsigned-)?(\d+\.\d+\.\d+-\d+-[a-z0-9]+)$`)
 
 // newerKernel compares 6.8.0-155-generic by its numbers.
 func newerKernel(a, b string) bool {
@@ -99,7 +99,7 @@ func parseKernels(dpkg string, manual []string) []kernel {
 			p.kib, _ = strconv.ParseInt(f[2], 10, 64)
 		}
 		ps = append(ps, p)
-		if m := reKernelPkg.FindStringSubmatch(p.name); m != nil && !slices.ContainsFunc(ks, func(k kernel) bool { return k.Rel == m[1] }) {
+		if m := reKernelImage.FindStringSubmatch(p.name); m != nil && !slices.ContainsFunc(ks, func(k kernel) bool { return k.Rel == m[1] }) {
 			ks = append(ks, kernel{Rel: m[1], Ready: p.status == "installed", Mine: slices.Contains(manual, p.name)})
 		}
 	}
@@ -620,7 +620,7 @@ func kernelPkg(name string) bool {
 
 func newKernelIn(l []simPkg) string {
 	for _, p := range l {
-		if m := reKernelPkg.FindStringSubmatch(p.Name); m != nil && p.From == "" {
+		if m := reKernelImage.FindStringSubmatch(p.Name); m != nil && p.From == "" {
 			return m[1]
 		}
 	}
@@ -673,7 +673,7 @@ func installParts(names []string, log func(string)) (held []string, why string, 
 	}
 	if len(rest) > 0 {
 		var more []string
-		rest, more = without(rest, func(p simPkg) bool { return reKernelPkg.MatchString(p.Name) })
+		rest, more = without(rest, func(p simPkg) bool { return reKernelImage.MatchString(p.Name) })
 		kern = append(kern, more...)
 	}
 	put := func(l []string, extra ...need) (string, error) {
